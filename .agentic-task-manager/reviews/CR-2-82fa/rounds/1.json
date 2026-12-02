@@ -1,0 +1,87 @@
+{
+  "number": 1,
+  "kind": {
+    "kind": "range",
+    "base": "2f6690926b04bbe722248eb2fe8473b8b43791be",
+    "head": "67f2b0a0640c92db068d8bcc63133db09510f72b"
+  },
+  "files": [
+    {
+      "path": "Cargo.lock",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "Cargo.toml",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "docs/design.md",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/lib.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/names.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/transport.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/transport/local.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/wire.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/wire/flow.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/wire/frame.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/wire/io.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/wire/messages.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/wire/outbox.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/wire/preamble.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/wire/streams.rs",
+      "status": "added",
+      "binary": false
+    }
+  ],
+  "by": "claude:3d78b292",
+  "at": "2026-12-02T16:12:54Z"
+}

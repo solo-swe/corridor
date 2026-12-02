@@ -1,0 +1,2339 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 2c0f3db..ebca466 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2,6 +2,250 @@
+ # It is not intended for manual editing.
+ version = 4
+ 
++[[package]]
++name = "bytes"
++version = "1.12.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
++
+ [[package]]
+ name = "corridor"
+ version = "0.0.0"
++dependencies = [
++ "serde",
++ "serde_json",
++ "thiserror",
++ "tokio",
++ "tracing",
++]
++
++[[package]]
++name = "errno"
++version = "0.3.15"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
++dependencies = [
++ "libc",
++ "windows-sys",
++]
++
++[[package]]
++name = "itoa"
++version = "1.0.19"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
++
++[[package]]
++name = "libc"
++version = "0.2.191"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
++
++[[package]]
++name = "memchr"
++version = "2.8.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
++
++[[package]]
++name = "mio"
++version = "1.2.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "20521a903f02b0a573cd6840e9d0a5a0cc043d361fe924092cd70f8556cc9c4a"
++dependencies = [
++ "libc",
++ "wasi",
++ "windows-sys",
++]
++
++[[package]]
++name = "once_cell"
++version = "1.21.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
++
++[[package]]
++name = "pin-project-lite"
++version = "0.2.18"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
++
++[[package]]
++name = "proc-macro2"
++version = "1.0.107"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
++dependencies = [
++ "unicode-ident",
++]
++
++[[package]]
++name = "quote"
++version = "1.0.47"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
++dependencies = [
++ "proc-macro2",
++]
++
++[[package]]
++name = "serde"
++version = "1.0.229"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
++dependencies = [
++ "serde_core",
++ "serde_derive",
++]
++
++[[package]]
++name = "serde_core"
++version = "1.0.229"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
++dependencies = [
++ "serde_derive",
++]
++
++[[package]]
++name = "serde_derive"
++version = "1.0.229"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn",
++]
++
++[[package]]
++name = "serde_json"
++version = "1.0.154"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
++dependencies = [
++ "itoa",
++ "memchr",
++ "serde",
++ "serde_core",
++ "zmij",
++]
++
++[[package]]
++name = "signal-hook-registry"
++version = "1.4.8"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
++dependencies = [
++ "errno",
++ "libc",
++]
++
++[[package]]
++name = "syn"
++version = "3.0.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "unicode-ident",
++]
++
++[[package]]
++name = "thiserror"
++version = "2.0.21"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
++dependencies = [
++ "thiserror-impl",
++]
++
++[[package]]
++name = "thiserror-impl"
++version = "2.0.21"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn",
++]
++
++[[package]]
++name = "tokio"
++version = "1.54.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
++dependencies = [
++ "bytes",
++ "libc",
++ "mio",
++ "pin-project-lite",
++ "signal-hook-registry",
++ "tokio-macros",
++ "windows-sys",
++]
++
++[[package]]
++name = "tokio-macros"
++version = "2.7.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn",
++]
++
++[[package]]
++name = "tracing"
++version = "0.1.44"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
++dependencies = [
++ "pin-project-lite",
++ "tracing-core",
++]
++
++[[package]]
++name = "tracing-core"
++version = "0.1.36"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
++dependencies = [
++ "once_cell",
++]
++
++[[package]]
++name = "unicode-ident"
++version = "1.0.27"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
++
++[[package]]
++name = "wasi"
++version = "0.11.1+wasi-snapshot-preview1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
++
++[[package]]
++name = "windows-link"
++version = "0.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
++
++[[package]]
++name = "windows-sys"
++version = "0.61.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
++dependencies = [
++ "windows-link",
++]
++
++[[package]]
++name = "zmij"
++version = "1.0.23"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+diff --git a/Cargo.toml b/Cargo.toml
+index 5af2183..b7073b6 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -18,3 +18,13 @@ missing_docs = "warn"
+ [lints.clippy]
+ all = { level = "warn", priority = -1 }
+ pedantic = { level = "warn", priority = -1 }
++
++[dependencies]
++serde = { version = "1.0.229", features = ["derive"] }
++serde_json = "1.0.154"
++thiserror = "2.0.21"
++tokio = { version = "1.54.1", features = ["io-util", "process", "sync"] }
++tracing = { version = "0.1.44", default-features = false, features = ["std"] }
++
++[dev-dependencies]
++tokio = { version = "1.54.1", features = ["macros", "rt", "test-util"] }
+diff --git a/docs/design.md b/docs/design.md
+index 2a6ec0c..ac97d3a 100644
+--- a/docs/design.md
++++ b/docs/design.md
+@@ -209,6 +209,8 @@ implementations:
+ 
+ - `SystemSsh`, as above;
+ - `Local`, which runs the host program as a child process with no SSH, for tests and for the developer's own machine.
++  It runs a command as `sshd` would, with `sh -c`, in a home of its own and with no environment but `PATH`, so it
++  needs a POSIX `sh`, as a remote does.
+ 
+ `russh` can be added later as a third, without touching the wire or the API. It's what a mobile client needs (no
+ `ssh` binary, keys in the platform's keychain), so the API keeps no assumption that `ssh` or `~/.ssh` exists (Q1).
+@@ -299,20 +301,26 @@ The same shape as herdr's, written fresh:
+   `/dev/null`, so a print in the handler can't corrupt the wire.
+ - **Frame:** `len: u32le` (everything after it) · `kind: u8` · `stream: u32le` · payload.
+ 
+-  | kind | | payload |
+-  |---|---|---|
+-  | `HELLO` | both, stream 0, first | JSON: `corridor` (the wire version), `app` (the protocol's `NAME` and `VERSION`), and from the host its version, OS, CPU, user and home |
+-  | `OPEN` | client | `{ "kind": "call" \| "subscribe" \| "bytes", "body": … }`; odd stream IDs, increasing |
+-  | `MSG` | both | one serialized value (a reply, an event) |
+-  | `DATA` | both | raw bytes (the `bytes` kind) |
+-  | `CREDIT` | both | `u32le`: more flow-control credit |
+-  | `END` | both | `{}` or `{ "error": { "code", "message", "retryable" } }` |
+-  | `RESET` | both | aborts both directions |
+-
+-- **Serialization:** JSON (`serde_json`), readable in a trace. Compression can come later, as a flag bit, if a
+-  measurement asks for it.
+-- **Limits:** 4 MiB per `MSG`, 32 KiB per `DATA` frame, 64 open streams, a 1 MiB credit window per stream direction.
+-  Interactive streams (calls) go before bulk ones (bytes), so a download can't hold up a call.
++  | kind | byte | | payload |
++  |---|---|---|---|
++  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version), `app` (`name` and `version`: the protocol's `NAME` and `VERSION`), and from the host `host`: its `version`, `os`, `cpu`, `hostname`, `user` and `home` |
++  | `OPEN` | 2 | client | `{ "kind": "call" \| "subscribe" \| "bytes", "body": … }`; odd stream IDs, increasing |
++  | `MSG` | 3 | both | one serialized value (a reply, an event) |
++  | `DATA` | 4 | both | raw bytes (the `bytes` kind) |
++  | `CREDIT` | 5 | both | `u32le`: more flow-control credit |
++  | `END` | 6 | both | `{}` or `{ "error": { "code", "message", "retryable" } }` |
++  | `RESET` | 7 | both | nothing; aborts both directions |
++
++  Only a `HELLO` is on stream 0. An unknown kind, a length shorter than the header, or a payload outside its kind's
++  limits is a protocol failure, found from the header alone, before the payload is waited for.
++- **Serialization:** JSON (`serde_json`), readable in a trace. Unknown fields are ignored, so a later version may add
++  some. Compression can come later, as a flag bit, if a measurement asks for it.
++- **Limits:** 4 MiB per `MSG` (and per `HELLO`, `OPEN` and `END`), 32 KiB per `DATA` frame, exactly 4 bytes per
++  `CREDIT`, 64 open streams, a 1 MiB credit window per stream direction. Interactive streams (calls, subscriptions)
++  go before bulk ones (bytes), so a download can't hold up a call; within each, frames keep their order.
++- **Flow control** counts `DATA` payloads only. The receiver gives credit back once the app has read half the window;
++  a sender past its credit has its stream reset, and a `CREDIT` that would take the window past 1 MiB is the peer's
++  error.
+ - **Pipelined start:** the client writes HELLO, OPEN and the first request together.
+ - **Golden vectors** in the crate's tests fix the encoding.
+ 
+diff --git a/src/lib.rs b/src/lib.rs
+index 928be8d..1a2b38b 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -4,3 +4,7 @@
+ //! [`docs/design.md`](https://github.com/solo-swe/corridor/blob/main/docs/design.md) and arrives in 0.1.0: one SSH
+ //! connection per machine carrying many streams (calls, subscriptions, bytes), a host program the library installs
+ //! and versions on the remote, plain SSH and Tailscale routes, and reconnecting.
++
++mod names;
++mod transport;
++mod wire;
+diff --git a/src/names.rs b/src/names.rs
+new file mode 100644
+index 0000000..4c5af0c
+--- /dev/null
++++ b/src/names.rs
+@@ -0,0 +1,161 @@
++//! Validated names: the strings that may go into a remote command or a file name (the design's §6.2), built only
++//! through their check.
++
++#![cfg_attr(
++    not(test),
++    expect(
++        dead_code,
++        reason = "the wire's HELLO and the install use them, from COR-4 and COR-8"
++    )
++)]
++
++use std::fmt;
++
++use serde::{Deserialize, Serialize};
++use thiserror::Error;
++
++/// The longest name the pattern allows.
++const MAX_LEN: usize = 64;
++
++/// A string that failed `^[a-z0-9][a-z0-9.-]{0,63}$`. It doesn't carry the string, which may be the remote's.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
++#[error("the {0} doesn't match ^[a-z0-9][a-z0-9.-]{{0,63}}$")]
++pub(crate) struct InvalidName(&'static str);
++
++fn check(what: &'static str, value: &str) -> Result<(), InvalidName> {
++    let starts_well = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
++    let continues_well = |b: &u8| starts_well(b) || *b == b'.' || *b == b'-';
++    match value.as_bytes().split_first() {
++        Some((first, rest))
++            if starts_well(first) && rest.len() < MAX_LEN && rest.iter().all(continues_well) =>
++        {
++            Ok(())
++        }
++        _ => Err(InvalidName(what)),
++    }
++}
++
++/// An app's name, as its protocol's `NAME`: it names the host program and its folder.
++#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
++#[serde(try_from = "String", into = "String")]
++pub(crate) struct AppName(String);
++
++impl AppName {
++    pub(crate) fn new(value: &str) -> Result<Self, InvalidName> {
++        check("app name", value).map(|()| Self(value.to_owned()))
++    }
++
++    pub(crate) fn as_str(&self) -> &str {
++        &self.0
++    }
++}
++
++/// A host program's release version, as it appears in the host program's file name.
++#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
++#[serde(try_from = "String", into = "String")]
++pub(crate) struct Version(String);
++
++impl Version {
++    pub(crate) fn new(value: &str) -> Result<Self, InvalidName> {
++        check("version", value).map(|()| Self(value.to_owned()))
++    }
++
++    pub(crate) fn as_str(&self) -> &str {
++        &self.0
++    }
++}
++
++macro_rules! string_conversions {
++    ($name:ident) => {
++        impl TryFrom<String> for $name {
++            type Error = InvalidName;
++
++            fn try_from(value: String) -> Result<Self, InvalidName> {
++                Self::new(&value)
++            }
++        }
++
++        impl From<$name> for String {
++            fn from(value: $name) -> String {
++                value.0
++            }
++        }
++
++        impl fmt::Display for $name {
++            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++                f.write_str(&self.0)
++            }
++        }
++    };
++}
++
++string_conversions!(AppName);
++string_conversions!(Version);
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn names_matching_the_pattern_are_accepted() {
++        for name in [
++            "a",
++            "0",
++            "notes",
++            "notes-2",
++            "1.4.0",
++            "1.4.0-rc.1",
++            "a..b",
++            "x-",
++            &"a".repeat(64),
++        ] {
++            assert_eq!(
++                AppName::new(name).map(|n| n.as_str().to_owned()),
++                Ok(name.to_owned()),
++                "{name}"
++            );
++            assert_eq!(
++                Version::new(name).map(|v| v.as_str().to_owned()),
++                Ok(name.to_owned()),
++                "{name}"
++            );
++            assert_eq!(
++                Version::new(name).map(|v| v.to_string()),
++                Ok(name.to_owned()),
++                "{name}"
++            );
++        }
++    }
++
++    #[test]
++    fn names_outside_the_pattern_are_refused() {
++        let too_long = "a".repeat(65);
++        for name in [
++            "", ".", "-", ".hidden", "-x", "Notes", "nOtes", "no tes", "no/tes", "../x", "no_tes",
++            "nötes", "a\n", "$HOME", "a;b", "a'b", &too_long,
++        ] {
++            assert_eq!(AppName::new(name), Err(InvalidName("app name")), "{name:?}");
++            assert_eq!(Version::new(name), Err(InvalidName("version")), "{name:?}");
++        }
++    }
++
++    #[test]
++    fn the_refusal_does_not_repeat_the_name() {
++        let message = AppName::new("SECRET").unwrap_err().to_string();
++        assert!(!message.contains("SECRET"), "{message}");
++    }
++
++    #[test]
++    fn names_go_through_their_check_when_deserialized() {
++        assert_eq!(
++            serde_json::from_str::<AppName>("\"notes\"").unwrap(),
++            AppName::new("notes").unwrap()
++        );
++        assert!(serde_json::from_str::<AppName>("\"../etc\"").is_err());
++        assert!(serde_json::from_str::<Version>("\"1.0 ; rm\"").is_err());
++        assert_eq!(
++            serde_json::to_string(&Version::new("1.4.0").unwrap()).unwrap(),
++            "\"1.4.0\""
++        );
++    }
++}
+diff --git a/src/transport.rs b/src/transport.rs
+new file mode 100644
+index 0000000..fee946e
+--- /dev/null
++++ b/src/transport.rs
+@@ -0,0 +1,33 @@
++//! The transport (the design's §4): one duplex byte stream to a command on the remote. The system's `ssh` is one
++//! transport; [`local::Local`], with no SSH, is another.
++
++#![cfg_attr(
++    not(test),
++    expect(dead_code, reason = "the client half opens transports, from COR-5")
++)]
++
++pub(crate) mod local;
++
++use std::future::Future;
++use std::io;
++use std::pin::Pin;
++
++use tokio::io::{AsyncRead, AsyncWrite};
++
++/// How a command on the remote exited: its code, or `None` when a signal ended it.
++pub(crate) type Exit = Pin<Box<dyn Future<Output = io::Result<Option<i32>>> + Send>>;
++
++/// A command running on the remote: its standard input, output and error, and its exit. Dropping it ends the
++/// command.
++pub(crate) struct Channel {
++    pub(crate) input: Box<dyn AsyncWrite + Send + Unpin>,
++    pub(crate) output: Box<dyn AsyncRead + Send + Unpin>,
++    pub(crate) errors: Box<dyn AsyncRead + Send + Unpin>,
++    pub(crate) exit: Exit,
++}
++
++/// Runs a command on the remote. The command is one of corridor's fixed command lines, which the remote's POSIX `sh`
++/// runs, as `sshd` does.
++pub(crate) trait Transport: Send + Sync {
++    fn open(&self, command: &str) -> impl Future<Output = io::Result<Channel>> + Send;
++}
+diff --git a/src/transport/local.rs b/src/transport/local.rs
+new file mode 100644
+index 0000000..afe09dc
+--- /dev/null
++++ b/src/transport/local.rs
+@@ -0,0 +1,133 @@
++//! `Local`: the remote is this machine, with no SSH. It runs the command with `sh -c` in a home of its own, which
++//! tests point at a temporary folder.
++
++use std::future::Future;
++use std::io;
++use std::path::PathBuf;
++use std::process::Stdio;
++
++use tokio::process::Command;
++
++use super::{Channel, Transport};
++
++/// Runs commands on this machine, as `sshd` would on a remote: `sh -c <command>`, with `HOME` set and no other
++/// environment than `PATH`.
++#[derive(Debug, Clone)]
++pub(crate) struct Local {
++    home: PathBuf,
++    shell: PathBuf,
++}
++
++impl Local {
++    /// A remote whose home is `home`, with the `sh` on `PATH`.
++    pub(crate) fn new(home: impl Into<PathBuf>) -> Self {
++        Self {
++            home: home.into(),
++            shell: PathBuf::from("sh"),
++        }
++    }
++
++    fn spawn(&self, command: &str) -> io::Result<Channel> {
++        let mut child = Command::new(&self.shell)
++            .arg("-c")
++            .arg(command)
++            .env_clear()
++            .env("HOME", &self.home)
++            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
++            .stdin(Stdio::piped())
++            .stdout(Stdio::piped())
++            .stderr(Stdio::piped())
++            .kill_on_drop(true)
++            .spawn()?;
++        let piped = |what| io::Error::other(format!("the child's {what} wasn't piped"));
++        let input = child.stdin.take().ok_or_else(|| piped("stdin"))?;
++        let output = child.stdout.take().ok_or_else(|| piped("stdout"))?;
++        let errors = child.stderr.take().ok_or_else(|| piped("stderr"))?;
++        tracing::debug!(pid = child.id(), "local command started");
++        Ok(Channel {
++            input: Box::new(input),
++            output: Box::new(output),
++            errors: Box::new(errors),
++            exit: Box::pin(async move { Ok(child.wait().await?.code()) }),
++        })
++    }
++}
++
++impl Transport for Local {
++    fn open(&self, command: &str) -> impl Future<Output = io::Result<Channel>> + Send {
++        std::future::ready(self.spawn(command))
++    }
++}
++
++#[cfg(all(test, unix))]
++mod tests {
++    use tokio::io::AsyncReadExt;
++
++    use super::*;
++    use crate::wire::frame::{Frame, Kind};
++    use crate::wire::io::{FrameReader, FrameWriter};
++    use crate::wire::streams::StreamId;
++
++    async fn run(command: &str) -> (Vec<u8>, Vec<u8>, Option<i32>) {
++        let mut channel = Local::new("/nonexistent/home").open(command).await.unwrap();
++        drop(channel.input);
++        let (mut out, mut err) = (Vec::new(), Vec::new());
++        channel.output.read_to_end(&mut out).await.unwrap();
++        channel.errors.read_to_end(&mut err).await.unwrap();
++        (out, err, channel.exit.await.unwrap())
++    }
++
++    #[tokio::test]
++    async fn a_command_gives_its_output_errors_and_exit_code() {
++        assert_eq!(
++            run("echo out; echo err >&2; exit 3").await,
++            (b"out\n".to_vec(), b"err\n".to_vec(), Some(3))
++        );
++    }
++
++    #[tokio::test]
++    async fn the_command_runs_in_its_own_home_without_the_callers_environment() {
++        let (out, _, code) = run("printf '%s|%s' \"$HOME\" \"${CARGO_PKG_NAME:-unset}\"").await;
++        assert_eq!(
++            (String::from_utf8(out).unwrap(), code),
++            ("/nonexistent/home|unset".to_owned(), Some(0))
++        );
++    }
++
++    #[tokio::test]
++    async fn a_missing_program_exits_127_as_sh_says() {
++        let (_, err, code) = run("exec corridor-test-no-such-program").await;
++        assert_eq!(code, Some(127));
++        assert_ne!(err, [0_u8; 0]);
++    }
++
++    #[tokio::test]
++    async fn a_shell_that_isnt_there_fails_to_open() {
++        let local = Local {
++            home: PathBuf::from("/"),
++            shell: PathBuf::from("/nonexistent/sh"),
++        };
++        assert_eq!(
++            local.open("true").await.err().map(|e| e.kind()),
++            Some(io::ErrorKind::NotFound)
++        );
++    }
++
++    #[tokio::test]
++    async fn frames_go_through_a_local_command_and_back() {
++        let channel = Local::new("/")
++            .open("echo 'a motd'; exec cat")
++            .await
++            .unwrap();
++        let mut writer = FrameWriter::new(channel.input);
++        let mut reader = FrameReader::new(channel.output);
++        let frame = Frame::new(Kind::Msg, StreamId::from_wire(1), b"\"ping\"".to_vec()).unwrap();
++        writer.queue_preamble();
++        writer.queue(&frame);
++        writer.close().await.unwrap();
++        reader.read_preamble().await.unwrap();
++        assert_eq!(reader.read().await.unwrap(), Some(frame));
++        assert_eq!(reader.read().await.unwrap(), None);
++        assert_eq!(channel.exit.await.unwrap(), Some(0));
++    }
++}
+diff --git a/src/wire.rs b/src/wire.rs
+new file mode 100644
+index 0000000..92f2529
+--- /dev/null
++++ b/src/wire.rs
+@@ -0,0 +1,18 @@
++//! The wire (the design's §5): the preamble, frames and their JSON payloads, streams, flow control, and the order
++//! frames go out in.
++
++#![cfg_attr(
++    not(test),
++    expect(
++        dead_code,
++        reason = "the host and client halves use the wire, from COR-4 and COR-5"
++    )
++)]
++
++pub(crate) mod flow;
++pub(crate) mod frame;
++pub(crate) mod io;
++pub(crate) mod messages;
++pub(crate) mod outbox;
++pub(crate) mod preamble;
++pub(crate) mod streams;
+diff --git a/src/wire/flow.rs b/src/wire/flow.rs
+new file mode 100644
+index 0000000..59caa31
+--- /dev/null
++++ b/src/wire/flow.rs
+@@ -0,0 +1,203 @@
++//! Flow control for DATA: each stream direction has a [`WINDOW`] of credit. The sender spends it on DATA payloads;
++//! the receiver gives it back with CREDIT as the app reads, and resets a stream whose sender goes over.
++
++use thiserror::Error;
++
++/// The credit window per stream direction.
++pub(crate) const WINDOW: u32 = 1024 * 1024;
++
++/// The receiver gives credit back once the app has read this much.
++const GRANT_AT: u32 = WINDOW / 2;
++
++/// A peer that broke flow control; the stream is reset.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
++pub(crate) enum FlowError {
++    #[error("{len} bytes of DATA with only {credit} bytes of credit")]
++    OverCredit { len: usize, credit: u32 },
++    #[error("a CREDIT of {grant} would take the window past {WINDOW} bytes")]
++    OverWindow { grant: u32 },
++}
++
++/// The sender's side of one stream: what it may still send.
++#[derive(Debug)]
++pub(crate) struct SendCredit {
++    available: u32,
++}
++
++impl SendCredit {
++    pub(crate) fn new() -> Self {
++        Self { available: WINDOW }
++    }
++
++    pub(crate) const fn available(&self) -> u32 {
++        self.available
++    }
++
++    /// Spends up to `wanted` bytes of credit; how many may go now (0 means wait for a CREDIT).
++    pub(crate) fn take(&mut self, wanted: usize) -> usize {
++        let taken = self
++            .available
++            .min(u32::try_from(wanted).unwrap_or(u32::MAX));
++        self.available -= taken;
++        usize::try_from(taken).expect("a u32 fits in usize on every target corridor builds for")
++    }
++
++    /// Adds the peer's CREDIT. A grant past the window is the peer's error: a receiver never gives back more than was
++    /// spent.
++    pub(crate) fn grant(&mut self, grant: u32) -> Result<(), FlowError> {
++        match self.available.checked_add(grant) {
++            Some(available) if available <= WINDOW => {
++                self.available = available;
++                Ok(())
++            }
++            _ => Err(FlowError::OverWindow { grant }),
++        }
++    }
++}
++
++/// The receiver's side of one stream. Its parts always add up to [`WINDOW`]: credit the sender still has, bytes
++/// received but not yet read, and bytes read but not yet given back.
++#[derive(Debug)]
++pub(crate) struct RecvWindow {
++    credit: u32,
++    unread: u32,
++    to_grant: u32,
++}
++
++impl RecvWindow {
++    pub(crate) fn new() -> Self {
++        Self {
++            credit: WINDOW,
++            unread: 0,
++            to_grant: 0,
++        }
++    }
++
++    /// Takes in a DATA payload of `len` bytes. Over the sender's credit, the stream is to be reset.
++    pub(crate) fn receive(&mut self, len: usize) -> Result<(), FlowError> {
++        let over = FlowError::OverCredit {
++            len,
++            credit: self.credit,
++        };
++        let len = u32::try_from(len).map_err(|_| over)?;
++        self.credit = self.credit.checked_sub(len).ok_or(over)?;
++        self.unread += len;
++        Ok(())
++    }
++
++    /// Notes that the app read `len` bytes; returns a CREDIT to send once enough has been read.
++    pub(crate) fn consume(&mut self, len: usize) -> Option<u32> {
++        let len = self.unread.min(u32::try_from(len).unwrap_or(u32::MAX));
++        self.unread -= len;
++        self.to_grant += len;
++        if self.to_grant < GRANT_AT {
++            return None;
++        }
++        self.credit += self.to_grant;
++        Some(std::mem::take(&mut self.to_grant))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const WINDOW_USIZE: usize = WINDOW as usize;
++
++    #[test]
++    fn a_sender_starts_with_the_whole_window() {
++        assert_eq!(SendCredit::new().available(), WINDOW);
++    }
++
++    #[test]
++    fn a_sender_spends_up_to_its_credit_then_waits() {
++        let mut credit = SendCredit::new();
++        assert_eq!(credit.take(1000), 1000);
++        assert_eq!(credit.take(WINDOW_USIZE), WINDOW_USIZE - 1000);
++        assert_eq!(credit.take(1), 0);
++        assert_eq!(credit.available(), 0);
++    }
++
++    #[test]
++    fn a_sender_takes_nothing_for_nothing() {
++        let mut credit = SendCredit::new();
++        assert_eq!(credit.take(0), 0);
++        assert_eq!(credit.available(), WINDOW);
++    }
++
++    #[test]
++    fn a_grant_restores_credit_up_to_the_window() {
++        let mut credit = SendCredit::new();
++        credit.take(WINDOW_USIZE);
++        assert_eq!(credit.grant(WINDOW), Ok(()));
++        assert_eq!(credit.available(), WINDOW);
++    }
++
++    #[test]
++    fn a_grant_past_the_window_is_refused() {
++        let mut credit = SendCredit::new();
++        credit.take(10);
++        assert_eq!(credit.grant(11), Err(FlowError::OverWindow { grant: 11 }));
++        assert_eq!(
++            credit.grant(u32::MAX),
++            Err(FlowError::OverWindow { grant: u32::MAX })
++        );
++        assert_eq!(credit.available(), WINDOW - 10);
++    }
++
++    #[test]
++    fn a_receiver_takes_the_whole_window() {
++        let mut window = RecvWindow::new();
++        assert_eq!(window.receive(WINDOW_USIZE), Ok(()));
++    }
++
++    #[test]
++    fn a_sender_over_its_credit_is_refused_for_reset() {
++        let mut window = RecvWindow::new();
++        assert_eq!(
++            window.receive(WINDOW_USIZE + 1),
++            Err(FlowError::OverCredit {
++                len: WINDOW_USIZE + 1,
++                credit: WINDOW
++            })
++        );
++        window.receive(WINDOW_USIZE - 1).unwrap();
++        assert_eq!(
++            window.receive(2),
++            Err(FlowError::OverCredit { len: 2, credit: 1 })
++        );
++    }
++
++    #[test]
++    fn credit_goes_back_once_half_the_window_is_read() {
++        let mut window = RecvWindow::new();
++        window.receive(WINDOW_USIZE).unwrap();
++        assert_eq!(window.consume(GRANT_AT as usize - 1), None);
++        assert_eq!(window.consume(1), Some(GRANT_AT));
++        assert_eq!(window.receive(GRANT_AT as usize), Ok(()));
++        assert!(window.receive(1).is_err());
++    }
++
++    #[test]
++    fn reading_more_than_arrived_counts_only_what_arrived() {
++        let mut window = RecvWindow::new();
++        window.receive(GRANT_AT as usize).unwrap();
++        assert_eq!(window.consume(WINDOW_USIZE), Some(GRANT_AT));
++        assert_eq!(window.consume(1), None);
++    }
++
++    #[test]
++    fn sender_and_receiver_move_a_stream_of_many_windows() {
++        let (mut send, mut recv) = (SendCredit::new(), RecvWindow::new());
++        let mut moved = 0;
++        while moved < 10 * WINDOW_USIZE {
++            let n = send.take(32 * 1024);
++            assert!(n > 0, "the sender stalled after {moved} bytes");
++            recv.receive(n).unwrap();
++            if let Some(grant) = recv.consume(n) {
++                send.grant(grant).unwrap();
++            }
++            moved += n;
++        }
++    }
++}
+diff --git a/src/wire/frame.rs b/src/wire/frame.rs
+new file mode 100644
+index 0000000..6c0abe0
+--- /dev/null
++++ b/src/wire/frame.rs
+@@ -0,0 +1,471 @@
++//! Frames: `len: u32le` (everything after it) · `kind: u8` · `stream: u32le` · payload. Encoding and decoding are
++//! plain functions over buffers.
++
++use thiserror::Error;
++
++use super::streams::StreamId;
++
++/// The largest MSG payload, and the largest of any frame (HELLO, OPEN and END carry one value too).
++pub(crate) const MAX_MSG: usize = 4 * 1024 * 1024;
++/// The largest DATA payload.
++pub(crate) const MAX_DATA: usize = 32 * 1024;
++/// A CREDIT's payload: one `u32le`.
++const CREDIT_LEN: usize = 4;
++
++/// The bytes of `len` itself.
++const LEN_LEN: usize = 4;
++/// What `len` counts besides the payload: the kind and the stream.
++const HEADER_LEN: usize = 1 + 4;
++
++/// What a frame is.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) enum Kind {
++    /// Both sides, first, on stream 0: who is talking (JSON).
++    Hello,
++    /// The client opens a stream (JSON).
++    Open,
++    /// One serialized value: a reply, an event.
++    Msg,
++    /// Raw bytes, under flow control.
++    Data,
++    /// More flow-control credit: one `u32le`.
++    Credit,
++    /// The sender's side of a stream is finished, maybe with an error (JSON).
++    End,
++    /// Both directions of a stream are aborted.
++    Reset,
++}
++
++impl Kind {
++    const fn byte(self) -> u8 {
++        match self {
++            Self::Hello => 1,
++            Self::Open => 2,
++            Self::Msg => 3,
++            Self::Data => 4,
++            Self::Credit => 5,
++            Self::End => 6,
++            Self::Reset => 7,
++        }
++    }
++
++    const fn from_byte(byte: u8) -> Option<Self> {
++        Some(match byte {
++            1 => Self::Hello,
++            2 => Self::Open,
++            3 => Self::Msg,
++            4 => Self::Data,
++            5 => Self::Credit,
++            6 => Self::End,
++            7 => Self::Reset,
++            _ => return None,
++        })
++    }
++
++    /// The sizes a payload of this kind may have.
++    const fn payload_sizes(self) -> (usize, usize) {
++        match self {
++            Self::Hello | Self::Open | Self::Msg | Self::End => (0, MAX_MSG),
++            Self::Data => (0, MAX_DATA),
++            Self::Credit => (CREDIT_LEN, CREDIT_LEN),
++            Self::Reset => (0, 0),
++        }
++    }
++}
++
++/// A frame that breaks the wire's rules. Each ends the connection, except where the design says to reset a stream.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
++pub(crate) enum FrameError {
++    #[error("a frame's length {0} is shorter than its header")]
++    TooShort(u32),
++    #[error("unknown frame kind {0}")]
++    UnknownKind(u8),
++    #[error("a frame of {len} bytes is over the limit of {max}")]
++    TooLarge { len: usize, max: usize },
++    #[error("a {kind:?} payload of {len} bytes, outside {min}..={max}")]
++    WrongSize {
++        kind: Kind,
++        len: usize,
++        min: usize,
++        max: usize,
++    },
++    #[error("a {kind:?} frame on stream {stream}")]
++    WrongStream { kind: Kind, stream: StreamId },
++}
++
++/// One frame, valid by construction: its payload fits its kind, and only a HELLO is on stream 0.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) struct Frame {
++    kind: Kind,
++    stream: StreamId,
++    payload: Vec<u8>,
++}
++
++impl Frame {
++    pub(crate) fn new(kind: Kind, stream: StreamId, payload: Vec<u8>) -> Result<Self, FrameError> {
++        let (min, max) = kind.payload_sizes();
++        if payload.len() < min || payload.len() > max {
++            return Err(FrameError::WrongSize {
++                kind,
++                len: payload.len(),
++                min,
++                max,
++            });
++        }
++        if (kind == Kind::Hello) != (stream == StreamId::CONNECTION) {
++            return Err(FrameError::WrongStream { kind, stream });
++        }
++        Ok(Self {
++            kind,
++            stream,
++            payload,
++        })
++    }
++
++    pub(crate) fn credit(stream: StreamId, amount: u32) -> Result<Self, FrameError> {
++        Self::new(Kind::Credit, stream, amount.to_le_bytes().to_vec())
++    }
++
++    pub(crate) fn reset(stream: StreamId) -> Result<Self, FrameError> {
++        Self::new(Kind::Reset, stream, Vec::new())
++    }
++
++    pub(crate) const fn kind(&self) -> Kind {
++        self.kind
++    }
++
++    pub(crate) const fn stream(&self) -> StreamId {
++        self.stream
++    }
++
++    pub(crate) fn payload(&self) -> &[u8] {
++        &self.payload
++    }
++
++    pub(crate) fn into_payload(self) -> Vec<u8> {
++        self.payload
++    }
++
++    /// A CREDIT's amount; `None` for any other kind.
++    pub(crate) fn credit_amount(&self) -> Option<u32> {
++        match (
++            self.kind,
++            <[u8; CREDIT_LEN]>::try_from(self.payload.as_slice()),
++        ) {
++            (Kind::Credit, Ok(bytes)) => Some(u32::from_le_bytes(bytes)),
++            _ => None,
++        }
++    }
++
++    /// Appends the frame's bytes to `out`.
++    pub(crate) fn encode(&self, out: &mut Vec<u8>) {
++        let len = u32::try_from(HEADER_LEN + self.payload.len())
++            .expect("a payload is at most 4 MiB, which Frame::new checked");
++        out.reserve(LEN_LEN + HEADER_LEN + self.payload.len());
++        out.extend_from_slice(&len.to_le_bytes());
++        out.push(self.kind.byte());
++        out.extend_from_slice(&self.stream.get().to_le_bytes());
++        out.extend_from_slice(&self.payload);
++    }
++
++    /// Reads one frame from the start of `buf`: the frame and how many bytes it took, or `None` until `buf` holds a
++    /// whole one. A length over the limits fails as soon as the header is in, before its payload is waited for.
++    pub(crate) fn decode(buf: &[u8]) -> Result<Option<(Self, usize)>, FrameError> {
++        let Some(len) = read_u32(buf, 0) else {
++            return Ok(None);
++        };
++        let len_usize = usize::try_from(len).map_err(|_| FrameError::TooLarge {
++            len: usize::MAX,
++            max: MAX_MSG,
++        })?;
++        let Some(payload_len) = len_usize.checked_sub(HEADER_LEN) else {
++            return Err(FrameError::TooShort(len));
++        };
++        if payload_len > MAX_MSG {
++            return Err(FrameError::TooLarge {
++                len: payload_len,
++                max: MAX_MSG,
++            });
++        }
++        let Some(&kind_byte) = buf.get(LEN_LEN) else {
++            return Ok(None);
++        };
++        let kind = Kind::from_byte(kind_byte).ok_or(FrameError::UnknownKind(kind_byte))?;
++        let (min, max) = kind.payload_sizes();
++        if payload_len < min || payload_len > max {
++            return Err(FrameError::WrongSize {
++                kind,
++                len: payload_len,
++                min,
++                max,
++            });
++        }
++        let end = LEN_LEN + len_usize;
++        if buf.len() < end {
++            return Ok(None);
++        }
++        let stream = StreamId::from_wire(
++            read_u32(buf, LEN_LEN + 1).expect("the whole frame is in the buffer"),
++        );
++        let frame = Self::new(kind, stream, buf[LEN_LEN + HEADER_LEN..end].to_vec())?;
++        Ok(Some((frame, end)))
++    }
++}
++
++fn read_u32(buf: &[u8], at: usize) -> Option<u32> {
++    let bytes = buf.get(at..at + 4)?;
++    Some(u32::from_le_bytes(bytes.try_into().ok()?))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn id(n: u32) -> StreamId {
++        StreamId::from_wire(n)
++    }
++
++    fn encoded(frame: &Frame) -> Vec<u8> {
++        let mut out = Vec::new();
++        frame.encode(&mut out);
++        out
++    }
++
++    /// The golden vectors: each kind's bytes, fixed. Changing one changes the wire's version.
++    fn golden() -> Vec<(Frame, Vec<u8>)> {
++        let hello = br#"{"corridor":1}"#.to_vec();
++        let open = br#"{"kind":"call","body":null}"#.to_vec();
++        vec![
++            (
++                Frame::new(Kind::Hello, StreamId::CONNECTION, hello.clone()).unwrap(),
++                [&[19, 0, 0, 0, 1, 0, 0, 0, 0][..], &hello].concat(),
++            ),
++            (
++                Frame::new(Kind::Open, id(1), open.clone()).unwrap(),
++                [&[32, 0, 0, 0, 2, 1, 0, 0, 0][..], &open].concat(),
++            ),
++            (
++                Frame::new(Kind::Msg, id(3), b"\"hi\"".to_vec()).unwrap(),
++                vec![9, 0, 0, 0, 3, 3, 0, 0, 0, b'"', b'h', b'i', b'"'],
++            ),
++            (
++                Frame::new(Kind::Data, id(5), vec![0, 1, 0xFF]).unwrap(),
++                vec![8, 0, 0, 0, 4, 5, 0, 0, 0, 0, 1, 0xFF],
++            ),
++            (
++                Frame::credit(id(7), 1 << 20).unwrap(),
++                vec![9, 0, 0, 0, 5, 7, 0, 0, 0, 0x00, 0x00, 0x10, 0x00],
++            ),
++            (
++                Frame::new(Kind::End, id(9), b"{}".to_vec()).unwrap(),
++                vec![7, 0, 0, 0, 6, 9, 0, 0, 0, b'{', b'}'],
++            ),
++            (
++                Frame::reset(id(0x0102_0301)).unwrap(),
++                vec![5, 0, 0, 0, 7, 0x01, 0x03, 0x02, 0x01],
++            ),
++        ]
++    }
++
++    #[test]
++    fn every_kind_encodes_to_its_golden_vector() {
++        for (frame, bytes) in golden() {
++            assert_eq!(encoded(&frame), bytes, "{:?}", frame.kind());
++        }
++    }
++
++    #[test]
++    fn every_golden_vector_decodes_to_its_frame() {
++        for (frame, bytes) in golden() {
++            assert_eq!(Frame::decode(&bytes), Ok(Some((frame, bytes.len()))));
++        }
++    }
++
++    #[test]
++    fn a_partial_frame_waits_for_more_at_every_cut() {
++        for (_, bytes) in golden() {
++            for cut in 0..bytes.len() {
++                assert_eq!(Frame::decode(&bytes[..cut]), Ok(None), "cut at {cut}");
++            }
++        }
++    }
++
++    #[test]
++    fn frames_back_to_back_decode_one_at_a_time() {
++        let all: Vec<u8> = golden().into_iter().flat_map(|(_, bytes)| bytes).collect();
++        let mut rest = all.as_slice();
++        let mut kinds = Vec::new();
++        while let Some((frame, used)) = Frame::decode(rest).unwrap() {
++            kinds.push(frame.kind());
++            rest = &rest[used..];
++        }
++        assert_eq!(rest, [0_u8; 0]);
++        assert_eq!(
++            kinds,
++            [
++                Kind::Hello,
++                Kind::Open,
++                Kind::Msg,
++                Kind::Data,
++                Kind::Credit,
++                Kind::End,
++                Kind::Reset
++            ]
++        );
++    }
++
++    #[test]
++    fn a_msg_of_4_mib_goes_and_one_byte_more_is_refused() {
++        let frame = Frame::new(Kind::Msg, id(1), vec![b'x'; MAX_MSG]).unwrap();
++        let bytes = encoded(&frame);
++        assert_eq!(Frame::decode(&bytes), Ok(Some((frame, bytes.len()))));
++        assert_eq!(
++            Frame::new(Kind::Msg, id(1), vec![b'x'; MAX_MSG + 1]),
++            Err(FrameError::WrongSize {
++                kind: Kind::Msg,
++                len: MAX_MSG + 1,
++                min: 0,
++                max: MAX_MSG
++            })
++        );
++    }
++
++    #[test]
++    fn a_data_frame_of_32_kib_goes_and_one_byte_more_is_refused() {
++        let frame = Frame::new(Kind::Data, id(1), vec![7; MAX_DATA]).unwrap();
++        let bytes = encoded(&frame);
++        assert_eq!(Frame::decode(&bytes), Ok(Some((frame, bytes.len()))));
++        let wrong = FrameError::WrongSize {
++            kind: Kind::Data,
++            len: MAX_DATA + 1,
++            min: 0,
++            max: MAX_DATA,
++        };
++        assert_eq!(
++            Frame::new(Kind::Data, id(1), vec![7; MAX_DATA + 1]),
++            Err(wrong)
++        );
++        let header = header(MAX_DATA + 1, 4, 1);
++        assert_eq!(Frame::decode(&header), Err(wrong));
++    }
++
++    fn header(payload_len: usize, kind: u8, stream: u32) -> Vec<u8> {
++        let len = u32::try_from(payload_len + HEADER_LEN).unwrap();
++        [&len.to_le_bytes()[..], &[kind], &stream.to_le_bytes()].concat()
++    }
++
++    #[test]
++    fn an_oversized_length_fails_before_its_payload_arrives() {
++        let len = u32::try_from(MAX_MSG + HEADER_LEN + 1).unwrap();
++        assert_eq!(
++            Frame::decode(&len.to_le_bytes()),
++            Err(FrameError::TooLarge {
++                len: MAX_MSG + 1,
++                max: MAX_MSG
++            })
++        );
++        assert_eq!(
++            Frame::decode(&u32::MAX.to_le_bytes()),
++            Err(FrameError::TooLarge {
++                len: usize::try_from(u32::MAX).unwrap() - HEADER_LEN,
++                max: MAX_MSG
++            })
++        );
++    }
++
++    #[test]
++    fn a_length_shorter_than_the_header_is_refused() {
++        for len in 0..5_u32 {
++            assert_eq!(
++                Frame::decode(&len.to_le_bytes()),
++                Err(FrameError::TooShort(len))
++            );
++        }
++    }
++
++    #[test]
++    fn an_unknown_kind_is_refused() {
++        for kind in [0, 8, 0xFF] {
++            assert_eq!(
++                Frame::decode(&header(0, kind, 1)),
++                Err(FrameError::UnknownKind(kind))
++            );
++        }
++    }
++
++    #[test]
++    fn a_credit_must_carry_exactly_four_bytes() {
++        for len in [0, 3, 5] {
++            let wrong = FrameError::WrongSize {
++                kind: Kind::Credit,
++                len,
++                min: 4,
++                max: 4,
++            };
++            assert_eq!(Frame::decode(&header(len, 5, 1)), Err(wrong));
++            assert_eq!(Frame::new(Kind::Credit, id(1), vec![0; len]), Err(wrong));
++        }
++    }
++
++    #[test]
++    fn a_reset_carries_nothing() {
++        let wrong = FrameError::WrongSize {
++            kind: Kind::Reset,
++            len: 1,
++            min: 0,
++            max: 0,
++        };
++        assert_eq!(Frame::decode(&header(1, 7, 1)), Err(wrong));
++    }
++
++    #[test]
++    fn only_a_hello_is_on_stream_0() {
++        let not_zero = FrameError::WrongStream {
++            kind: Kind::Hello,
++            stream: id(1),
++        };
++        assert_eq!(Frame::new(Kind::Hello, id(1), Vec::new()), Err(not_zero));
++        assert_eq!(Frame::decode(&header(0, 1, 1)), Err(not_zero));
++        for kind in [Kind::Open, Kind::Msg, Kind::Data, Kind::End, Kind::Reset] {
++            assert_eq!(
++                Frame::new(kind, StreamId::CONNECTION, Vec::new()),
++                Err(FrameError::WrongStream {
++                    kind,
++                    stream: StreamId::CONNECTION
++                })
++            );
++        }
++        assert_eq!(
++            Frame::decode(&header(0, 3, 0)),
++            Err(FrameError::WrongStream {
++                kind: Kind::Msg,
++                stream: StreamId::CONNECTION
++            })
++        );
++    }
++
++    #[test]
++    fn a_credit_reads_back_its_amount_and_other_kinds_have_none() {
++        assert_eq!(Frame::credit(id(1), 0).unwrap().credit_amount(), Some(0));
++        assert_eq!(
++            Frame::credit(id(1), u32::MAX).unwrap().credit_amount(),
++            Some(u32::MAX)
++        );
++        assert_eq!(
++            Frame::new(Kind::Data, id(1), vec![0; 4])
++                .unwrap()
++                .credit_amount(),
++            None
++        );
++    }
++
++    #[test]
++    fn a_frame_gives_back_its_parts() {
++        let frame = Frame::new(Kind::Msg, id(3), b"1".to_vec()).unwrap();
++        assert_eq!(
++            (frame.kind(), frame.stream(), frame.payload()),
++            (Kind::Msg, id(3), &b"1"[..])
++        );
++        assert_eq!(frame.into_payload(), b"1");
++    }
++}
+diff --git a/src/wire/io.rs b/src/wire/io.rs
+new file mode 100644
+index 0000000..68d9add
+--- /dev/null
++++ b/src/wire/io.rs
+@@ -0,0 +1,274 @@
++//! Frames over a byte stream: the reader finds the preamble and then reads frames; the writer queues frames and
++//! sends them together, so a pipelined start (HELLO, OPEN and the request) is one write.
++
++use std::io;
++
++use thiserror::Error;
++use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
++
++use super::frame::{Frame, FrameError};
++use super::preamble::{self, PREAMBLE, SHOWN, Scan};
++
++/// How much the reader asks for at a time.
++const READ_CHUNK: usize = 16 * 1024;
++
++/// The preamble didn't come. Carries at most the first [`SHOWN`] bytes of what came instead.
++#[derive(Debug, Error)]
++pub(crate) enum PreambleError {
++    #[error("no preamble in the first 64 KiB; the output began: {}", .shown.escape_ascii())]
++    TooMuchNoise { shown: Vec<u8> },
++    #[error("the output ended before the preamble; it began: {}", .shown.escape_ascii())]
++    Ended { shown: Vec<u8> },
++    #[error(transparent)]
++    Io(#[from] io::Error),
++}
++
++#[derive(Debug, Error)]
++pub(crate) enum ReadError {
++    #[error(transparent)]
++    Frame(#[from] FrameError),
++    #[error("the stream ended inside a frame")]
++    Truncated,
++    #[error(transparent)]
++    Io(#[from] io::Error),
++}
++
++#[derive(Debug)]
++pub(crate) struct FrameReader<R> {
++    inner: R,
++    buf: Vec<u8>,
++}
++
++impl<R: AsyncRead + Unpin> FrameReader<R> {
++    pub(crate) fn new(inner: R) -> Self {
++        Self {
++            inner,
++            buf: Vec::new(),
++        }
++    }
++
++    /// Reads more into the buffer; whether anything came (false at the end of the stream).
++    async fn fill(&mut self) -> io::Result<bool> {
++        self.buf.reserve(READ_CHUNK);
++        Ok(self.inner.read_buf(&mut self.buf).await? > 0)
++    }
++
++    /// Skips what comes before the preamble, and the preamble.
++    pub(crate) async fn read_preamble(&mut self) -> Result<(), PreambleError> {
++        loop {
++            match preamble::scan(&self.buf) {
++                Scan::Found { end } => {
++                    tracing::trace!(skipped = end - PREAMBLE.len(), "preamble");
++                    self.buf.drain(..end);
++                    return Ok(());
++                }
++                Scan::TooMuchNoise => {
++                    return Err(PreambleError::TooMuchNoise {
++                        shown: self.shown(),
++                    });
++                }
++                Scan::NeedMore => {
++                    if !self.fill().await? {
++                        return Err(PreambleError::Ended {
++                            shown: self.shown(),
++                        });
++                    }
++                }
++            }
++        }
++    }
++
++    fn shown(&self) -> Vec<u8> {
++        self.buf[..self.buf.len().min(SHOWN)].to_vec()
++    }
++
++    /// The next frame, or `None` when the stream ends between frames.
++    pub(crate) async fn read(&mut self) -> Result<Option<Frame>, ReadError> {
++        loop {
++            if let Some((frame, used)) = Frame::decode(&self.buf)? {
++                self.buf.drain(..used);
++                tracing::trace!(kind = ?frame.kind(), stream = %frame.stream(), len = frame.payload().len(), "frame in");
++                return Ok(Some(frame));
++            }
++            if !self.fill().await? {
++                return if self.buf.is_empty() {
++                    Ok(None)
++                } else {
++                    Err(ReadError::Truncated)
++                };
++            }
++        }
++    }
++}
++
++#[derive(Debug)]
++pub(crate) struct FrameWriter<W> {
++    inner: W,
++    buf: Vec<u8>,
++}
++
++impl<W: AsyncWrite + Unpin> FrameWriter<W> {
++    pub(crate) fn new(inner: W) -> Self {
++        Self {
++            inner,
++            buf: Vec::new(),
++        }
++    }
++
++    pub(crate) fn queue_preamble(&mut self) {
++        self.buf.extend_from_slice(PREAMBLE);
++    }
++
++    /// Adds a frame to the next [`flush`](Self::flush).
++    pub(crate) fn queue(&mut self, frame: &Frame) {
++        tracing::trace!(kind = ?frame.kind(), stream = %frame.stream(), len = frame.payload().len(), "frame out");
++        frame.encode(&mut self.buf);
++    }
++
++    /// Writes everything queued, in one write where the stream allows.
++    pub(crate) async fn flush(&mut self) -> io::Result<()> {
++        self.inner.write_all(&self.buf).await?;
++        self.buf.clear();
++        self.inner.flush().await
++    }
++
++    /// Writes what is queued and ends the stream, so the peer reads its end. The stream is dropped too: a child's stdin
++    /// closes only then.
++    pub(crate) async fn close(mut self) -> io::Result<()> {
++        self.flush().await?;
++        self.inner.shutdown().await
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use tokio::io::{AsyncWriteExt, duplex};
++
++    use super::super::frame::{Kind, MAX_MSG};
++    use super::super::preamble::MAX_NOISE;
++    use super::super::streams::StreamId;
++    use super::*;
++
++    fn msg(stream: u32, payload: &[u8]) -> Frame {
++        Frame::new(Kind::Msg, StreamId::from_wire(stream), payload.to_vec()).unwrap()
++    }
++
++    #[tokio::test]
++    async fn frames_pass_through_a_pipe_in_order() {
++        let (near, far) = duplex(64);
++        let mut writer = FrameWriter::new(near);
++        let mut reader = FrameReader::new(far);
++        let frames = [
++            msg(1, b"1"),
++            Frame::credit(StreamId::from_wire(1), 5).unwrap(),
++            msg(3, &[b'x'; 1000]),
++        ];
++        let outgoing = frames.clone();
++        let send = tokio::spawn(async move {
++            writer.queue_preamble();
++            for frame in &outgoing {
++                writer.queue(frame);
++            }
++            writer.close().await.unwrap();
++        });
++        reader.read_preamble().await.unwrap();
++        for frame in frames {
++            assert_eq!(reader.read().await.unwrap(), Some(frame));
++        }
++        assert_eq!(reader.read().await.unwrap(), None);
++        send.await.unwrap();
++    }
++
++    #[tokio::test]
++    async fn a_4_mib_msg_arrives_whole_through_a_small_pipe() {
++        let (near, far) = duplex(4096);
++        let big = msg(1, &vec![b'y'; MAX_MSG]);
++        let outgoing = big.clone();
++        let send = tokio::spawn(async move {
++            let mut writer = FrameWriter::new(near);
++            writer.queue(&outgoing);
++            writer.close().await.unwrap();
++        });
++        let mut reader = FrameReader::new(far);
++        assert_eq!(reader.read().await.unwrap(), Some(big));
++        send.await.unwrap();
++    }
++
++    #[tokio::test]
++    async fn a_pipelined_start_is_one_write() {
++        let mut writer = FrameWriter::new(Vec::new());
++        writer.queue(&Frame::new(Kind::Hello, StreamId::CONNECTION, b"{}".to_vec()).unwrap());
++        writer.queue(&Frame::new(Kind::Open, StreamId::from_wire(1), b"{}".to_vec()).unwrap());
++        writer.queue(&msg(1, b"1"));
++        assert_eq!(writer.inner, [0_u8; 0]);
++        writer.flush().await.unwrap();
++        let mut reader = FrameReader::new(writer.inner.as_slice());
++        let kinds = [Kind::Hello, Kind::Open, Kind::Msg];
++        for kind in kinds {
++            assert_eq!(reader.read().await.unwrap().map(|f| f.kind()), Some(kind));
++        }
++    }
++
++    async fn read_preamble_after(noise: &[u8]) -> Result<(), PreambleError> {
++        let (mut near, far) = duplex(1024);
++        let bytes = [noise, PREAMBLE].concat();
++        let send = tokio::spawn(async move { near.write_all(&bytes).await });
++        let result = FrameReader::new(far).read_preamble().await;
++        drop(send);
++        result
++    }
++
++    #[tokio::test]
++    async fn the_preamble_is_found_behind_64_kib_of_noise() {
++        read_preamble_after(&vec![b'n'; MAX_NOISE]).await.unwrap();
++    }
++
++    #[tokio::test]
++    async fn the_preamble_behind_more_noise_fails_showing_200_bytes() {
++        let noise: Vec<u8> = (0..=MAX_NOISE)
++            .map(|n| u8::try_from(n % 251).unwrap())
++            .collect();
++        let Err(PreambleError::TooMuchNoise { shown }) = read_preamble_after(&noise).await else {
++            panic!("expected too much noise")
++        };
++        assert_eq!(shown, noise[..SHOWN]);
++    }
++
++    #[tokio::test]
++    async fn an_output_that_ends_before_the_preamble_shows_what_came() {
++        let mut reader = FrameReader::new(&b"sh: 1: exec: notes-1.4.0: not found\n"[..]);
++        let error = reader.read_preamble().await.unwrap_err();
++        assert!(
++            matches!(&error, PreambleError::Ended { shown } if shown.starts_with(b"sh: 1:")),
++            "{error}"
++        );
++        assert!(error.to_string().contains("not found"));
++    }
++
++    #[tokio::test]
++    async fn frames_right_behind_the_preamble_are_kept() {
++        let mut bytes = [&b"motd\n"[..], PREAMBLE].concat();
++        msg(1, b"1").encode(&mut bytes);
++        let mut reader = FrameReader::new(bytes.as_slice());
++        reader.read_preamble().await.unwrap();
++        assert_eq!(reader.read().await.unwrap(), Some(msg(1, b"1")));
++    }
++
++    #[tokio::test]
++    async fn a_stream_cut_inside_a_frame_is_truncated() {
++        let mut bytes = Vec::new();
++        msg(1, b"12345").encode(&mut bytes);
++        bytes.pop();
++        let mut reader = FrameReader::new(bytes.as_slice());
++        assert!(matches!(reader.read().await, Err(ReadError::Truncated)));
++    }
++
++    #[tokio::test]
++    async fn a_bad_frame_is_an_error() {
++        let mut reader = FrameReader::new(&[5, 0, 0, 0, 99, 1, 0, 0, 0][..]);
++        assert!(matches!(
++            reader.read().await,
++            Err(ReadError::Frame(FrameError::UnknownKind(99)))
++        ));
++    }
++}
+diff --git a/src/wire/messages.rs b/src/wire/messages.rs
+new file mode 100644
+index 0000000..4ec147e
+--- /dev/null
++++ b/src/wire/messages.rs
+@@ -0,0 +1,196 @@
++//! The JSON payloads of HELLO, OPEN and END.
++
++use serde::de::DeserializeOwned;
++use serde::{Deserialize, Serialize};
++
++use crate::names::{AppName, Version};
++
++/// The wire's version, in the HELLO and the preamble.
++pub(crate) const WIRE_VERSION: u32 = 1;
++
++/// Each side's first frame.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++pub(crate) struct Hello {
++    /// The wire's version.
++    pub(crate) corridor: u32,
++    pub(crate) app: App,
++    /// The host's side only.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub(crate) host: Option<Host>,
++}
++
++/// The app's protocol: its `NAME` and `VERSION`.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++pub(crate) struct App {
++    pub(crate) name: AppName,
++    pub(crate) version: u32,
++}
++
++/// The machine the host program runs on. Data from the remote, shown to the app and never put into a command.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++pub(crate) struct Host {
++    /// The host program's release version.
++    pub(crate) version: Version,
++    pub(crate) os: String,
++    pub(crate) cpu: String,
++    pub(crate) hostname: String,
++    pub(crate) user: String,
++    pub(crate) home: String,
++}
++
++/// What kind of stream an OPEN starts.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "lowercase")]
++pub(crate) enum StreamKind {
++    Call,
++    Subscribe,
++    Bytes,
++}
++
++/// A stream's first frame: its kind and the app's request.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++pub(crate) struct Open {
++    pub(crate) kind: StreamKind,
++    pub(crate) body: serde_json::Value,
++}
++
++/// The end of one side of a stream.
++#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
++pub(crate) struct End {
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub(crate) error: Option<EndError>,
++}
++
++/// The handler's error, carried to the client.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++pub(crate) struct EndError {
++    pub(crate) code: String,
++    pub(crate) message: String,
++    pub(crate) retryable: bool,
++}
++
++/// A value as a payload.
++pub(crate) fn to_payload<T: Serialize>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
++    serde_json::to_vec(value)
++}
++
++/// A payload as a value; the peer's bytes, so any failure is the peer's.
++pub(crate) fn from_payload<T: DeserializeOwned>(payload: &[u8]) -> Result<T, serde_json::Error> {
++    serde_json::from_slice(payload)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn host_hello() -> Hello {
++        Hello {
++            corridor: WIRE_VERSION,
++            app: App {
++                name: AppName::new("notes").unwrap(),
++                version: 3,
++            },
++            host: Some(Host {
++                version: Version::new("1.4.0").unwrap(),
++                os: "linux".into(),
++                cpu: "aarch64".into(),
++                hostname: "build-box".into(),
++                user: "me".into(),
++                home: "/home/me".into(),
++            }),
++        }
++    }
++
++    /// The golden JSON: each payload's text, fixed. Changing one changes the wire's version.
++    #[test]
++    fn payloads_encode_to_their_golden_json() {
++        let client_hello = Hello {
++            host: None,
++            ..host_hello()
++        };
++        let cases: [(Vec<u8>, &str); 6] = [
++            (
++                to_payload(&client_hello).unwrap(),
++                r#"{"corridor":1,"app":{"name":"notes","version":3}}"#,
++            ),
++            (
++                to_payload(&host_hello()).unwrap(),
++                r#"{"corridor":1,"app":{"name":"notes","version":3},"host":{"version":"1.4.0","os":"linux","cpu":"aarch64","hostname":"build-box","user":"me","home":"/home/me"}}"#,
++            ),
++            (
++                to_payload(&Open {
++                    kind: StreamKind::Call,
++                    body: serde_json::json!({"Notes": {"notebook": "n1"}}),
++                })
++                .unwrap(),
++                r#"{"kind":"call","body":{"Notes":{"notebook":"n1"}}}"#,
++            ),
++            (
++                to_payload(&Open {
++                    kind: StreamKind::Subscribe,
++                    body: serde_json::Value::Null,
++                })
++                .unwrap(),
++                r#"{"kind":"subscribe","body":null}"#,
++            ),
++            (to_payload(&End::default()).unwrap(), "{}"),
++            (
++                to_payload(&End {
++                    error: Some(EndError {
++                        code: "not_found".into(),
++                        message: "no such note".into(),
++                        retryable: false,
++                    }),
++                })
++                .unwrap(),
++                r#"{"error":{"code":"not_found","message":"no such note","retryable":false}}"#,
++            ),
++        ];
++        for (payload, json) in cases {
++            assert_eq!(String::from_utf8(payload).unwrap(), json);
++        }
++    }
++
++    #[test]
++    fn payloads_decode_back() {
++        assert_eq!(
++            from_payload::<Hello>(&to_payload(&host_hello()).unwrap()).unwrap(),
++            host_hello()
++        );
++        let bytes = Open {
++            kind: StreamKind::Bytes,
++            body: serde_json::json!([1, 2]),
++        };
++        assert_eq!(
++            from_payload::<Open>(&to_payload(&bytes).unwrap()).unwrap(),
++            bytes
++        );
++    }
++
++    #[test]
++    fn a_hello_with_fields_from_a_later_version_still_decodes() {
++        let hello: Hello = from_payload(
++            br#"{"corridor":2,"app":{"name":"notes","version":3},"compression":true}"#,
++        )
++        .unwrap();
++        assert_eq!(hello.corridor, 2);
++    }
++
++    #[test]
++    fn malformed_payloads_are_refused() {
++        for payload in [
++            &b""[..],
++            b"{",
++            b"null",
++            br#"{"corridor":1}"#,
++            br#"{"corridor":-1,"app":{"name":"notes","version":3}}"#,
++            br#"{"corridor":1,"app":{"name":"Notes; rm -rf","version":3}}"#,
++            br#"{"corridor":1,"app":{"name":"notes","version":3},"host":{"version":"../x","os":"","cpu":"","hostname":"","user":"","home":""}}"#,
++        ] {
++            assert!(from_payload::<Hello>(payload).is_err(), "{}", String::from_utf8_lossy(payload));
++        }
++        assert!(from_payload::<Open>(br#"{"kind":"exec","body":null}"#).is_err());
++        assert!(from_payload::<Open>(br#"{"kind":"call"}"#).is_err());
++        assert!(from_payload::<End>(br#"{"error":{"code":"x"}}"#).is_err());
++    }
++}
+diff --git a/src/wire/outbox.rs b/src/wire/outbox.rs
+new file mode 100644
+index 0000000..49fc08a
+--- /dev/null
++++ b/src/wire/outbox.rs
+@@ -0,0 +1,122 @@
++//! The order frames go out in: interactive frames (calls, subscriptions, control) before bulk ones (a bytes stream's),
++//! so a download can't hold up a call. Within a class, frames keep their order.
++
++use std::collections::VecDeque;
++
++use super::frame::Frame;
++
++/// Which queue a frame waits in.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) enum Class {
++    /// A call's or a subscription's frames, CREDIT and RESET.
++    Interactive,
++    /// A bytes stream's frames, END included, so it stays behind the stream's DATA.
++    Bulk,
++}
++
++#[derive(Debug, Default)]
++pub(crate) struct Outbox {
++    interactive: VecDeque<Frame>,
++    bulk: VecDeque<Frame>,
++}
++
++impl Outbox {
++    pub(crate) fn push(&mut self, class: Class, frame: Frame) {
++        match class {
++            Class::Interactive => self.interactive.push_back(frame),
++            Class::Bulk => self.bulk.push_back(frame),
++        }
++    }
++
++    /// The next frame to write: an interactive one if any waits.
++    pub(crate) fn pop(&mut self) -> Option<Frame> {
++        self.interactive
++            .pop_front()
++            .or_else(|| self.bulk.pop_front())
++    }
++
++    pub(crate) fn is_empty(&self) -> bool {
++        self.interactive.is_empty() && self.bulk.is_empty()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::frame::{Kind, MAX_DATA};
++    use super::super::streams::StreamId;
++    use super::*;
++
++    fn data(stream: u32, n: u8) -> Frame {
++        Frame::new(Kind::Data, StreamId::from_wire(stream), vec![n; MAX_DATA]).unwrap()
++    }
++
++    fn msg(stream: u32, text: &str) -> Frame {
++        Frame::new(
++            Kind::Msg,
++            StreamId::from_wire(stream),
++            text.as_bytes().to_vec(),
++        )
++        .unwrap()
++    }
++
++    #[test]
++    fn an_empty_outbox_has_nothing_to_write() {
++        let mut outbox = Outbox::default();
++        assert!(outbox.is_empty());
++        assert_eq!(outbox.pop(), None);
++    }
++
++    #[test]
++    fn a_call_goes_before_a_download_already_queued() {
++        let mut outbox = Outbox::default();
++        for n in 0..1000 {
++            outbox.push(Class::Bulk, data(1, u8::try_from(n % 256).unwrap()));
++        }
++        outbox.push(Class::Interactive, msg(3, "\"reply\""));
++        assert_eq!(outbox.pop(), Some(msg(3, "\"reply\"")));
++        assert_eq!(outbox.pop(), Some(data(1, 0)));
++    }
++
++    #[test]
++    fn frames_keep_their_order_within_a_class() {
++        let mut outbox = Outbox::default();
++        outbox.push(Class::Bulk, data(1, 1));
++        outbox.push(Class::Interactive, msg(3, "1"));
++        outbox.push(Class::Bulk, data(1, 2));
++        outbox.push(
++            Class::Bulk,
++            Frame::new(Kind::End, StreamId::from_wire(1), b"{}".to_vec()).unwrap(),
++        );
++        outbox.push(Class::Interactive, msg(3, "2"));
++        let order: Vec<Frame> = std::iter::from_fn(|| outbox.pop()).collect();
++        assert_eq!(
++            order,
++            [
++                msg(3, "1"),
++                msg(3, "2"),
++                data(1, 1),
++                data(1, 2),
++                Frame::new(Kind::End, StreamId::from_wire(1), b"{}".to_vec()).unwrap()
++            ]
++        );
++        assert!(outbox.is_empty());
++    }
++
++    #[test]
++    fn interactive_frames_arriving_during_a_download_each_go_next() {
++        let mut outbox = Outbox::default();
++        for n in 0..10 {
++            outbox.push(Class::Bulk, data(1, n));
++        }
++        let mut written = Vec::new();
++        for n in 0..10 {
++            written.push(outbox.pop().unwrap());
++            outbox.push(Class::Interactive, msg(3, &n.to_string()));
++            written.push(outbox.pop().unwrap());
++        }
++        for (n, pair) in written.chunks(2).enumerate() {
++            assert_eq!(pair[0], data(1, u8::try_from(n).unwrap()));
++            assert_eq!(pair[1], msg(3, &n.to_string()));
++        }
++    }
++}
+diff --git a/src/wire/preamble.rs b/src/wire/preamble.rs
+new file mode 100644
+index 0000000..f5a8352
+--- /dev/null
++++ b/src/wire/preamble.rs
+@@ -0,0 +1,103 @@
++//! The preamble: the host writes it before its first frame. The client skips up to [`MAX_NOISE`] bytes before it (a
++//! login shell's motd), then gives up.
++
++/// The host's first bytes; the `1` is the wire's version.
++pub(crate) const PREAMBLE: &[u8] = b"\xFFCORRIDOR/1\n";
++
++/// The most bytes the client skips before the preamble.
++pub(crate) const MAX_NOISE: usize = 64 * 1024;
++
++/// How much of what came instead of the preamble an error shows.
++pub(crate) const SHOWN: usize = 200;
++
++/// Where a buffer stands in looking for the preamble.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) enum Scan {
++    /// Found; the frames start at `end`.
++    Found { end: usize },
++    /// Not yet, and more may come.
++    NeedMore,
++    /// More than [`MAX_NOISE`] bytes came first.
++    TooMuchNoise,
++}
++
++pub(crate) fn scan(buf: &[u8]) -> Scan {
++    let window = &buf[..buf.len().min(MAX_NOISE + PREAMBLE.len())];
++    match window.windows(PREAMBLE.len()).position(|w| w == PREAMBLE) {
++        Some(at) => Scan::Found {
++            end: at + PREAMBLE.len(),
++        },
++        None if buf.len() >= MAX_NOISE + PREAMBLE.len() => Scan::TooMuchNoise,
++        None => Scan::NeedMore,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_preamble_names_wire_version_1() {
++        assert_eq!(PREAMBLE, [&[0xFF][..], b"CORRIDOR/1\n"].concat());
++    }
++
++    #[test]
++    fn the_preamble_first_is_found_at_once() {
++        assert_eq!(
++            scan(PREAMBLE),
++            Scan::Found {
++                end: PREAMBLE.len()
++            }
++        );
++        let with_frames = [PREAMBLE, b"frames"].concat();
++        assert_eq!(
++            scan(&with_frames),
++            Scan::Found {
++                end: PREAMBLE.len()
++            }
++        );
++    }
++
++    #[test]
++    fn the_preamble_after_a_motd_is_found() {
++        let buf = [&b"Welcome to build-box\nLast login: today\n"[..], PREAMBLE].concat();
++        assert_eq!(scan(&buf), Scan::Found { end: buf.len() });
++    }
++
++    #[test]
++    fn a_partial_preamble_waits_for_more() {
++        assert_eq!(scan(b""), Scan::NeedMore);
++        assert_eq!(scan(b"motd\n"), Scan::NeedMore);
++        assert_eq!(scan(&PREAMBLE[..PREAMBLE.len() - 1]), Scan::NeedMore);
++    }
++
++    #[test]
++    fn a_lookalike_isnt_the_preamble() {
++        assert_eq!(scan(b"CORRIDOR/1\n"), Scan::NeedMore);
++        assert_eq!(scan(b"\xFFCORRIDOR/2\n"), Scan::NeedMore);
++    }
++
++    #[test]
++    fn the_preamble_after_64_kib_of_noise_is_found() {
++        let buf = [&vec![b'n'; MAX_NOISE][..], PREAMBLE].concat();
++        assert_eq!(scan(&buf), Scan::Found { end: buf.len() });
++    }
++
++    #[test]
++    fn the_preamble_after_64_kib_and_one_byte_of_noise_is_too_late() {
++        let buf = [&vec![b'n'; MAX_NOISE + 1][..], PREAMBLE].concat();
++        assert_eq!(scan(&buf), Scan::TooMuchNoise);
++    }
++
++    #[test]
++    fn noise_alone_gives_up_once_the_preamble_can_no_longer_fit() {
++        assert_eq!(
++            scan(&vec![b'n'; MAX_NOISE + PREAMBLE.len() - 1]),
++            Scan::NeedMore
++        );
++        assert_eq!(
++            scan(&vec![b'n'; MAX_NOISE + PREAMBLE.len()]),
++            Scan::TooMuchNoise
++        );
++    }
++}
+diff --git a/src/wire/streams.rs b/src/wire/streams.rs
+new file mode 100644
+index 0000000..e6e67d3
+--- /dev/null
++++ b/src/wire/streams.rs
+@@ -0,0 +1,220 @@
++//! Stream IDs: stream 0 is the connection's own (the HELLO); the client opens every other stream, with odd IDs that
++//! only increase, and at most [`MAX_OPEN`] at once.
++
++use std::collections::BTreeSet;
++use std::fmt;
++
++use thiserror::Error;
++
++/// The most streams open at once on one connection.
++pub(crate) const MAX_OPEN: usize = 64;
++
++/// A stream's ID on the wire.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
++pub(crate) struct StreamId(u32);
++
++impl StreamId {
++    /// The connection's own stream, which carries the HELLO.
++    pub(crate) const CONNECTION: Self = Self(0);
++
++    /// The ID as a frame carries it; any value, checked by whoever handles the frame.
++    pub(crate) const fn from_wire(id: u32) -> Self {
++        Self(id)
++    }
++
++    pub(crate) const fn get(self) -> u32 {
++        self.0
++    }
++
++    /// Whether the client opened it: client IDs are odd.
++    pub(crate) const fn is_client(self) -> bool {
++        self.0 % 2 == 1
++    }
++}
++
++impl fmt::Display for StreamId {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        self.0.fmt(f)
++    }
++}
++
++/// Why a stream can't be opened.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
++pub(crate) enum StreamError {
++    #[error("{MAX_OPEN} streams are open already")]
++    TooMany,
++    #[error("the connection has used up its stream IDs")]
++    Exhausted,
++    #[error("stream {0} isn't one the client may open")]
++    NotClients(StreamId),
++    #[error("stream {id} isn't above the last one opened, {last}")]
++    NotIncreasing { id: StreamId, last: StreamId },
++}
++
++/// The client's side: hands out odd, increasing IDs, at most [`MAX_OPEN`] open at once.
++#[derive(Debug)]
++pub(crate) struct Opener {
++    next: Option<u32>,
++    open: BTreeSet<StreamId>,
++}
++
++impl Opener {
++    pub(crate) fn new() -> Self {
++        Self {
++            next: Some(1),
++            open: BTreeSet::new(),
++        }
++    }
++
++    pub(crate) fn open(&mut self) -> Result<StreamId, StreamError> {
++        if self.open.len() >= MAX_OPEN {
++            return Err(StreamError::TooMany);
++        }
++        let id = self.next.ok_or(StreamError::Exhausted)?;
++        self.next = id.checked_add(2);
++        let id = StreamId(id);
++        self.open.insert(id);
++        Ok(id)
++    }
++
++    /// Ends a stream; whether it was open.
++    pub(crate) fn close(&mut self, id: StreamId) -> bool {
++        self.open.remove(&id)
++    }
++}
++
++/// The host's side: checks the client's OPENs against the same rules.
++#[derive(Debug)]
++pub(crate) struct Acceptor {
++    last: StreamId,
++    open: BTreeSet<StreamId>,
++}
++
++impl Acceptor {
++    pub(crate) fn new() -> Self {
++        Self {
++            last: StreamId::CONNECTION,
++            open: BTreeSet::new(),
++        }
++    }
++
++    pub(crate) fn accept(&mut self, id: StreamId) -> Result<(), StreamError> {
++        if !id.is_client() {
++            return Err(StreamError::NotClients(id));
++        }
++        if id <= self.last {
++            return Err(StreamError::NotIncreasing {
++                id,
++                last: self.last,
++            });
++        }
++        if self.open.len() >= MAX_OPEN {
++            return Err(StreamError::TooMany);
++        }
++        self.last = id;
++        self.open.insert(id);
++        Ok(())
++    }
++
++    pub(crate) fn is_open(&self, id: StreamId) -> bool {
++        self.open.contains(&id)
++    }
++
++    /// Ends a stream; whether it was open.
++    pub(crate) fn close(&mut self, id: StreamId) -> bool {
++        self.open.remove(&id)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_client_opens_odd_increasing_ids() {
++        let mut opener = Opener::new();
++        let ids: Vec<u32> = (0..4).map(|_| opener.open().unwrap().get()).collect();
++        assert_eq!(ids, [1, 3, 5, 7]);
++        assert!(ids.iter().all(|id| StreamId::from_wire(*id).is_client()));
++    }
++
++    #[test]
++    fn a_closed_id_is_never_handed_out_again() {
++        let mut opener = Opener::new();
++        let first = opener.open().unwrap();
++        assert!(opener.close(first));
++        assert!(!opener.close(first));
++        assert_eq!(opener.open().unwrap(), StreamId::from_wire(3));
++    }
++
++    #[test]
++    fn the_client_opens_at_most_64_at_once() {
++        let mut opener = Opener::new();
++        let ids: Vec<StreamId> = (0..MAX_OPEN).map(|_| opener.open().unwrap()).collect();
++        assert_eq!(opener.open(), Err(StreamError::TooMany));
++        opener.close(ids[10]);
++        assert_eq!(opener.open(), Ok(StreamId::from_wire(129)));
++    }
++
++    #[test]
++    fn the_client_runs_out_of_ids_at_the_top_of_u32() {
++        let mut opener = Opener {
++            next: Some(u32::MAX),
++            open: BTreeSet::new(),
++        };
++        assert_eq!(opener.open(), Ok(StreamId::from_wire(u32::MAX)));
++        assert_eq!(opener.open(), Err(StreamError::Exhausted));
++    }
++
++    #[test]
++    fn the_host_accepts_odd_increasing_ids_with_gaps() {
++        let mut acceptor = Acceptor::new();
++        for id in [1, 3, 9, 11] {
++            acceptor.accept(StreamId::from_wire(id)).unwrap();
++        }
++        assert!(acceptor.is_open(StreamId::from_wire(9)));
++        assert!(acceptor.close(StreamId::from_wire(9)));
++        assert!(!acceptor.is_open(StreamId::from_wire(9)));
++        assert!(!acceptor.close(StreamId::from_wire(9)));
++    }
++
++    #[test]
++    fn the_host_refuses_even_ids_and_stream_0() {
++        let mut acceptor = Acceptor::new();
++        for id in [0, 2, 4] {
++            let id = StreamId::from_wire(id);
++            assert_eq!(acceptor.accept(id), Err(StreamError::NotClients(id)));
++        }
++    }
++
++    #[test]
++    fn the_host_refuses_an_id_at_or_below_the_last() {
++        let mut acceptor = Acceptor::new();
++        acceptor.accept(StreamId::from_wire(5)).unwrap();
++        acceptor.close(StreamId::from_wire(5));
++        for id in [5, 3] {
++            let id = StreamId::from_wire(id);
++            assert_eq!(
++                acceptor.accept(id),
++                Err(StreamError::NotIncreasing {
++                    id,
++                    last: StreamId::from_wire(5)
++                })
++            );
++        }
++    }
++
++    #[test]
++    fn the_host_accepts_64_open_streams_and_refuses_the_65th() {
++        let mut acceptor = Acceptor::new();
++        for n in 0..u32::try_from(MAX_OPEN).unwrap() {
++            acceptor.accept(StreamId::from_wire(2 * n + 1)).unwrap();
++        }
++        assert_eq!(
++            acceptor.accept(StreamId::from_wire(129)),
++            Err(StreamError::TooMany)
++        );
++        acceptor.close(StreamId::from_wire(1));
++        assert_eq!(acceptor.accept(StreamId::from_wire(129)), Ok(()));
++    }
++}
