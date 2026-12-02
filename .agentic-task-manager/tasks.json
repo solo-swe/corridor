@@ -138,16 +138,14 @@
       "requirements": [],
       "use_cases": [],
       "status": "todo",
-      "dependencies": [
-        "01a23587-2d96-73e1-9956-ae9998c21dbd"
-      ],
+      "dependencies": [],
       "files": [
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T15:54:15Z",
       "created_by": "claude:c8e6a7cf",
-      "updated_by": "claude:c8e6a7cf",
+      "updated_by": "claude:3d78b292",
       "sprint_history": [
         {
           "sprint": "Corridor on SSH",
@@ -290,15 +288,15 @@
       "status": "todo",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9b7d4968cd",
-        "01a23587-2d96-73e1-9956-ae9d7df338bf"
+        "01a23587-2d96-73e1-9956-ae9ca920b0d4"
       ],
       "files": [
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T15:54:15Z",
       "created_by": "claude:c8e6a7cf",
-      "updated_by": "claude:c8e6a7cf",
+      "updated_by": "claude:3d78b292",
       "sprint_history": [
         {
           "sprint": "Corridor on SSH",
