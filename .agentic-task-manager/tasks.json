@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 15,
+    "next_number": 17,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -150,15 +150,15 @@
       "description": "From [the design](docs/design.md) §5 and §4 (the `Transport` trait).\n\n## Change\n- The frame (`len: u32le · kind: u8 · stream: u32le · payload`) and its kinds HELLO, OPEN, MSG, DATA, CREDIT, END, RESET; the preamble `\\xFFCORRIDOR/1\\n` and skipping up to 64 KiB before it.\n- Streams: odd client IDs, increasing; at most 64 open; flow control with a 1 MiB credit window per direction; calls before bytes.\n- Limits: 4 MiB per MSG, 32 KiB per DATA frame.\n- The `Transport` trait (one duplex byte stream to a command) and `Local` (a child process, no SSH).\n\n## Tests\nGolden vectors for every frame kind; each limit at and past it; a sender over its credit is reset; interactive before bulk under load; the preamble after noise, at 64 KiB and past it. In memory, over duplex pipes.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T16:45:02Z",
+      "updated_at": "2026-12-02T16:45:13Z",
       "created_by": "claude:c8e6a7cf",
-      "updated_by": "Hakan Serce",
+      "updated_by": "claude:3d78b292",
       "sprint_history": [
         {
           "sprint": "Corridor on SSH",
@@ -178,7 +178,6 @@
         }
       ],
       "review_requested_at": "2026-12-02T16:12:54Z",
-      "review_state": "approved",
       "notes": [
         {
           "at": "2026-12-02T16:12:54Z",
@@ -191,9 +190,23 @@
           "kind": "note",
           "text": "Approved: in CR-2 (round 1)",
           "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-02T16:45:13Z",
+          "kind": "outcome",
+          "text": "Approved in CR-2; integration tests, KPIs and benchmarks split out as COR-11 to COR-13",
+          "by": "claude:3d78b292"
         }
       ],
-      "reviewed_at": "2026-12-02T16:45:02Z"
+      "reviews": [
+        {
+          "from": "2026-12-02T16:12:54Z",
+          "to": "2026-12-02T16:45:02Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-02T16:45:13Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9b7d4968cd",
@@ -203,7 +216,7 @@
       "description": "From [the design](docs/design.md) §3.3, §3.4 and §6.3–§6.4.\n\n## Change\n- `corridor::host::run` and the `Handle` trait (call, subscribe, bytes) with `Ctx`, `EventSink`, `ByteSink`, `RemoteError`.\n- `run` is a stdio main loop, never a server: it moves stdout to a private descriptor and points fd 1 at `/dev/null`, writes the preamble and HELLO (wire version, the protocol's `NAME` and `VERSION`, the host's version, OS, CPU, user, home), and returns when stdin ends.\n- Exit codes 0, 64, 65 (missing, the start command's), 70; pruning to the 3 most recently used versions at start.\n\n## Tests\nOver `Local` with a test protocol: each stream kind, a handler error, a print in the handler not reaching the wire, stdin closing mid-stream, pruning with 0, 3 and 5 versions present.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9a780e640b"
       ],
@@ -211,9 +224,9 @@
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T16:45:14Z",
       "created_by": "claude:c8e6a7cf",
-      "updated_by": "claude:c8e6a7cf",
+      "updated_by": "claude:3d78b292",
       "sprint_history": [
         {
           "sprint": "Corridor on SSH",
@@ -222,7 +235,9 @@
       ],
       "sprint": "Corridor on SSH",
       "review": "async",
-      "number": 4
+      "number": 4,
+      "started_at": "2026-12-02T16:45:14Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9ca920b0d4",
@@ -556,6 +571,52 @@
       "from": [
         "IN-1"
       ]
+    },
+    {
+      "id": "01a237aa-95a5-7542-9760-0a24b48af312",
+      "name": "Design: Docker container hosts",
+      "type": "docs",
+      "priority": "P2",
+      "labels": [
+        "design"
+      ],
+      "description": "Reach a host program inside a container without SSH: the container's own exec channel carries the same wire. Today a container is reachable only if it runs an `sshd`.\n\n## Change\nA section in [the design](docs/design.md), and the implementation tasks it leads to (through `/atm-create-tasks`). It settles:\n- **Transport or route:** most likely a new `Transport` beside `SystemSsh` and `Local` (§4), running `docker exec -i <container> sh -c '<the fixed start command>'`, with no `Route` because no SSH is involved; and `podman`, which takes the same commands.\n- **The target:** `Target::container(...)`: a container's name or ID, the user to run as, and the Docker context (a remote Docker host over `ssh://` is a context, so no corridor SSH on top).\n- **Finding containers:** `docker ps` as data for the app to offer, like the tailnet's machine list; names checked before they reach a command.\n- **Installing:** the same upload over `exec` (§6.2); a container's filesystem may not outlive the container, so what a restart costs, and whether an image the app builds can carry the host program instead (`HostProgram::existing`).\n- **Platform:** `uname -sm` inside the container; a container without `sh` (distroless) and what happens then.\n- **Security (§8):** access to the Docker socket is root on the Docker host, so what corridor may and may not do with it; nothing from `docker ps` goes into a command unchecked.\n- **States and errors:** the container stopped or gone, the daemon not running, `docker` missing, mapped into the closed error set (§3.2) or new variants.\n- **Tests:** a fake `docker` CLI, as for Tailscale, and whether CI can run a real container.\n\n## Review\nWith the user: the design section in a review of `docs/design.md`.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "docs/design.md"
+      ],
+      "created_at": "2026-12-02T16:50:56Z",
+      "updated_at": "2026-12-02T16:50:56Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "with": "user",
+      "number": 15
+    },
+    {
+      "id": "01a237aa-95a5-7542-9760-0a25dd3d1664",
+      "name": "Design: WSL hosts",
+      "type": "docs",
+      "priority": "P2",
+      "labels": [
+        "design"
+      ],
+      "description": "Reach a host program in a WSL distribution from the Windows side without SSH: `wsl.exe` gives a process in the distribution with standard input and output, which can carry the same wire.\n\n## Change\nA section in [the design](docs/design.md), and the implementation tasks it leads to (through `/atm-create-tasks`). It settles:\n- **Transport or route:** most likely a new `Transport` (§4), running `wsl.exe --distribution <name> --exec sh -c '<the fixed start command>'`, with no SSH and no `Route`.\n- **The target:** `Target::wsl(distribution, user)`; the default distribution.\n- **Finding distributions:** `wsl.exe --list --verbose` as data for the app to offer (its output is UTF-16, and its wording follows the system language, so what is parsed and what isn't); names checked before they reach a command.\n- **Installing:** the same upload (§6.2) into the distribution's home; the Linux `musl` builds (§6.1) serve it.\n- **Starting a stopped distribution:** how long the first start takes, and the state the app sees meanwhile (§7).\n- **Only on Windows clients:** how the API offers it elsewhere (not at all, or an error), and whether WSL 1 and WSL 2 differ for corridor.\n- **Security (§8):** what trust the distribution gets (the same user's own machine), and what corridor runs through `wsl.exe`.\n- **Tests:** a fake `wsl.exe`, and what Windows CI can check for real.\n\n## Review\nWith the user: the design section in a review of `docs/design.md`.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "docs/design.md"
+      ],
+      "created_at": "2026-12-02T16:50:56Z",
+      "updated_at": "2026-12-02T16:50:56Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "with": "user",
+      "number": 16
     }
   ]
 }
