@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "next": 2,
+  "items": [
+    {
+      "id": "IN-1",
+      "text": "A target from host, user and port that finds its own route: `Target::host(host, user, port)` beside `Target::ssh` and `Target::tailscale`. When the `tailscale` CLI is present and the host is a tailnet machine (its name, MagicDNS name or 100.x address) with Tailscale SSH on, it takes the Tailscale route; otherwise plain SSH (a tailnet machine with its own sshd is plain SSH at its MagicDNS name). The resolved route should be readable afterwards, so an app can keep it.\n\nAlso useful: a quick, optional machine list for suggestions (the tailnet's online machines, `~/.ssh/config` Host aliases), each with a short time limit and silently empty when slow or missing.\n\nWhy: atm's add-a-machine form asks only for host, user and port; the user never chooses between SSH and Tailscale (atm's docs/remote-projects-design.md §3.2).",
+      "state": "created",
+      "created_at": "2026-12-02T07:25:53Z",
+      "created_by": "claude:c8e6a7cf",
+      "updated_at": "2026-12-02T07:25:53Z",
+      "from_project": "ATM"
+    }
+  ]
+}
