@@ -1,0 +1,87 @@
+{
+  "number": 1,
+  "kind": {
+    "kind": "range",
+    "base": "c5491b5117e70fc824960325fcd1dd33d12ef4c6",
+    "head": "aa85479245e77cffae870cfe98b05431b3ff25fc"
+  },
+  "files": [
+    {
+      "path": "Cargo.lock",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "Cargo.toml",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "docs/design.md",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/host.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/host/process.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/host/process/tests.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/host/prune.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/host/serve.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/host/serve/tests.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/host/sinks.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/host/testing.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/lib.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/protocol.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/remote_error.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/wire/outbox.rs",
+      "status": "modified",
+      "binary": false
+    }
+  ],
+  "by": "claude:3d78b292",
+  "at": "2026-12-02T17:05:10Z"
+}

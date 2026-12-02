@@ -216,7 +216,7 @@
       "description": "From [the design](docs/design.md) §3.3, §3.4 and §6.3–§6.4.\n\n## Change\n- `corridor::host::run` and the `Handle` trait (call, subscribe, bytes) with `Ctx`, `EventSink`, `ByteSink`, `RemoteError`.\n- `run` is a stdio main loop, never a server: it moves stdout to a private descriptor and points fd 1 at `/dev/null`, writes the preamble and HELLO (wire version, the protocol's `NAME` and `VERSION`, the host's version, OS, CPU, user, home), and returns when stdin ends.\n- Exit codes 0, 64, 65 (missing, the start command's), 70; pruning to the 3 most recently used versions at start.\n\n## Tests\nOver `Local` with a test protocol: each stream kind, a handler error, a print in the handler not reaching the wire, stdin closing mid-stream, pruning with 0, 3 and 5 versions present.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9a780e640b"
       ],
@@ -224,7 +224,7 @@
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T16:45:14Z",
+      "updated_at": "2026-12-02T20:38:24Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -237,7 +237,44 @@
       "review": "async",
       "number": 4,
       "started_at": "2026-12-02T16:45:14Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "aa85479245e77cffae870cfe98b05431b3ff25fc",
+      "code_reviews": [
+        {
+          "id": "01a237b7-9e88-7739-a025-f8701c86b517",
+          "ref": "CR-3"
+        }
+      ],
+      "review_requested_at": "2026-12-02T17:05:10Z",
+      "notes": [
+        {
+          "at": "2026-12-02T17:05:10Z",
+          "kind": "review",
+          "text": "CR-3: The host half",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-02T20:38:16Z",
+          "kind": "note",
+          "text": "Approved: in CR-3 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-02T20:38:24Z",
+          "kind": "outcome",
+          "text": "The host half: run, Handle, sinks, RemoteError, Protocol::RELEASE; approved in CR-3",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-02T17:05:10Z",
+          "to": "2026-12-02T20:38:16Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-02T20:38:24Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9ca920b0d4",
