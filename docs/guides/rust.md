@@ -1,0 +1,77 @@
+# Rust guide
+
+corridor's own Rust rules. General Rust idioms apply on top of these; [AGENTS.md](../../AGENTS.md) has the development
+notes for the whole repository, and [the design](../design.md) what the library is.
+
+Written in American English, names, messages and comments alike: `canceled`, `behavior`, `license`.
+
+## Toolchain and lints
+
+- **Pinned toolchain** in `rust-toolchain.toml`. Upgrades happen in their own commit.
+- **Edition 2024.**
+- **Lints** in `Cargo.toml`'s `[lints]`:
+  - `unsafe_code` is forbidden. Anything that seems to need it (a file descriptor dance on the host side, say) is
+    proposed first, with the safe alternatives;
+  - `clippy::all` and `clippy::pedantic` are on, with any noisy pedantic lint allowed there, never in code;
+  - warnings fail CI (`cargo clippy --all-targets -- -D warnings`).
+- `#[allow(...)]` in code needs a short reason next to it.
+
+## The crate and its modules
+
+- **One library crate**, `corridor`, until a split earns its keep (a second crate only for something an app may
+  want without the rest, such as the wire alone).
+- **The public API is the design's §3:** `Protocol`, `Client`, `Target`, `HostProgram`, `host::run`, `host::Handle`,
+  `Ctx`, `EventSink`, `ByteSink`, `RemoteError`, the connection states and the error set. Anything else is
+  `pub(crate)`. A change to the public API updates the design in the same commit.
+- **Module files:** `foo.rs` next to a `foo/` directory, never `foo/mod.rs`.
+- **Newtypes** for identifiers on the wire (`StreamId`) and for validated strings (`AppName`, `Version`, `MachineName`),
+  built only through their checks, never bare `String` or `u32` in APIs.
+- **No knowledge of any app.** Nothing in corridor names or assumes a particular app; examples use an imaginary one.
+
+## Dependencies
+
+- **Ask first.** A new dependency is proposed to the maintainer with the reason and the alternatives before it is
+  added. Fewer is better: corridor is a dependency of other apps, so everything it pulls in, they pull in.
+- `cargo deny check` must pass: licenses, advisories, bans, sources (`deny.toml`).
+
+## Errors
+
+- **Typed errors** with `thiserror`: the closed set of the design's §3.2 for the client, `RemoteError` for handlers,
+  each variant one a caller can act on. No `anyhow` in the library.
+- **No `unwrap`** outside tests. **`expect`** only for a proven invariant, with a message saying why it can't fail.
+- **Errors carry no secrets:** no key material, no environment, no more of a remote's output than the design allows
+  (the first 200 bytes before a missing preamble).
+
+## Async
+
+- **tokio.** The client and the host side are async; the wire's encoding and decoding are plain functions over
+  buffers, testable without a runtime.
+- **Cancellation is safe:** dropping a call's future ends its stream (`RESET`), never the connection.
+
+## Logging
+
+- `tracing` events and spans, never a subscriber (that's the app's).
+- Never log a payload; log stream IDs, kinds, sizes and timings.
+
+## Documentation
+
+- Every public item gets a `///` doc comment: what it does, and its arguments where not obvious.
+- Public functions that can fail have an `# Errors` section; the key APIs (`Client`, `host::run`) have a runnable
+  `# Examples` doctest, over the `Local` transport.
+- `lib.rs` starts with a `//!` summary pointing to the design.
+- No other comments unless the code can't say it: a non-obvious reason, an invariant or a link to the design.
+
+## Tests
+
+- **Every case, not a coverage number:** happy paths, each failure and refusal, each class of input (empty, one, many;
+  malformed, too large; at and past each limit), each state of a connection and where they meet. A coverage floor is
+  a guardrail, never the goal.
+- **A unit test tests its unit alone**, with hand-written fakes behind traits (a fake `Transport`, a fake handler),
+  never a mocking library.
+- **Unit tests stay with the code they test**, in a `#[cfg(test)] mod tests` at the bottom of its file, until they
+  hurt its reading; then `foo/tests.rs`, declared with `#[cfg(test)] mod tests;`.
+- **Integration tests** in `tests/`, one file per area (`tests/wire.rs`, `tests/install.rs`, `tests/ssh.rs`).
+- **Golden vectors** fix the wire's encoding; changing one is a wire version change.
+- **No real network in the default test run.** Real SSH runs in CI's container job only (the design's §10).
+- **Time is controlled:** backoff and keep-alive tests use tokio's paused clock, never real sleeps.
+- Test names say the behavior: `sender_over_its_credit_is_reset`, not `test_credit`.

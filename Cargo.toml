@@ -1,0 +1,20 @@
+[package]
+name = "corridor"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "A Rust library for an app to reach its remote side over SSH: one connection, many streams, a host program it installs itself (placeholder until 0.1.0)"
+license = "Apache-2.0"
+repository = "https://github.com/solo-swe/corridor"
+readme = "README.md"
+keywords = ["ssh", "remote", "rpc", "tailscale", "multiplexing"]
+categories = ["network-programming", "asynchronous"]
+include = ["src/**/*.rs", "Cargo.toml", "README.md", "LICENSE"]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }

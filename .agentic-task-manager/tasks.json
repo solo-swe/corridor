@@ -1,0 +1,323 @@
+{
+  "meta": {
+    "created": "2026-12-02",
+    "project": "corridor",
+    "description": "A Rust library for an app to reach its remote side over SSH",
+    "key": "COR",
+    "review": "async",
+    "format": 2,
+    "next_number": 11,
+    "id": "f74be132",
+    "repository": "https://github.com/solo-swe/corridor",
+    "workflow": {
+      "type": "direct",
+      "base": "main"
+    },
+    "sprints": [
+      {
+        "id": "Corridor",
+        "state": "planned",
+        "goal": "The corridor crate: SSH and Tailscale routes, the wire, the host and client halves, installing, 0.1.0 (docs/design.md)",
+        "due": "2026-12-07"
+      }
+    ]
+  },
+  "tasks": [
+    {
+      "id": "01a23587-2d96-73e1-9956-ae9837f38955",
+      "name": "Publish the placeholder 0.0.0 to crates.io",
+      "type": "infra",
+      "priority": "P0",
+      "description": "Hold the name `corridor` on crates.io ([the design](docs/design.md) §9). The placeholder crate is in the repository's first commit (`Cargo.toml` at 0.0.0, a `lib.rs` with only its crate doc, the README, the license), and `cargo publish --dry-run` passes.\n\n**Publishing is the maintainer's:** with the user, who runs `cargo publish` from their own crates.io account. An agent never handles a crates.io token.\n\n## Done when\n`https://crates.io/crates/corridor` shows 0.0.0, and `v0.0.0` is tagged on `main`.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [],
+      "created_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T06:53:01Z",
+      "created_by": "claude:c8e6a7cf",
+      "updated_by": "claude:c8e6a7cf",
+      "sprint_history": [
+        {
+          "sprint": "Corridor",
+          "from": "2026-12-02T06:53:01Z"
+        }
+      ],
+      "sprint": "Corridor",
+      "review": "none",
+      "with": "user",
+      "number": 1
+    },
+    {
+      "id": "01a23587-2d96-73e1-9956-ae9998c21dbd",
+      "name": "CI on Linux, macOS and Windows",
+      "type": "infra",
+      "priority": "P1",
+      "description": "From [the design](docs/design.md) §9 and [AGENTS.md](AGENTS.md)'s CI section. A CI change, so a task of its own.\n\n## Change\n`.github/workflows/ci.yml`: on pushes to `main` and on pull requests, a job per platform (`ubuntu-24.04`, `macos-15`, `windows-2025`) running build, test, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all --check`, `cargo doc --no-deps` with warnings as errors, and (Linux) `cargo deny check`. Actions pinned by commit SHA, the token read-only (`permissions: contents: read`), checkouts without stored credentials, the toolchain from `rust-toolchain.toml`. Dependabot for the actions, weekly.\n\n## Done when\nCI is green on `main` on all three platforms.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        ".github/workflows/ci.yml",
+        ".github/dependabot.yml"
+      ],
+      "created_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T06:53:01Z",
+      "created_by": "claude:c8e6a7cf",
+      "updated_by": "claude:c8e6a7cf",
+      "sprint_history": [
+        {
+          "sprint": "Corridor",
+          "from": "2026-12-02T06:53:01Z"
+        }
+      ],
+      "sprint": "Corridor",
+      "review": "async",
+      "number": 2
+    },
+    {
+      "id": "01a23587-2d96-73e1-9956-ae9a780e640b",
+      "name": "The wire and the Local transport",
+      "type": "feature",
+      "priority": "P1",
+      "description": "From [the design](docs/design.md) §5 and §4 (the `Transport` trait).\n\n## Change\n- The frame (`len: u32le · kind: u8 · stream: u32le · payload`) and its kinds HELLO, OPEN, MSG, DATA, CREDIT, END, RESET; the preamble `\\xFFCORRIDOR/1\\n` and skipping up to 64 KiB before it.\n- Streams: odd client IDs, increasing; at most 64 open; flow control with a 1 MiB credit window per direction; calls before bytes.\n- Limits: 4 MiB per MSG, 32 KiB per DATA frame.\n- The `Transport` trait (one duplex byte stream to a command) and `Local` (a child process, no SSH).\n\n## Tests\nGolden vectors for every frame kind; each limit at and past it; a sender over its credit is reset; interactive before bulk under load; the preamble after noise, at 64 KiB and past it. In memory, over duplex pipes.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23587-2d96-73e1-9956-ae9998c21dbd"
+      ],
+      "files": [
+        "src/"
+      ],
+      "created_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T06:53:01Z",
+      "created_by": "claude:c8e6a7cf",
+      "updated_by": "claude:c8e6a7cf",
+      "sprint_history": [
+        {
+          "sprint": "Corridor",
+          "from": "2026-12-02T06:53:01Z"
+        }
+      ],
+      "sprint": "Corridor",
+      "review": "async",
+      "number": 3
+    },
+    {
+      "id": "01a23587-2d96-73e1-9956-ae9b7d4968cd",
+      "name": "The host half",
+      "type": "feature",
+      "priority": "P1",
+      "description": "From [the design](docs/design.md) §3.3, §3.4 and §6.3–§6.4.\n\n## Change\n- `corridor::host::run` and the `Handle` trait (call, subscribe, bytes) with `Ctx`, `EventSink`, `ByteSink`, `RemoteError`.\n- `run` is a stdio main loop, never a server: it moves stdout to a private descriptor and points fd 1 at `/dev/null`, writes the preamble and HELLO (wire version, the protocol's `NAME` and `VERSION`, the host's version, OS, CPU, user, home), and returns when stdin ends.\n- Exit codes 0, 64, 65 (missing, the start command's), 70; pruning to the 3 most recently used versions at start.\n\n## Tests\nOver `Local` with a test protocol: each stream kind, a handler error, a print in the handler not reaching the wire, stdin closing mid-stream, pruning with 0, 3 and 5 versions present.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23587-2d96-73e1-9956-ae9a780e640b"
+      ],
+      "files": [
+        "src/"
+      ],
+      "created_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T06:53:01Z",
+      "created_by": "claude:c8e6a7cf",
+      "updated_by": "claude:c8e6a7cf",
+      "sprint_history": [
+        {
+          "sprint": "Corridor",
+          "from": "2026-12-02T06:53:01Z"
+        }
+      ],
+      "sprint": "Corridor",
+      "review": "async",
+      "number": 4
+    },
+    {
+      "id": "01a23587-2d96-73e1-9956-ae9ca920b0d4",
+      "name": "The client half and reconnecting",
+      "type": "feature",
+      "priority": "P1",
+      "description": "From [the design](docs/design.md) §3.2 and §7.\n\n## Change\n- `corridor::Client` with its builder (`Target`, `HostProgram`), `call`, `subscribe`, `bytes`, `close`, and `state()` as a `tokio::sync::watch` of Connecting, Installing, AwaitingApproval, Connected, Reconnecting, Offline, Failed.\n- The closed error set (`LinkLost`, `HostKeyUnknown`, `HostKeyChanged`, `AuthFailed`, `TailscaleUnavailable`, `UnsupportedPlatform`, `InstallFailed`, `ProtocolMismatch`, `Remote`, `TooLarge`, `Canceled`).\n- Pipelined start; backoff 1 s doubling to 60 s with jitter; a `PING` every 30 s while idle; calls in flight fail with `LinkLost` and are never resent; subscriptions reopened, each yielding `Resubscribed`; `Failed` never retries on its own.\n\n## Tests\nOver `Local`: each state transition, a host killed mid-call (`LinkLost`) and mid-subscription (`Resubscribed`), a version mismatch, backoff timing with a paused clock.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23587-2d96-73e1-9956-ae9b7d4968cd"
+      ],
+      "files": [
+        "src/"
+      ],
+      "created_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T06:53:01Z",
+      "created_by": "claude:c8e6a7cf",
+      "updated_by": "claude:c8e6a7cf",
+      "sprint_history": [
+        {
+          "sprint": "Corridor",
+          "from": "2026-12-02T06:53:01Z"
+        }
+      ],
+      "sprint": "Corridor",
+      "review": "async",
+      "number": 5
+    },
+    {
+      "id": "01a23587-2d96-73e1-9956-ae9d7df338bf",
+      "name": "SystemSsh and the OpenSsh route",
+      "type": "feature",
+      "priority": "P1",
+      "description": "From [the design](docs/design.md) §4.1–§4.4.\n\n## Change\n- `SystemSsh`: the system's `ssh` as a child process with `-T`, `BatchMode=yes`, keep-alives and `StrictHostKeyChecking=yes`; the fixed start command.\n- The `Route` trait (finding machines, trusting host keys, logging in, reading stderr) and `OpenSsh`: errors mapped from `ssh`'s exit and stderr to `AuthFailed`, `HostKeyUnknown { fingerprint }` (read with `ssh-keyscan`), `HostKeyChanged`; corridor's own known-hosts file as a second `UserKnownHostsFile`, written only after the app confirms; the user's `~/.ssh/known_hosts` never edited.\n\n## Tests\nThe built command for each option; the error mapping from recorded stderr; the known-hosts file written only on confirmation. Real SSH is the SSH test job's task.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23587-2d96-73e1-9956-ae9ca920b0d4"
+      ],
+      "files": [
+        "src/"
+      ],
+      "created_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T06:53:01Z",
+      "created_by": "claude:c8e6a7cf",
+      "updated_by": "claude:c8e6a7cf",
+      "sprint_history": [
+        {
+          "sprint": "Corridor",
+          "from": "2026-12-02T06:53:01Z"
+        }
+      ],
+      "sprint": "Corridor",
+      "review": "async",
+      "number": 6
+    },
+    {
+      "id": "01a23587-2d96-73e1-9956-ae9e2961d990",
+      "name": "The Tailscale route",
+      "type": "feature",
+      "priority": "P2",
+      "description": "From [the design](docs/design.md) §4.4.\n\n## Change\n- Finding the `tailscale` CLI (on `PATH`, or the macOS app's bundle); `TailscaleUnavailable` without it.\n- The machine list from `tailscale status --json` (online, Tailscale SSH or not); machine names checked against a host-name pattern and passed as one argument, never through a shell.\n- The tailnet's host keys in a per-connection known-hosts file; `ProxyCommand` through `tailscale nc` in userspace networking.\n- The check-mode banner read from stderr: `AwaitingApproval { url }`, `https:` URLs only.\n\n## Tests\nA fake `tailscale` CLI printing recorded outputs (online and offline machines, with and without Tailscale SSH, userspace networking, no CLI); the approval banner from recorded stderr, a non-`https:` URL refused; the container sshd given the fake tailnet's host key for the connection itself (once the SSH test job exists).\n\n## By hand\nOn a real tailnet before the first release with this route: an accept rule, a check rule (approve once, reconnect without a prompt), userspace networking. Note the results on the task.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23587-2d96-73e1-9956-ae9d7df338bf"
+      ],
+      "files": [
+        "src/"
+      ],
+      "created_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T06:53:01Z",
+      "created_by": "claude:c8e6a7cf",
+      "updated_by": "claude:c8e6a7cf",
+      "sprint_history": [
+        {
+          "sprint": "Corridor",
+          "from": "2026-12-02T06:53:01Z"
+        }
+      ],
+      "sprint": "Corridor",
+      "review": "async",
+      "number": 7
+    },
+    {
+      "id": "01a23587-2d96-73e1-9956-ae9f8282d4bc",
+      "name": "Installing the host program",
+      "type": "feature",
+      "priority": "P1",
+      "description": "From [the design](docs/design.md) §6.1–§6.3.\n\n## Change\n- On exit 65: `uname -sm`, the matching build from `HostProgram` (`bundled`, `release` with `SHA256SUMS`, `existing` with `--corridor-version`).\n- The upload: fixed commands only (the version and app name matching `^[a-z0-9][a-z0-9.-]{0,63}$`), `umask 077`, the binary on stdin to `<app>-<version>.part`, its sha256 checked on the remote, `chmod 700`, `--version` run, then the rename. The folder `$XDG_DATA_HOME/<app>/corridor/`.\n- `Installing` with its progress.\n\n## Tests\nOver `Local` with a temporary home: missing then installed, a wrong checksum refused, a cut upload leaving only a `.part`, a wrong architecture caught by `--version`, a name or version outside the pattern refused before any command, `existing` used when its version matches.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23587-2d96-73e1-9956-ae9b7d4968cd",
+        "01a23587-2d96-73e1-9956-ae9d7df338bf"
+      ],
+      "files": [
+        "src/"
+      ],
+      "created_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T06:53:01Z",
+      "created_by": "claude:c8e6a7cf",
+      "updated_by": "claude:c8e6a7cf",
+      "sprint_history": [
+        {
+          "sprint": "Corridor",
+          "from": "2026-12-02T06:53:01Z"
+        }
+      ],
+      "sprint": "Corridor",
+      "review": "async",
+      "number": 8
+    },
+    {
+      "id": "01a23587-2d96-73e1-9956-aea071ed3c27",
+      "name": "The SSH test job in CI",
+      "type": "infra",
+      "priority": "P2",
+      "description": "From [the design](docs/design.md) §10. A CI change, so a task of its own.\n\n## Change\nAn OpenSSH server in a container, its image pinned by digest, on the Linux job only, and the real-SSH tests against it (`tests/ssh.rs`, run only when the job sets an environment variable): an unknown key gives a fingerprint, a confirmed key connects, a changed key stops, a password-only account fails with `AuthFailed`, the install over real `ssh`, stopping the container gives `Reconnecting` and starting it again reconnects. macOS and Windows run everything but these.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23587-2d96-73e1-9956-ae9d7df338bf",
+        "01a23587-2d96-73e1-9956-ae9f8282d4bc"
+      ],
+      "files": [
+        ".github/workflows/ci.yml",
+        "tests/ssh.rs"
+      ],
+      "created_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T06:53:01Z",
+      "created_by": "claude:c8e6a7cf",
+      "updated_by": "claude:c8e6a7cf",
+      "sprint_history": [
+        {
+          "sprint": "Corridor",
+          "from": "2026-12-02T06:53:01Z"
+        }
+      ],
+      "sprint": "Corridor",
+      "review": "async",
+      "number": 9
+    },
+    {
+      "id": "01a23587-2d96-73e1-9956-aea1eb38fd16",
+      "name": "The security section and 0.1.0",
+      "type": "docs",
+      "priority": "P2",
+      "description": "From [the design](docs/design.md) §8.\n\n## Change\n- The README's security section: each rule of §8 with the test that checks it.\n- The version to 0.1.0 and its `CHANGELOG.md` entry.\n- Publishing to crates.io and the `v0.1.0` tag are the maintainer's (with the user, from their own account).",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23587-2d96-73e1-9956-ae9ca920b0d4",
+        "01a23587-2d96-73e1-9956-ae9d7df338bf",
+        "01a23587-2d96-73e1-9956-ae9e2961d990",
+        "01a23587-2d96-73e1-9956-ae9f8282d4bc",
+        "01a23587-2d96-73e1-9956-aea071ed3c27"
+      ],
+      "files": [
+        "README.md",
+        "Cargo.toml",
+        "CHANGELOG.md"
+      ],
+      "created_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T06:53:01Z",
+      "created_by": "claude:c8e6a7cf",
+      "updated_by": "claude:c8e6a7cf",
+      "sprint_history": [
+        {
+          "sprint": "Corridor",
+          "from": "2026-12-02T06:53:01Z"
+        }
+      ],
+      "sprint": "Corridor",
+      "review": "async",
+      "with": "user",
+      "number": 10
+    }
+  ]
+}
