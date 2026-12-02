@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 11,
+    "next_number": 14,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -150,13 +150,13 @@
       "description": "From [the design](docs/design.md) §5 and §4 (the `Transport` trait).\n\n## Change\n- The frame (`len: u32le · kind: u8 · stream: u32le · payload`) and its kinds HELLO, OPEN, MSG, DATA, CREDIT, END, RESET; the preamble `\\xFFCORRIDOR/1\\n` and skipping up to 64 KiB before it.\n- Streams: odd client IDs, increasing; at most 64 open; flow control with a 1 MiB credit window per direction; calls before bytes.\n- Limits: 4 MiB per MSG, 32 KiB per DATA frame.\n- The `Transport` trait (one duplex byte stream to a command) and `Local` (a child process, no SSH).\n\n## Tests\nGolden vectors for every frame kind; each limit at and past it; a sender over its credit is reset; interactive before bulk under load; the preamble after noise, at 64 KiB and past it. In memory, over duplex pipes.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [],
       "files": [
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T15:54:25Z",
+      "updated_at": "2026-12-02T16:12:54Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -169,7 +169,24 @@
       "review": "async",
       "number": 3,
       "started_at": "2026-12-02T15:54:25Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "67f2b0a0640c92db068d8bcc63133db09510f72b",
+      "code_reviews": [
+        {
+          "id": "01a23787-c402-7375-8214-bfbe290b82fa",
+          "ref": "CR-2"
+        }
+      ],
+      "review_requested_at": "2026-12-02T16:12:54Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-02T16:12:54Z",
+          "kind": "review",
+          "text": "CR-2: The wire and the Local transport",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9b7d4968cd",
@@ -327,20 +344,22 @@
       "name": "The SSH test job in CI",
       "type": "infra",
       "priority": "P2",
-      "description": "From [the design](docs/design.md) §10. A CI change, so a task of its own.\n\n## Change\nAn OpenSSH server in a container, its image pinned by digest, on the Linux job only, and the real-SSH tests against it (`tests/ssh.rs`, run only when the job sets an environment variable): an unknown key gives a fingerprint, a confirmed key connects, a changed key stops, a password-only account fails with `AuthFailed`, the install over real `ssh`, stopping the container gives `Reconnecting` and starting it again reconnects. macOS and Windows run everything but these.",
+      "description": "From [the design](docs/design.md) §10. A CI change, so a task of its own.\n\n## Change\nAn OpenSSH server in a container, its image pinned by digest, on the Linux job only, and the real-SSH tests against it (`tests/ssh.rs`, run only when the job sets an environment variable): an unknown key gives a fingerprint, a confirmed key connects, a changed key stops, a password-only account fails with `AuthFailed`, the install over real `ssh`, stopping the container gives `Reconnecting` and starting it again reconnects. macOS and Windows run everything but these.\n\n## The scenario suite's SSH fixture\nA `SystemSsh` fixture for the scenario suite (COR-12) against the same container, enabled by the same environment variable, so every client-host scenario also runs over real SSH.\n",
       "requirements": [],
       "use_cases": [],
       "status": "todo",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9d7df338bf",
-        "01a23587-2d96-73e1-9956-ae9f8282d4bc"
+        "01a23587-2d96-73e1-9956-ae9f8282d4bc",
+        "01a237a3-87a0-7533-8ac9-bb2e74b09c05"
       ],
       "files": [
         ".github/workflows/ci.yml",
-        "tests/ssh.rs"
+        "tests/ssh.rs",
+        "tests/scenarios/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T07:05:46Z",
+      "updated_at": "2026-12-02T16:43:21Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -398,6 +417,102 @@
       "review": "async",
       "with": "user",
       "number": 10
+    },
+    {
+      "id": "01a237a3-87a0-7533-8ac9-bb2d70084454",
+      "name": "ADR: corridor's KPIs",
+      "type": "docs",
+      "priority": "P1",
+      "labels": [
+        "perf"
+      ],
+      "description": "Decide what corridor measures and what counts as good, before any benchmark is written. Agreed in CR-2.\n\n## Change\n`docs/adr/0001-kpis.md`, the repository's first ADR (context, decision, consequences). For each KPI: what it measures, how (which fixture and payload sizes, cold or warm), the unit, and a target or budget per transport where one can be set now (`Local` first; `SystemSsh` against the CI container later). Candidates to decide on:\n- time to connect: cold, and with a pipelined first call;\n- call round trip, p50 and p99, small and 1 MiB payloads;\n- bytes-stream throughput;\n- call latency while a download runs (interactive before bulk, [the design](docs/design.md) §5);\n- subscription events per second;\n- the cost of an open stream, up to the 64 limit;\n- memory per connection;\n- time to reconnect after a drop, and to `Resubscribed`;\n- time to install a host program of a few MB;\n- frame encode and decode throughput (the wire alone).\n\nAlso which of them CI checks against a budget, and which are only recorded.\n\n## Review\nWith the user: commit the draft, open its review with `atm review create --file docs/adr/0001-kpis.md`, and settle it there.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "docs/adr/0001-kpis.md"
+      ],
+      "created_at": "2026-12-02T16:43:13Z",
+      "updated_at": "2026-12-02T16:43:13Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Corridor on SSH",
+          "from": "2026-12-02T16:43:13Z"
+        }
+      ],
+      "sprint": "Corridor on SSH",
+      "with": "user",
+      "number": 11
+    },
+    {
+      "id": "01a237a3-87a0-7533-8ac9-bb2e74b09c05",
+      "name": "Client-host scenario suite over fixtures",
+      "type": "test",
+      "priority": "P1",
+      "labels": [
+        "tests"
+      ],
+      "description": "Integration tests of a client and a host together, written once and run for every transport. Agreed in CR-2.\n\n## Change\n- `tests/scenarios/` (with `tests/scenarios.rs` as the entry): a `Fixture` that starts a host program built from a test protocol and gives a connected `Client`, plus the means to hurt the link (kill the host, cut its stdin, delay it). The first fixture is `Local`; the SSH test job (COR-9) adds `SystemSsh` against its container, and later transports add theirs, with no change to the scenarios.\n- Every scenario runs against every available fixture.\n- The scenario list first, at the top of the suite, then the tests:\n  - happy paths: a call, many concurrent calls, a subscription with events, a bytes stream of several windows, a pipelined first call, `close`;\n  - failures: a handler error (`Remote`), a host killed mid-call (`LinkLost`) and mid-subscription (`Resubscribed`), a version or name mismatch (`ProtocolMismatch`), a missing host program (exit 65), the preamble behind noise and missing, a call cancelled by dropping it (the stream reset, the connection kept);\n  - limits: a 4 MiB message and one byte more (`TooLarge`), 64 open streams and the 65th, a slow reader holding back a bytes stream, a call answered while a download runs;\n  - connection states: each transition the fixture can drive, and backoff with a paused clock.\n\n## Done when\nAll scenarios pass on `Local` on the three CI platforms, or are marked `cfg(unix)` with the reason where `Local` needs `sh`.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23587-2d96-73e1-9956-ae9ca920b0d4"
+      ],
+      "files": [
+        "tests/scenarios.rs",
+        "tests/scenarios/"
+      ],
+      "created_at": "2026-12-02T16:43:13Z",
+      "updated_at": "2026-12-02T16:43:13Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Corridor on SSH",
+          "from": "2026-12-02T16:43:13Z"
+        }
+      ],
+      "sprint": "Corridor on SSH",
+      "number": 12
+    },
+    {
+      "id": "01a237a3-87a0-7533-8ac9-bb2fc96e4a1e",
+      "name": "Criterion benchmarks of the KPIs",
+      "type": "test",
+      "priority": "P2",
+      "labels": [
+        "perf"
+      ],
+      "description": "Measure the KPIs that [the KPI ADR](docs/adr/0001-kpis.md) settles, over the scenario suite's fixtures, so each transport gets the same numbers. Agreed in CR-2.\n\n## Change\n- **Propose the dev dependency first** (criterion, with its default features trimmed, against alternatives such as divan), as the Rust guide asks; add it only once agreed, and `cargo deny check` passes.\n- `benches/`: one benchmark per KPI, reusing the fixtures from `tests/scenarios/` (shared through a module both include, not a public API), plus the wire's encode and decode alone.\n- CI: run the benchmarks where the ADR says a budget is checked; elsewhere only build them (`cargo bench --no-run`), so they never break. A CI change needs the user's agreement in the review.\n\n## Done when\nEach KPI in the ADR has a benchmark, and a first set of numbers on `Local` is recorded in the ADR or beside it.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a237a3-87a0-7533-8ac9-bb2d70084454",
+        "01a237a3-87a0-7533-8ac9-bb2e74b09c05"
+      ],
+      "files": [
+        "benches/",
+        "Cargo.toml",
+        ".github/workflows/ci.yml"
+      ],
+      "created_at": "2026-12-02T16:43:13Z",
+      "updated_at": "2026-12-02T16:43:13Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Corridor on SSH",
+          "from": "2026-12-02T16:43:13Z"
+        }
+      ],
+      "sprint": "Corridor on SSH",
+      "number": 13
     }
   ]
 }
