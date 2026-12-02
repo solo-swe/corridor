@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 14,
+    "next_number": 15,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -156,9 +156,9 @@
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T16:12:54Z",
+      "updated_at": "2026-12-02T16:45:02Z",
       "created_by": "claude:c8e6a7cf",
-      "updated_by": "claude:3d78b292",
+      "updated_by": "Hakan Serce",
       "sprint_history": [
         {
           "sprint": "Corridor on SSH",
@@ -178,15 +178,22 @@
         }
       ],
       "review_requested_at": "2026-12-02T16:12:54Z",
-      "review_state": "waiting",
+      "review_state": "approved",
       "notes": [
         {
           "at": "2026-12-02T16:12:54Z",
           "kind": "review",
           "text": "CR-2: The wire and the Local transport",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-02T16:45:02Z",
+          "kind": "note",
+          "text": "Approved: in CR-2 (round 1)",
+          "by": "Hakan Serce"
         }
-      ]
+      ],
+      "reviewed_at": "2026-12-02T16:45:02Z"
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9b7d4968cd",
@@ -391,7 +398,8 @@
         "01a23587-2d96-73e1-9956-ae9d7df338bf",
         "01a23587-2d96-73e1-9956-ae9e2961d990",
         "01a23587-2d96-73e1-9956-ae9f8282d4bc",
-        "01a23587-2d96-73e1-9956-aea071ed3c27"
+        "01a23587-2d96-73e1-9956-aea071ed3c27",
+        "01a237a5-0a47-7650-a429-548a4e63d861"
       ],
       "files": [
         "README.md",
@@ -399,7 +407,7 @@
         "CHANGELOG.md"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T07:05:46Z",
+      "updated_at": "2026-12-02T16:44:56Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -513,6 +521,41 @@
       ],
       "sprint": "Corridor on SSH",
       "number": 13
+    },
+    {
+      "id": "01a237a5-0a47-7650-a429-548a4e63d861",
+      "name": "Target::host: a target that finds its own route",
+      "type": "feature",
+      "priority": "P1",
+      "labels": [
+        "api"
+      ],
+      "description": "An app that asks only for a host, a user and a port, and lets corridor choose between plain SSH and Tailscale. From the inbox item COR-IN-1.\n\n## Change\n- `Target::host(host, user, port)`, beside `Target::ssh` and `Target::tailscale` ([the design](docs/design.md) §3.2, §4.4). When the `tailscale` CLI is present and the host is a tailnet machine (its name, its MagicDNS name or its `100.x` address) with Tailscale SSH on, it takes the `Tailscale` route; otherwise `OpenSsh`, and a tailnet machine with its own `sshd` is `OpenSsh` at its MagicDNS name.\n- The resolved route is readable afterwards (which route, and the name it connects to), so an app can keep it and pass it back next time.\n- An optional machine list for suggestions: the tailnet's online machines and the `Host` aliases in `~/.ssh/config` (aliases only, no wildcard patterns, `Include`d files followed). Each source has a short time limit and is silently empty when slow or missing; nothing in it goes into a command except through the host-name check of §8.\n- The design's §3.2 and §4.4 (and §8 if a rule changes) in the same commit.\n\n## Tests\nWith the fake `tailscale` CLI: a tailnet name, MagicDNS name and `100.x` address resolving to `Tailscale`; a tailnet machine without Tailscale SSH, an unknown host, and no CLI resolving to `OpenSsh`; the resolved route read back. The suggestions: a CLI that hangs past the limit gives an empty list in time; an `ssh_config` with aliases, wildcards, `Include` and none at all.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23587-2d96-73e1-9956-ae9d7df338bf",
+        "01a23587-2d96-73e1-9956-ae9e2961d990"
+      ],
+      "files": [
+        "src/"
+      ],
+      "created_at": "2026-12-02T16:44:52Z",
+      "updated_at": "2026-12-02T16:44:52Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Tailscale Route",
+          "from": "2026-12-02T16:44:52Z"
+        }
+      ],
+      "sprint": "Tailscale Route",
+      "number": 14,
+      "from": [
+        "IN-1"
+      ]
     }
   ]
 }
