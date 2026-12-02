@@ -284,7 +284,7 @@
       "description": "From [the design](docs/design.md) §3.2 and §7.\n\n## Change\n- `corridor::Client` with its builder (`Target`, `HostProgram`), `call`, `subscribe`, `bytes`, `close`, and `state()` as a `tokio::sync::watch` of Connecting, Installing, AwaitingApproval, Connected, Reconnecting, Offline, Failed.\n- The closed error set (`LinkLost`, `HostKeyUnknown`, `HostKeyChanged`, `AuthFailed`, `TailscaleUnavailable`, `UnsupportedPlatform`, `InstallFailed`, `ProtocolMismatch`, `Remote`, `TooLarge`, `Canceled`).\n- Pipelined start; backoff 1 s doubling to 60 s with jitter; a `PING` every 30 s while idle; calls in flight fail with `LinkLost` and are never resent; subscriptions reopened, each yielding `Resubscribed`; `Failed` never retries on its own.\n\n## Tests\nOver `Local`: each state transition, a host killed mid-call (`LinkLost`) and mid-subscription (`Resubscribed`), a version mismatch, backoff timing with a paused clock.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9b7d4968cd"
       ],
@@ -292,9 +292,9 @@
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T20:38:28Z",
       "created_by": "claude:c8e6a7cf",
-      "updated_by": "claude:c8e6a7cf",
+      "updated_by": "claude:3d78b292",
       "sprint_history": [
         {
           "sprint": "Corridor on SSH",
@@ -303,7 +303,9 @@
       ],
       "sprint": "Corridor on SSH",
       "review": "async",
-      "number": 5
+      "number": 5,
+      "started_at": "2026-12-02T20:38:28Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9d7df338bf",
@@ -321,9 +323,9 @@
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T06:53:01Z",
+      "updated_at": "2026-12-02T20:55:39Z",
       "created_by": "claude:c8e6a7cf",
-      "updated_by": "claude:c8e6a7cf",
+      "updated_by": "claude:3d78b292",
       "sprint_history": [
         {
           "sprint": "Corridor on SSH",
@@ -332,7 +334,15 @@
       ],
       "sprint": "Corridor on SSH",
       "review": "async",
-      "number": 6
+      "number": 6,
+      "notes": [
+        {
+          "at": "2026-12-02T20:55:39Z",
+          "kind": "note",
+          "text": "From COR-5: `Target` (`src/client/target.rs`) has only `Target::local` so far; `Target::ssh` and its `Reach` variant come here, matched in `Builder::connect`. Early ends are classified in `wrap_up` (`src/client/supervisor/link.rs`): the stderr tail and exit code are there for mapping `ssh` errors to `AuthFailed` and the host-key errors. The start command is `start::command`.",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9e2961d990",
@@ -350,7 +360,7 @@
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T07:05:46Z",
+      "updated_at": "2026-12-02T20:55:39Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -366,7 +376,15 @@
       ],
       "sprint": "Tailscale Route",
       "review": "async",
-      "number": 7
+      "number": 7,
+      "notes": [
+        {
+          "at": "2026-12-02T20:55:39Z",
+          "kind": "note",
+          "text": "From COR-5: `Target::tailscale` and its `Reach` variant come here (`src/client/target.rs`). `State::AwaitingApproval { url }` exists already. Before the HELLO, the client gives a silent link up after 60 s (a ping at 30 s, `Link::deadline`); a held check-mode login must not count as silence.",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9f8282d4bc",
@@ -385,7 +403,7 @@
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T15:54:15Z",
+      "updated_at": "2026-12-02T20:55:38Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -396,7 +414,15 @@
       ],
       "sprint": "Corridor on SSH",
       "review": "async",
-      "number": 8
+      "number": 8,
+      "notes": [
+        {
+          "at": "2026-12-02T20:55:38Z",
+          "kind": "note",
+          "text": "From COR-5: `HostProgram` and `Builder::host_program` come here (COR-5 left them out, as they mean nothing without installing). Until this task, the client treats exit 65 before the HELLO as `Failed(InstallFailed)` (`src/client/supervisor/link.rs`, `wrap_up`); here it becomes `Installing`, then `Connecting` again. The start command is `src/client/start.rs`.",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a23587-2d96-73e1-9956-aea071ed3c27",

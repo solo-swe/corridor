@@ -30,6 +30,8 @@ pub(crate) enum Call {
     Print,
     Hang,
     Bytes(usize),
+    /// Ends the host program's process, as a crash would. Only for a host program in a process of its own.
+    Exit,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -75,6 +77,7 @@ impl Handle<Notes> for Handler {
                 Ok(String::new())
             }
             Call::Bytes(_) => Err(RemoteError::new("not_a_call", "ask for bytes")),
+            Call::Exit => std::process::exit(9),
         }
     }
 

@@ -116,6 +116,7 @@ impl Acceptor {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn is_open(&self, id: StreamId) -> bool {
         self.open.contains(&id)
     }

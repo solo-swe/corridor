@@ -285,6 +285,11 @@ impl<P: Protocol, H: Handle<P>> Streams<P, H> {
                     Some(grants),
                 )
             }
+            StreamKind::Ping => {
+                self.acceptor.close(id);
+                self.send(Class::Interactive, end(id, None)).await;
+                return;
+            }
         };
         self.running.insert(
             id,

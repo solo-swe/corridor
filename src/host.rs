@@ -9,7 +9,7 @@ mod prune;
 mod serve;
 mod sinks;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
 use std::future::Future;
 use std::process::ExitCode;
@@ -80,7 +80,10 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
 ///
 /// # Examples
 ///
-/// ```no_run
+/// The host program of an imaginary notes app. (This example then runs itself as its host program, through a
+/// [`Client`](crate::Client) over [`Target::local`](crate::Target::local), to check its answer.)
+///
+/// ```rust,standalone_crate,ignore-windows
 /// # use serde::{Deserialize, Serialize};
 /// # pub struct NotesLink;
 /// # impl corridor::Protocol for NotesLink {
@@ -108,6 +111,20 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
 /// }
 ///
 /// fn main() -> std::process::ExitCode {
+/// #   if std::env::args().nth(1).is_none() {
+/// #       let home = std::env::temp_dir().join(format!("notes-host-example-{}", std::process::id()));
+/// #       let folder = home.join(".local/share/notes/corridor");
+/// #       std::fs::create_dir_all(&folder).unwrap();
+/// #       std::os::unix::fs::symlink(std::env::current_exe().unwrap(), folder.join("notes-1.4.0")).unwrap();
+/// #       let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+/// #       runtime.block_on(async {
+/// #           let remote = corridor::Client::<NotesLink>::builder(corridor::Target::local(&home)).connect().unwrap();
+/// #           assert_eq!(remote.call(Call::Notebooks).await.unwrap(), ["work", "home"]);
+/// #           remote.close().await;
+/// #       });
+/// #       std::fs::remove_dir_all(&home).unwrap();
+/// #       return std::process::ExitCode::SUCCESS;
+/// #   }
 ///     corridor::host::run::<NotesLink, _>(Handler)
 /// }
 /// ```

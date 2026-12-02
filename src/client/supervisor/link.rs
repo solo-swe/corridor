@@ -1,0 +1,570 @@
+//! One connection: the pipelined start, the host's HELLO, the app's streams on it, the keep-alive ping, and how it
+//! ended. A reader task and a writer task move the frames; this loop decides.
+
+use std::collections::HashMap;
+use std::io;
+
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout};
+
+use super::{Command, Error, Incoming, Outcome, State, Supervisor, Ticket};
+use crate::RemoteError;
+use crate::client::start::MISSING;
+use crate::transport::{Channel, Transport};
+use crate::wire::flow::RecvWindow;
+use crate::wire::frame::{Frame, Kind};
+use crate::wire::io::{FrameReader, FrameWriter, PreambleError};
+use crate::wire::messages::{
+    End, EndError, Hello, Open, StreamKind, WIRE_VERSION, from_payload, to_payload,
+};
+use crate::wire::streams::{Opener, StreamError, StreamId};
+
+/// Frames read ahead of the loop; beyond them, the reader waits and the host's writes with it.
+const INBOUND: usize = 64;
+/// Frames written in one flush.
+const BATCH: usize = 32;
+/// How much of the host program's standard error is kept, to log when the connection ends.
+const STDERR_TAIL: usize = 4096;
+
+/// What the reader task tells the loop.
+#[derive(Debug)]
+enum Inbound {
+    Frame(Frame),
+    NoPreamble(PreambleError),
+    Broken(String),
+    Ended,
+}
+
+/// Why the loop stopped.
+#[derive(Debug)]
+enum Stop {
+    Closed(Option<tokio::sync::oneshot::Sender<()>>),
+    Offline,
+    Failed(Error),
+    Lost(String),
+    NoPreamble(PreambleError),
+    Ended,
+}
+
+/// A stream open on this connection.
+#[derive(Debug)]
+struct Live {
+    /// The app's stream; `None` for the keep-alive ping.
+    ticket: Option<Ticket>,
+    kind: StreamKind,
+    /// Whether a call's reply has come.
+    replied: bool,
+    /// A bytes stream's flow control.
+    window: Option<RecvWindow>,
+}
+
+/// The connection's own state.
+struct Link {
+    out: mpsc::UnboundedSender<Frame>,
+    opener: Opener,
+    live: HashMap<StreamId, Live>,
+    by_ticket: HashMap<Ticket, StreamId>,
+    /// Whether the host's HELLO has come.
+    hello: bool,
+    /// When a frame last came.
+    heard: Instant,
+    /// When the outstanding ping went out.
+    ping: Option<Instant>,
+    /// Why the connection can't go on, found while handling an event.
+    broken: Option<String>,
+}
+
+impl Link {
+    fn send(&mut self, frame: Frame) {
+        if self.out.send(frame).is_err() {
+            self.broken
+                .get_or_insert_with(|| "writing to the host program failed".into());
+        }
+    }
+
+    fn open(&mut self, kind: StreamKind, ticket: Option<Ticket>, payload: Vec<u8>) -> bool {
+        let id = match self.opener.open() {
+            Ok(id) => id,
+            Err(StreamError::Exhausted) => {
+                self.broken
+                    .get_or_insert_with(|| "the connection used up its stream IDs".into());
+                return false;
+            }
+            Err(_) => return false,
+        };
+        match Frame::new(Kind::Open, id, payload) {
+            Ok(frame) => self.send(frame),
+            Err(error) => {
+                tracing::error!(%error, "an OPEN over the limit reached the connection");
+                self.opener.close(id);
+                return false;
+            }
+        }
+        self.live.insert(
+            id,
+            Live {
+                ticket,
+                kind,
+                replied: false,
+                window: (kind == StreamKind::Bytes).then(RecvWindow::new),
+            },
+        );
+        if let Some(ticket) = ticket {
+            self.by_ticket.insert(ticket, id);
+        }
+        true
+    }
+
+    /// Forgets a stream that ended; it frees its slot.
+    fn remove(&mut self, id: StreamId) -> Option<Live> {
+        let live = self.live.remove(&id)?;
+        self.opener.close(id);
+        if let Some(ticket) = live.ticket {
+            self.by_ticket.remove(&ticket);
+        }
+        Some(live)
+    }
+
+    /// When the loop should act if nothing comes: send a ping, or, with one out, give the link up.
+    fn deadline(&self, after: std::time::Duration) -> Instant {
+        match self.ping {
+            None => self.heard + after,
+            Some(sent) => self.heard.max(sent) + after,
+        }
+    }
+
+    fn on_deadline(&mut self) -> Option<Stop> {
+        if self.ping.is_some() {
+            return Some(Stop::Lost("the host program stopped answering".into()));
+        }
+        let payload = to_payload(&Open {
+            kind: StreamKind::Ping,
+            body: serde_json::Value::Null,
+        })
+        .expect("an OPEN always serializes");
+        if self.open(StreamKind::Ping, None, payload) {
+            tracing::trace!("ping");
+            self.ping = Some(Instant::now());
+        } else {
+            self.heard = Instant::now();
+        }
+        None
+    }
+}
+
+impl<T: Transport> Supervisor<T> {
+    /// Runs one connection, to its end; and whether it got as far as the host's HELLO.
+    pub(super) async fn connection(&mut self) -> (Outcome, bool) {
+        let channel = match self.transport.open(&self.command).await {
+            Ok(channel) => channel,
+            Err(error) => {
+                tracing::warn!(%error, "starting the host program failed");
+                return (Outcome::Lost, false);
+            }
+        };
+        let Channel {
+            input,
+            output,
+            errors,
+            exit,
+        } = channel;
+        let (inbound_tx, mut inbound) = mpsc::channel(INBOUND);
+        let reading = Abort(tokio::spawn(read(output, inbound_tx)));
+        let stderr = Abort(tokio::spawn(tail(errors)));
+        let (out, frames) = mpsc::unbounded_channel();
+        let writing = tokio::spawn(write(input, frames));
+        let mut link = Link {
+            out,
+            opener: Opener::new(),
+            live: HashMap::new(),
+            by_ticket: HashMap::new(),
+            hello: false,
+            heard: Instant::now(),
+            ping: None,
+            broken: None,
+        };
+        let hello = Hello {
+            corridor: WIRE_VERSION,
+            app: self.app.clone(),
+            host: None,
+        };
+        link.send(
+            Frame::new(
+                Kind::Hello,
+                StreamId::CONNECTION,
+                to_payload(&hello).expect("a HELLO always serializes"),
+            )
+            .expect("a HELLO is far under the 4 MiB limit"),
+        );
+        self.open_waiting(&mut link);
+
+        let stop = loop {
+            let deadline = link.deadline(self.timing.ping_after);
+            let stop = tokio::select! {
+                command = self.commands.recv() => self.on_command(&mut link, command),
+                inbound = inbound.recv() => match inbound {
+                    Some(Inbound::Frame(frame)) => self.on_frame(&mut link, frame),
+                    Some(Inbound::NoPreamble(error)) => Some(Stop::NoPreamble(error)),
+                    Some(Inbound::Broken(why)) => Some(Stop::Lost(why)),
+                    Some(Inbound::Ended) | None => Some(Stop::Ended),
+                },
+                () = tokio::time::sleep_until(deadline) => link.on_deadline(),
+            };
+            if let Some(stop) = stop.or_else(|| link.broken.take().map(Stop::Lost)) {
+                break stop;
+            }
+        };
+        drop(reading);
+        let connected = link.hello;
+        let ending = Ending {
+            writing,
+            exit,
+            stderr,
+        };
+        (self.wrap_up(stop, link, ending).await, connected)
+    }
+
+    /// What a stopped connection's end comes to. A host program that ended before its HELLO is asked how it exited.
+    async fn wrap_up(&mut self, stop: Stop, mut link: Link, ending: Ending) -> Outcome {
+        let Ending {
+            writing,
+            exit,
+            stderr,
+        } = ending;
+        let outcome = match stop {
+            Stop::Closed(reply) => {
+                drop(link);
+                let _ = timeout(self.timing.exit_wait, writing).await;
+                let _ = timeout(self.timing.exit_wait, exit).await;
+                return Outcome::Closed(reply);
+            }
+            Stop::Offline => Outcome::Offline,
+            Stop::Failed(error) => Outcome::Failed(error),
+            Stop::Lost(why) => {
+                tracing::warn!(why, "the link was lost");
+                Outcome::Lost
+            }
+            Stop::NoPreamble(PreambleError::TooMuchNoise { .. }) => Outcome::Failed(
+                Error::mismatch("no preamble in the first 64 KiB of the remote's output"),
+            ),
+            Stop::NoPreamble(_) | Stop::Ended => {
+                drop(std::mem::replace(
+                    &mut link.out,
+                    mpsc::unbounded_channel().0,
+                ));
+                let code = timeout(self.timing.exit_wait, exit)
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten();
+                let tail = timeout(self.timing.exit_wait, stderr.join())
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                tracing::debug!(?code, stderr = %tail.escape_ascii(), "the host program ended");
+                if !link.hello && code == Some(MISSING) {
+                    Outcome::Failed(Error::InstallFailed {
+                        reason: "the host program isn't installed on the remote".into(),
+                    })
+                } else {
+                    Outcome::Lost
+                }
+            }
+        };
+        let error = match &outcome {
+            Outcome::Failed(error) => error.clone(),
+            _ => Error::LinkLost,
+        };
+        self.lose(&mut link, &error);
+        outcome
+    }
+
+    /// Opens the streams the app wants that aren't open yet, while slots are free.
+    fn open_waiting(&mut self, link: &mut Link) {
+        for (ticket, wanted) in &mut self.wanted {
+            if link.by_ticket.contains_key(ticket) {
+                continue;
+            }
+            if !link.open(wanted.kind, Some(*ticket), wanted.payload.clone()) {
+                return;
+            }
+            if std::mem::take(&mut wanted.resubscribe) {
+                let _ = wanted.to_app.send(Incoming::Resubscribed);
+            }
+        }
+    }
+
+    /// The connection is gone: its calls and bytes streams fail with `error`; its subscriptions wait to be opened
+    /// again.
+    fn lose(&mut self, link: &mut Link, error: &Error) {
+        for (_, live) in link.live.drain() {
+            let Some(ticket) = live.ticket else { continue };
+            if live.kind == StreamKind::Subscribe {
+                if let Some(wanted) = self.wanted.get_mut(&ticket) {
+                    wanted.resubscribe = true;
+                }
+            } else if let Some(wanted) = self.wanted.remove(&ticket) {
+                wanted.fail(error.clone());
+            }
+        }
+    }
+
+    fn on_command(&mut self, link: &mut Link, command: Option<Command>) -> Option<Stop> {
+        match command {
+            None => return Some(Stop::Closed(None)),
+            Some(Command::Close(reply)) => return Some(Stop::Closed(Some(reply))),
+            Some(Command::GoOffline) => return Some(Stop::Offline),
+            Some(Command::Retry) => {}
+            Some(Command::Open(request)) => {
+                self.want(request);
+                self.open_waiting(link);
+            }
+            Some(Command::Cancel(ticket)) => {
+                self.wanted.remove(&ticket);
+                if let Some(id) = link.by_ticket.get(&ticket).copied() {
+                    link.remove(id);
+                    link.send(Frame::reset(id).expect("an app's stream is never stream 0"));
+                    self.open_waiting(link);
+                }
+            }
+            Some(Command::Consumed(ticket, len)) => {
+                if let Some(id) = link.by_ticket.get(&ticket).copied()
+                    && let Some(window) = link.live.get_mut(&id).and_then(|l| l.window.as_mut())
+                    && let Some(grant) = window.consume(len)
+                {
+                    link.send(Frame::credit(id, grant).expect("a CREDIT is never on stream 0"));
+                }
+            }
+        }
+        None
+    }
+
+    fn on_frame(&mut self, link: &mut Link, frame: Frame) -> Option<Stop> {
+        link.heard = Instant::now();
+        if !link.hello {
+            return self.on_hello(link, &frame);
+        }
+        let id = frame.stream();
+        match frame.kind() {
+            Kind::Hello => return Some(Stop::Lost("the host sent a second HELLO".into())),
+            Kind::Open => return Some(Stop::Lost("the host opened a stream".into())),
+            Kind::Credit => {}
+            Kind::Msg => self.on_msg(link, id, frame.into_payload()),
+            Kind::Data => self.on_data(link, id, frame.into_payload()),
+            Kind::End => self.on_end(link, id, frame.payload()),
+            Kind::Reset => {
+                if let Some(live) = link.remove(id) {
+                    self.finish(
+                        &live,
+                        Incoming::Failed(Error::Remote(RemoteError::new(
+                            "reset",
+                            "the host reset the stream",
+                        ))),
+                    );
+                    if live.ticket.is_none() {
+                        link.ping = None;
+                    }
+                    self.open_waiting(link);
+                }
+            }
+        }
+        None
+    }
+
+    fn on_hello(&mut self, link: &mut Link, frame: &Frame) -> Option<Stop> {
+        if frame.kind() != Kind::Hello {
+            return Some(Stop::Failed(Error::mismatch(format!(
+                "the host's first frame was a {:?}, not a HELLO",
+                frame.kind()
+            ))));
+        }
+        let hello: Hello = match from_payload(frame.payload()) {
+            Ok(hello) => hello,
+            Err(error) => {
+                return Some(Stop::Failed(Error::mismatch(format!(
+                    "the host's HELLO didn't decode: {error}"
+                ))));
+            }
+        };
+        if hello.corridor != WIRE_VERSION || hello.app != self.app {
+            return Some(Stop::Failed(Error::mismatch(format!(
+                "the host program speaks wire {} with {} {}; this client speaks wire {WIRE_VERSION} with {} {}",
+                hello.corridor, hello.app.name, hello.app.version, self.app.name, self.app.version
+            ))));
+        }
+        let Some(host) = hello.host else {
+            return Some(Stop::Failed(Error::mismatch(
+                "the host's HELLO doesn't describe its machine",
+            )));
+        };
+        link.hello = true;
+        tracing::debug!(host = %host.hostname, "connected");
+        self.state.send_replace(State::Connected(host.into()));
+        None
+    }
+
+    fn on_msg(&mut self, link: &mut Link, id: StreamId, payload: Vec<u8>) {
+        let Some(live) = link.live.get_mut(&id) else {
+            return;
+        };
+        match live.kind {
+            StreamKind::Call if !live.replied => live.replied = true,
+            StreamKind::Subscribe => {}
+            _ => return self.refuse(link, id, "the host sent a MSG the stream doesn't take"),
+        }
+        let live = &link.live[&id];
+        self.deliver(live, Incoming::Msg(payload));
+    }
+
+    fn on_data(&mut self, link: &mut Link, id: StreamId, payload: Vec<u8>) {
+        let Some(live) = link.live.get_mut(&id) else {
+            return;
+        };
+        let Some(window) = live.window.as_mut() else {
+            return self.refuse(
+                link,
+                id,
+                "the host sent DATA on a stream that isn't a bytes stream",
+            );
+        };
+        if window.receive(payload.len()).is_err() {
+            return self.refuse(link, id, "the host sent DATA past its credit");
+        }
+        let live = &link.live[&id];
+        self.deliver(live, Incoming::Data(payload));
+    }
+
+    fn on_end(&mut self, link: &mut Link, id: StreamId, payload: &[u8]) {
+        let Some(live) = link.remove(id) else {
+            return;
+        };
+        if live.ticket.is_none() {
+            link.ping = None;
+            return;
+        }
+        let incoming = match from_payload::<End>(payload) {
+            Err(error) => Incoming::Failed(Error::mismatch(format!(
+                "the host's END didn't decode: {error}"
+            ))),
+            Ok(End { error: Some(error) }) => Incoming::Failed(remote(error)),
+            Ok(End { error: None }) if live.kind == StreamKind::Call && !live.replied => {
+                Incoming::Failed(Error::mismatch("the host ended a call without a reply"))
+            }
+            Ok(End { error: None }) => Incoming::End,
+        };
+        self.finish(&live, incoming);
+        self.open_waiting(link);
+    }
+
+    /// Resets a stream whose host broke its rules, and fails it.
+    fn refuse(&mut self, link: &mut Link, id: StreamId, why: &str) {
+        tracing::debug!(stream = %id, why, "stream reset");
+        if let Some(live) = link.remove(id) {
+            link.send(Frame::reset(id).expect("an app's stream is never stream 0"));
+            self.finish(&live, Incoming::Failed(Error::mismatch(why)));
+            self.open_waiting(link);
+        }
+    }
+
+    fn deliver(&self, live: &Live, incoming: Incoming) {
+        if let Some(wanted) = live.ticket.and_then(|ticket| self.wanted.get(&ticket)) {
+            let _ = wanted.to_app.send(incoming);
+        }
+    }
+
+    /// The stream is over: the app gets `incoming` last, and the stream isn't opened again.
+    fn finish(&mut self, live: &Live, incoming: Incoming) {
+        if let Some(wanted) = live.ticket.and_then(|ticket| self.wanted.remove(&ticket)) {
+            let _ = wanted.to_app.send(incoming);
+        }
+    }
+}
+
+/// The handler's error from an END; corridor's own `too_large` is the client's [`Error::TooLarge`].
+fn remote(error: EndError) -> Error {
+    if error.code == "too_large" {
+        return Error::TooLarge;
+    }
+    let remote = RemoteError::new(error.code, error.message);
+    Error::Remote(if error.retryable {
+        remote.retryable()
+    } else {
+        remote
+    })
+}
+
+/// What's left of a connection's process and tasks once its loop stops.
+struct Ending {
+    writing: JoinHandle<io::Result<()>>,
+    exit: crate::transport::Exit,
+    stderr: Abort<Vec<u8>>,
+}
+
+/// Aborts its task when dropped.
+struct Abort<T>(JoinHandle<T>);
+
+impl<T> Abort<T> {
+    async fn join(mut self) -> Option<T> {
+        (&mut self.0).await.ok()
+    }
+}
+
+impl<T> Drop for Abort<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+async fn read(output: Box<dyn AsyncRead + Send + Unpin>, inbound: mpsc::Sender<Inbound>) {
+    let mut reader = FrameReader::new(output);
+    if let Err(error) = reader.read_preamble().await {
+        let _ = inbound.send(Inbound::NoPreamble(error)).await;
+        return;
+    }
+    loop {
+        let (next, last) = match reader.read().await {
+            Ok(Some(frame)) => (Inbound::Frame(frame), false),
+            Ok(None) => (Inbound::Ended, true),
+            Err(error) => (Inbound::Broken(error.to_string()), true),
+        };
+        if inbound.send(next).await.is_err() || last {
+            return;
+        }
+    }
+}
+
+async fn write(
+    input: Box<dyn AsyncWrite + Send + Unpin>,
+    mut frames: mpsc::UnboundedReceiver<Frame>,
+) -> io::Result<()> {
+    let mut writer = FrameWriter::new(input);
+    while let Some(frame) = frames.recv().await {
+        writer.queue(&frame);
+        for _ in 1..BATCH {
+            let Ok(frame) = frames.try_recv() else { break };
+            writer.queue(&frame);
+        }
+        writer.flush().await?;
+    }
+    writer.close().await
+}
+
+/// Reads the host program's standard error to its end, so it never blocks on it; keeps the last part.
+async fn tail(mut errors: Box<dyn AsyncRead + Send + Unpin>) -> Vec<u8> {
+    let mut tail = Vec::new();
+    let mut buf = [0_u8; 4096];
+    loop {
+        match errors.read(&mut buf).await {
+            Ok(0) | Err(_) => return tail,
+            Ok(n) => {
+                tail.extend_from_slice(&buf[..n]);
+                if tail.len() > STDERR_TAIL {
+                    tail.drain(..tail.len() - STDERR_TAIL);
+                }
+            }
+        }
+    }
+}

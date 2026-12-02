@@ -347,6 +347,20 @@ async fn the_65th_open_stream_is_reset_and_a_freed_slot_is_used_again() {
 }
 
 #[tokio::test]
+async fn a_ping_is_ended_at_once_even_with_every_other_slot_taken() {
+    let mut client = Client::connect(Handler::default()).await;
+    let max = u32::try_from(MAX_OPEN).unwrap();
+    for n in 0..max - 1 {
+        client.open(2 * n + 1, "call", &json!("Hang"));
+    }
+    client.open(2 * max - 1, "ping", &Value::Null);
+    client.open(2 * max + 1, "ping", &Value::Null);
+    client.flush().await;
+    assert_eq!(client.expect().await, end_ok(2 * max - 1));
+    assert_eq!(client.expect().await, end_ok(2 * max + 1));
+}
+
+#[tokio::test]
 async fn a_finished_streams_slot_is_free_again() {
     let mut client = Client::connect(Handler::default()).await;
     let max = u32::try_from(MAX_OPEN).unwrap();

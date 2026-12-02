@@ -29,6 +29,7 @@ impl SendCredit {
         Self { available: WINDOW }
     }
 
+    #[cfg(test)]
     pub(crate) const fn available(&self) -> u32 {
         self.available
     }

@@ -115,22 +115,32 @@ Host-initiated streams aren't needed: anything the host wants to say goes on a s
 ```rust
 let remote = corridor::Client::<NotesLink>::builder(Target::ssh("me@build-box"))   // as `ssh` takes it: a ~/.ssh/config alias works
     // or Target::tailscale("build-box"): a machine in the user's tailnet (§4.4)
+    // or Target::local(home): this machine, with no SSH (§4)
     .host_program(HostProgram::bundled(dir_with_one_binary_per_target))  // §6.1
-    .connect()                              // returns at once; the connection comes up in the background
-    .await?;
+    .connect()?;                            // returns at once; the connection comes up in the background
 
 let mut state = remote.state();             // tokio::sync::watch: Connecting, Installing, AwaitingApproval, Connected, Reconnecting, Offline, Failed (§7)
 let reply = remote.call(Call::Notes { notebook: id.clone() }).await?;   // Err(LinkLost) is retryable
-let mut changes = remote.subscribe(Watch::Notebook { notebook: id }).await?;  // a Stream of Event | Resubscribed (§7.2)
-let mut file = remote.bytes(Call::Attachment { .. }).await?;            // AsyncRead, with flow control
+let mut changes = remote.subscribe(Watch::Notebook { notebook: id })?;  // changes.next().await: Event(e) | Resubscribed (§7.2)
+let mut file = remote.bytes(Call::Attachment { .. })?;                  // AsyncRead, with flow control
 remote.close().await;
 ```
 
-- **One `Client` per remote machine.** An app with five remote folders on two machines has two clients.
+- **One `Client` per remote machine.** An app with five remote folders on two machines has two clients. Cloning a
+  `Client` gives another handle on the same connection, which ends when the last handle is dropped.
 - **Async, on tokio.**
+- **A request made before the connection is up waits for it.** The first requests go with the HELLO (§5). A request
+  made while the client is `Offline` or `Failed` fails at once, with `LinkLost` or the failure's own error. A
+  subscription made then waits, and opens with the next connection.
+- **Dropping a request ends it:** a call's future, a subscription or a bytes stream. Its stream is reset, and the
+  connection stays.
+- **The app steers the connection** with `retry()` (from `Offline` or `Failed`, or now rather than after the
+  backoff) and `go_offline()`.
 - **Errors** form a closed set: `LinkLost` (retryable), `HostKeyUnknown { fingerprint }`, `HostKeyChanged`,
-  `AuthFailed`, `TailscaleUnavailable`, `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
-  `ProtocolMismatch`, `Remote(code, message)` from the handler, `TooLarge` and `Canceled`.
+  `AuthFailed { reason }`, `TailscaleUnavailable`, `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
+  `ProtocolMismatch { reason }` (another wire, `NAME` or `VERSION`, or a value that doesn't fit the protocol's
+  types), `Remote(RemoteError)` from the handler, `TooLarge` and `Canceled` (the client was closed). A bytes stream
+  reports them as an `io::Error` that carries the `Error`.
 
 ### 3.3 The host
 
@@ -202,7 +212,14 @@ three, since each ships `ssh`.
 
 ```text
 ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes \
-    <target> 'exec "$HOME/.local/share/<app>/corridor/<app>-<version>" corridor || exit $?'
+    <target> '<the fixed start command>'
+```
+
+The start command runs the host program from its install folder (§6.2), or exits 65 when it isn't there:
+
+```sh
+d=${XDG_DATA_HOME:-}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; \
+p=$d/<app>/corridor/<app>-<version>; [ -x "$p" ] || exit 65; exec "$p" corridor
 ```
 
 | | System `ssh` (proposed) | A Rust SSH crate (`russh`) |
@@ -221,9 +238,9 @@ open: corridor talks to a `Transport` that opens one duplex byte stream to a com
 implementations:
 
 - `SystemSsh`, as above;
-- `Local`, which runs the host program as a child process with no SSH, for tests and for the developer's own machine.
-  It runs a command as `sshd` would, with `sh -c`, in a home of its own and with no environment but `PATH`, so it
-  needs a POSIX `sh`, as a remote does.
+- `Local` (`Target::local(home)`), which runs the host program as a child process with no SSH, for tests and for the
+  developer's own machine. It runs a command as `sshd` would, with `sh -c`, in a home of its own and with no
+  environment but `PATH`, so it needs a POSIX `sh`, as a remote does.
 
 `russh` can be added later as a third, without touching the wire or the API. It's what a mobile client needs (no
 `ssh` binary, keys in the platform's keychain), so the API keeps no assumption that `ssh` or `~/.ssh` exists (Q1).
@@ -317,7 +334,7 @@ The same shape as herdr's, written fresh:
   | kind | byte | | payload |
   |---|---|---|---|
   | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version), `app` (`name` and `version`: the protocol's `NAME` and `VERSION`), and from the host `host`: its `version`, `os`, `cpu`, `hostname`, `user` and `home` |
-  | `OPEN` | 2 | client | `{ "kind": "call" \| "subscribe" \| "bytes", "body": … }`; odd stream IDs, increasing |
+  | `OPEN` | 2 | client | `{ "kind": "call" \| "subscribe" \| "bytes" \| "ping", "body": … }`; odd stream IDs, increasing |
   | `MSG` | 3 | both | one serialized value (a reply, an event) |
   | `DATA` | 4 | both | raw bytes (the `bytes` kind) |
   | `CREDIT` | 5 | both | `u32le`: more flow-control credit |
@@ -336,6 +353,11 @@ The same shape as herdr's, written fresh:
   the client sending them, or `CREDIT` on a stream that isn't a bytes stream, resets the stream. Frames for a stream
   that is no longer open are ignored, since they may have crossed its end. A `HELLO` other than the first, a frame
   that breaks the rules above, or a client whose wire, `NAME` or `VERSION` differ ends the connection (exit 70).
+  A `ping` is the client's keep-alive (§7.2): the host ends it at once with `END {}`, with no handler.
+- **The client's side:** a host whose `HELLO` doesn't match fails the connection with `ProtocolMismatch`. A host that
+  sends `MSG` or `DATA` a stream doesn't take, or `DATA` past its credit, has that stream reset and failed. A host
+  that sends a second `HELLO`, opens a stream, or sends a malformed frame loses the link, and the client reconnects.
+  The client opens at most 64 streams; more requests wait for a free slot.
 - **Flow control** counts `DATA` payloads only. The receiver gives credit back once the app has read half the window;
   a sender past its credit has its stream reset, and a `CREDIT` that would take the window past 1 MiB is the peer's
   error.
@@ -436,8 +458,11 @@ stateDiagram-v2
 - `AwaitingApproval` carries the URL to open (§4.4). It never times out on corridor's side: the server decides how
   long it holds the login.
 - `Connected` carries the host's HELLO (OS, CPU, user, host name, versions).
-- `Reconnecting` carries the attempt number and when the next one is. Backoff is 1 s, doubling to 60 s, with jitter.
-  A network change the OS reports retries at once.
+- `Reconnecting` carries the attempt number and when the next one is. Backoff is 1 s, doubling to 60 s, with jitter:
+  each wait is a random point in the upper half of its step. The count starts over once a connection gets as far as
+  the host's HELLO. A network change the OS reports retries at once, as the app's `retry()` does.
+- A host program that ends before its HELLO is a network error, and is retried, unless its exit says otherwise (65,
+  missing).
 - **`Failed` never retries on its own.** Each of its reasons needs the user (confirm a key, fix a key, install a
   build).
 
@@ -448,8 +473,8 @@ stateDiagram-v2
   know.
 - **Subscriptions** are opened again by corridor after the reconnect. Each stream then yields `Resubscribed`, so the
   app knows it missed events and reloads what it shows.
-- **Detecting a drop:** `ServerAliveInterval` covers the TCP side. A `PING` call every 30 s while idle covers a host
-  program that hangs.
+- **Detecting a drop:** `ServerAliveInterval` covers the TCP side. A `ping` stream (§5), opened once nothing has come
+  from the host for 30 s, covers a host program that hangs: if nothing comes in the 30 s after it, the link is lost.
 
 ## 8. Security
 

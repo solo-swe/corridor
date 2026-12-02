@@ -45,6 +45,8 @@ pub(crate) enum StreamKind {
     Call,
     Subscribe,
     Bytes,
+    /// The client's keep-alive: the host ends it at once, with no handler.
+    Ping,
 }
 
 /// A stream's first frame: its kind and the app's request.
@@ -108,7 +110,7 @@ mod tests {
             host: None,
             ..host_hello()
         };
-        let cases: [(Vec<u8>, &str); 6] = [
+        let cases: [(Vec<u8>, &str); 7] = [
             (
                 to_payload(&client_hello).unwrap(),
                 r#"{"corridor":1,"app":{"name":"notes","version":3}}"#,
@@ -132,6 +134,14 @@ mod tests {
                 })
                 .unwrap(),
                 r#"{"kind":"subscribe","body":null}"#,
+            ),
+            (
+                to_payload(&Open {
+                    kind: StreamKind::Ping,
+                    body: serde_json::Value::Null,
+                })
+                .unwrap(),
+                r#"{"kind":"ping","body":null}"#,
             ),
             (to_payload(&End::default()).unwrap(), "{}"),
             (

@@ -1,0 +1,440 @@
+//! The client half: one [`Client`] per remote machine, carrying the app's calls, subscriptions and bytes streams on
+//! one connection, and reconnecting when it drops (the design's §3.2 and §7).
+
+mod backoff;
+mod error;
+mod start;
+mod state;
+mod supervisor;
+mod target;
+
+use std::io;
+use std::marker::PhantomData;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll, ready};
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use tokio::io::{AsyncRead, ReadBuf};
+use tokio::sync::{mpsc, oneshot, watch};
+
+pub use error::Error;
+pub use state::{HostInfo, State};
+pub use target::Target;
+
+use self::supervisor::{Command, Incoming, Request, Supervisor, Ticket, Timing};
+use self::target::Reach;
+use crate::Protocol;
+use crate::names::{AppName, Version};
+use crate::transport::Transport;
+use crate::transport::local::Local;
+use crate::wire::frame::MAX_MSG;
+use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
+
+/// The app's link to one remote machine.
+///
+/// The connection comes up in the background and comes back by itself when it drops; [`state`](Self::state) says
+/// where it stands. A request made before it is up waits for it (the first ones go with the HELLO, in one write); one
+/// made while it is [`Offline`](State::Offline) or [`Failed`](State::Failed) fails at once. Cloning a client gives
+/// another handle on the same connection, which ends once every handle is dropped.
+///
+/// # Examples
+///
+/// A program that is both halves: started with `corridor`, it is the host program; otherwise the client, over
+/// [`Target::local`].
+///
+/// ```rust,standalone_crate,ignore-windows
+/// # use serde::{Deserialize, Serialize};
+/// # pub struct NotesLink;
+/// # impl corridor::Protocol for NotesLink {
+/// #     const NAME: &'static str = "notes";
+/// #     const VERSION: u32 = 1;
+/// #     const RELEASE: &'static str = "1.4.0";
+/// #     type Call = Call;
+/// #     type Reply = Vec<String>;
+/// #     type Subscribe = ();
+/// #     type Event = ();
+/// # }
+/// # #[derive(Serialize, Deserialize)]
+/// # pub enum Call { Notebooks }
+/// # struct Handler;
+/// # impl corridor::host::Handle<NotesLink> for Handler {
+/// #     async fn call(&self, _: Call, _: &corridor::host::Ctx) -> Result<Vec<String>, corridor::RemoteError> {
+/// #         Ok(vec!["work".into(), "home".into()])
+/// #     }
+/// # }
+/// use corridor::{Client, State, Target};
+///
+/// fn main() -> std::process::ExitCode {
+///     if std::env::args().nth(1).as_deref() == Some("corridor") {
+///         return corridor::host::run::<NotesLink, _>(Handler);
+///     }
+///     // The remote's home, with this program installed where the client looks for it.
+/// #   let home = std::env::temp_dir().join(format!("notes-example-{}", std::process::id()));
+/// #   let folder = home.join(".local/share/notes/corridor");
+/// #   std::fs::create_dir_all(&folder).unwrap();
+/// #   std::os::unix::fs::symlink(std::env::current_exe().unwrap(), folder.join("notes-1.4.0")).unwrap();
+///     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+///     runtime.block_on(async {
+///         let remote = Client::<NotesLink>::builder(Target::local(&home)).connect().unwrap();
+///         assert_eq!(remote.call(Call::Notebooks).await.unwrap(), ["work", "home"]);
+///         assert!(matches!(*remote.state().borrow(), State::Connected(_)));
+///         remote.close().await;
+///     });
+/// #   std::fs::remove_dir_all(&home).unwrap();
+///     std::process::ExitCode::SUCCESS
+/// }
+/// ```
+pub struct Client<P: Protocol> {
+    shared: Arc<Shared>,
+    protocol: PhantomData<fn() -> P>,
+}
+
+struct Shared {
+    commands: mpsc::UnboundedSender<Command>,
+    state: watch::Receiver<State>,
+    tickets: AtomicU64,
+}
+
+impl<P: Protocol> Clone for Client<P> {
+    fn clone(&self) -> Self {
+        Self {
+            shared: self.shared.clone(),
+            protocol: PhantomData,
+        }
+    }
+}
+
+impl<P: Protocol> std::fmt::Debug for Client<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client")
+            .field("protocol", &P::NAME)
+            .field("state", &*self.shared.state.borrow())
+            .finish()
+    }
+}
+
+impl<P: Protocol> Client<P> {
+    /// A client for `target`, to configure and [`connect`](Builder::connect).
+    #[must_use]
+    pub fn builder(target: Target) -> Builder<P> {
+        Builder {
+            target,
+            timing: Timing::default(),
+            protocol: PhantomData,
+        }
+    }
+
+    /// The connection's state, to watch.
+    #[must_use]
+    pub fn state(&self) -> watch::Receiver<State> {
+        self.shared.state.clone()
+    }
+
+    /// Sends a call and waits for its reply. Dropping the future cancels the call: its stream is reset, and the
+    /// connection stays.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::LinkLost`] when the connection dropped before the reply came (the call isn't resent); the handler's
+    /// [`Error::Remote`]; [`Error::TooLarge`] for a request or a reply over 4 MiB; [`Error::ProtocolMismatch`] for a
+    /// request that doesn't serialize or a reply that doesn't decode; when [`Offline`](State::Offline),
+    /// [`Error::LinkLost`], and when [`Failed`](State::Failed), its error; [`Error::Canceled`] once the client is
+    /// closed.
+    pub async fn call(&self, call: P::Call) -> Result<P::Reply, Error> {
+        let mut stream = self.open(StreamKind::Call, call)?;
+        let incoming = stream.next().await;
+        stream.done = true;
+        match incoming {
+            Some(Incoming::Msg(payload)) => from_payload(&payload)
+                .map_err(|error| Error::mismatch(format!("the reply didn't decode: {error}"))),
+            Some(Incoming::Failed(error)) => Err(error),
+            Some(other) => Err(Error::mismatch(format!(
+                "a call got {other:?} instead of a reply"
+            ))),
+            None => Err(Error::Canceled),
+        }
+    }
+
+    /// Opens a subscription: its events, until the host ends it. After a reconnect corridor opens it again, and it
+    /// yields [`Update::Resubscribed`] first, since events may have been missed. Dropping it ends it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::TooLarge`] for a request over 4 MiB, [`Error::ProtocolMismatch`] for one that doesn't serialize, and
+    /// [`Error::Canceled`] once the client is closed. The rest come from [`Subscription::next`].
+    pub fn subscribe(&self, request: P::Subscribe) -> Result<Subscription<P::Event>, Error> {
+        Ok(Subscription {
+            stream: self.open(StreamKind::Subscribe, request)?,
+            ended: false,
+            event: PhantomData,
+        })
+    }
+
+    /// Opens a bytes stream: the host's raw data for `call`, read with flow control, so the host sends only as fast
+    /// as the app reads. Dropping it ends it.
+    ///
+    /// # Errors
+    ///
+    /// As [`subscribe`](Self::subscribe). The rest come from reading, as an [`io::Error`] carrying the [`Error`].
+    pub fn bytes(&self, call: P::Call) -> Result<ByteStream, Error> {
+        Ok(ByteStream {
+            stream: self.open(StreamKind::Bytes, call)?,
+            chunk: Vec::new(),
+            read: 0,
+            finished: false,
+        })
+    }
+
+    /// Connects again now: from [`Offline`](State::Offline) or [`Failed`](State::Failed) once the user has acted,
+    /// or while [`Reconnecting`](State::Reconnecting), without waiting out the backoff (when the network is back,
+    /// say).
+    pub fn retry(&self) {
+        let _ = self.shared.commands.send(Command::Retry);
+    }
+
+    /// Drops the connection and stays [`Offline`](State::Offline) until [`retry`](Self::retry). Calls in flight
+    /// fail with [`Error::LinkLost`]; subscriptions are opened again on the next connection.
+    pub fn go_offline(&self) {
+        let _ = self.shared.commands.send(Command::GoOffline);
+    }
+
+    /// Ends the connection: the host program's input closes and it exits. Requests in flight, and any made after,
+    /// fail with [`Error::Canceled`].
+    pub async fn close(&self) {
+        let (reply, closed) = oneshot::channel();
+        if self.shared.commands.send(Command::Close(reply)).is_ok() {
+            let _ = closed.await;
+        }
+    }
+
+    fn open<T: Serialize>(&self, kind: StreamKind, body: T) -> Result<AppStream, Error> {
+        let body = serde_json::to_value(body)
+            .map_err(|error| Error::mismatch(format!("the request didn't serialize: {error}")))?;
+        let payload = to_payload(&Open { kind, body })
+            .map_err(|error| Error::mismatch(format!("the request didn't serialize: {error}")))?;
+        if payload.len() > MAX_MSG {
+            return Err(Error::TooLarge);
+        }
+        let ticket = Ticket(self.shared.tickets.fetch_add(1, Ordering::Relaxed));
+        let (to_app, incoming) = mpsc::unbounded_channel();
+        self.shared
+            .commands
+            .send(Command::Open(Request {
+                ticket,
+                kind,
+                payload,
+                to_app,
+            }))
+            .map_err(|_| Error::Canceled)?;
+        Ok(AppStream {
+            ticket,
+            incoming,
+            commands: self.shared.commands.downgrade(),
+            done: false,
+        })
+    }
+}
+
+/// How a [`Client`] connects; [`Client::builder`] makes one.
+#[derive(Debug)]
+pub struct Builder<P> {
+    target: Target,
+    timing: Timing,
+    protocol: PhantomData<fn() -> P>,
+}
+
+impl<P: Protocol> Builder<P> {
+    /// Starts connecting, in the background, and returns the client at once.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ProtocolMismatch`] when the protocol's `NAME` or `RELEASE` don't match `^[a-z0-9][a-z0-9.-]{0,63}$`.
+    ///
+    /// # Panics
+    ///
+    /// Outside a tokio runtime.
+    pub fn connect(self) -> Result<Client<P>, Error> {
+        match self.target.0.clone() {
+            Reach::Local { home } => self.connect_with(Local::new(home)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn timing(mut self, timing: Timing) -> Self {
+        self.timing = timing;
+        self
+    }
+
+    pub(crate) fn connect_with<T: Transport + 'static>(
+        self,
+        transport: T,
+    ) -> Result<Client<P>, Error> {
+        let name = AppName::new(P::NAME)
+            .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
+        let release = Version::new(P::RELEASE)
+            .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
+        let command = start::command(&name, &release);
+        let (commands, commands_rx) = mpsc::unbounded_channel();
+        let (state_tx, state) = watch::channel(State::Connecting);
+        let app = App {
+            name,
+            version: P::VERSION,
+        };
+        tokio::spawn(
+            Supervisor::new(transport, command, app, self.timing, commands_rx, state_tx).run(),
+        );
+        Ok(Client {
+            shared: Arc::new(Shared {
+                commands,
+                state,
+                tickets: AtomicU64::new(1),
+            }),
+            protocol: PhantomData,
+        })
+    }
+}
+
+/// The app's side of one stream: what the connection sends it, and a way back that doesn't keep the client alive.
+#[derive(Debug)]
+struct AppStream {
+    ticket: Ticket,
+    incoming: mpsc::UnboundedReceiver<Incoming>,
+    commands: mpsc::WeakUnboundedSender<Command>,
+    /// Whether the stream is over, so dropping it cancels nothing.
+    done: bool,
+}
+
+impl AppStream {
+    async fn next(&mut self) -> Option<Incoming> {
+        self.incoming.recv().await
+    }
+
+    fn send(&self, command: Command) {
+        if let Some(commands) = self.commands.upgrade() {
+            let _ = commands.send(command);
+        }
+    }
+}
+
+impl Drop for AppStream {
+    fn drop(&mut self) {
+        if !self.done {
+            self.send(Command::Cancel(self.ticket));
+        }
+    }
+}
+
+/// What a subscription yields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Update<E> {
+    /// An event.
+    Event(E),
+    /// The subscription was opened again after a reconnect: events may have been missed, so the app reloads what it
+    /// shows.
+    Resubscribed,
+}
+
+/// A subscription's events, from [`Client::subscribe`]. Dropping it ends the subscription.
+#[derive(Debug)]
+pub struct Subscription<E> {
+    stream: AppStream,
+    ended: bool,
+    event: PhantomData<fn() -> E>,
+}
+
+impl<E: DeserializeOwned> Subscription<E> {
+    /// The next update, or `None` once the subscription has ended. It waits across reconnects.
+    ///
+    /// # Errors
+    ///
+    /// The handler's [`Error::Remote`], or [`Error::Canceled`] once the client is closed, each the last item; an
+    /// event that doesn't decode is [`Error::ProtocolMismatch`], and the subscription goes on.
+    pub async fn next(&mut self) -> Option<Result<Update<E>, Error>> {
+        if self.ended {
+            return None;
+        }
+        let item = match self.stream.next().await {
+            Some(Incoming::Msg(payload)) => from_payload(&payload)
+                .map(Update::Event)
+                .map_err(|error| Error::mismatch(format!("an event didn't decode: {error}"))),
+            Some(Incoming::Resubscribed) => Ok(Update::Resubscribed),
+            Some(Incoming::Data(_)) => Err(Error::mismatch("a subscription got DATA")),
+            Some(Incoming::End) => {
+                self.end();
+                return None;
+            }
+            Some(Incoming::Failed(error)) => {
+                self.end();
+                Err(error)
+            }
+            None => {
+                self.end();
+                Err(Error::Canceled)
+            }
+        };
+        Some(item)
+    }
+
+    fn end(&mut self) {
+        self.ended = true;
+        self.stream.done = true;
+    }
+}
+
+/// A bytes stream's data, from [`Client::bytes`]. Reading gives the host credit to send more. A failure reads as an
+/// [`io::Error`] whose inner error is the [`Error`].
+#[derive(Debug)]
+pub struct ByteStream {
+    stream: AppStream,
+    chunk: Vec<u8>,
+    read: usize,
+    finished: bool,
+}
+
+impl ByteStream {
+    fn finish(&mut self, error: Option<Error>) -> Poll<io::Result<()>> {
+        self.finished = true;
+        self.stream.done = true;
+        Poll::Ready(error.map_or(Ok(()), |error| Err(io::Error::other(error))))
+    }
+}
+
+impl AsyncRead for ByteStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        loop {
+            if this.read < this.chunk.len() {
+                let n = (this.chunk.len() - this.read).min(buf.remaining());
+                buf.put_slice(&this.chunk[this.read..this.read + n]);
+                this.read += n;
+                if n > 0 {
+                    this.stream.send(Command::Consumed(this.stream.ticket, n));
+                }
+                return Poll::Ready(Ok(()));
+            }
+            if this.finished {
+                return Poll::Ready(Ok(()));
+            }
+            match ready!(this.stream.incoming.poll_recv(cx)) {
+                Some(Incoming::Data(data)) => {
+                    this.chunk = data;
+                    this.read = 0;
+                }
+                Some(Incoming::End) => return this.finish(None),
+                Some(Incoming::Failed(error)) => return this.finish(Some(error)),
+                Some(Incoming::Msg(_) | Incoming::Resubscribed) => {}
+                None => return this.finish(Some(Error::Canceled)),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

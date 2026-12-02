@@ -1,14 +1,6 @@
 //! Validated names: the strings that may go into a remote command or a file name (the design's §6.2), built only
 //! through their check.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the wire's HELLO and the install use them, from COR-4 and COR-8"
-    )
-)]
-
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -60,6 +52,7 @@ impl Version {
         check("version", value).map(|()| Self(value.to_owned()))
     }
 
+    #[cfg(test)]
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }

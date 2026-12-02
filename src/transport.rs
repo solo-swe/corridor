@@ -1,11 +1,6 @@
 //! The transport (the design's §4): one duplex byte stream to a command on the remote. The system's `ssh` is one
 //! transport; [`local::Local`], with no SSH, is another.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the client half opens transports, from COR-5")
-)]
-
 pub(crate) mod local;
 
 use std::future::Future;
