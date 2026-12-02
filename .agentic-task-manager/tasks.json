@@ -83,16 +83,16 @@
       "description": "From [the design](docs/design.md) §9 and [AGENTS.md](AGENTS.md)'s CI section. A CI change, so a task of its own.\n\n## Change\n`.github/workflows/ci.yml`: on pushes to `main` and on pull requests, a job per platform (`ubuntu-24.04`, `macos-15`, `windows-2025`) running build, test, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all --check`, `cargo doc --no-deps` with warnings as errors, and (Linux) `cargo deny check`. Actions pinned by commit SHA, the token read-only (`permissions: contents: read`), checkouts without stored credentials, the toolchain from `rust-toolchain.toml`. Dependabot for the actions, weekly.\n\n## Done when\nCI is green on `main` on all three platforms.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [],
       "files": [
         ".github/workflows/ci.yml",
         ".github/dependabot.yml"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T08:09:03Z",
+      "updated_at": "2026-12-02T15:48:47Z",
       "created_by": "claude:c8e6a7cf",
-      "updated_by": "claude:3d78b292",
+      "updated_by": "Hakan Serce",
       "sprint_history": [
         {
           "sprint": "Corridor on SSH",
@@ -103,7 +103,31 @@
       "review": "async",
       "number": 2,
       "started_at": "2026-12-02T08:09:03Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "35b0e6d4bdc174fc6c7754a27247771b33d70fb7",
+      "code_reviews": [
+        {
+          "id": "01a235ce-1c85-744b-a803-8b4c6cf02833",
+          "ref": "CR-1"
+        }
+      ],
+      "review_requested_at": "2026-12-02T08:10:30Z",
+      "review_state": "approved",
+      "notes": [
+        {
+          "at": "2026-12-02T08:10:30Z",
+          "kind": "review",
+          "text": "CR-1: CI on Linux, macOS and Windows",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-02T15:48:47Z",
+          "kind": "note",
+          "text": "Approved: in CR-1 (round 1)",
+          "by": "Hakan Serce"
+        }
+      ],
+      "reviewed_at": "2026-12-02T15:48:47Z"
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9a780e640b",

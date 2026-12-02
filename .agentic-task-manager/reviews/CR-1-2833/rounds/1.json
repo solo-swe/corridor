@@ -1,0 +1,22 @@
+{
+  "number": 1,
+  "kind": {
+    "kind": "range",
+    "base": "af57a6be5399563ef899ece11dafec4ee0ea2ec6",
+    "head": "35b0e6d4bdc174fc6c7754a27247771b33d70fb7"
+  },
+  "files": [
+    {
+      "path": ".github/dependabot.yml",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "status": "added",
+      "binary": false
+    }
+  ],
+  "by": "claude:3d78b292",
+  "at": "2026-12-02T08:10:29Z"
+}
