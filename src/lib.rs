@@ -5,6 +5,12 @@
 //! connection per machine carrying many streams (calls, subscriptions, bytes), a host program the library installs
 //! and versions on the remote, plain SSH and Tailscale routes, and reconnecting.
 
+pub mod host;
 mod names;
+mod protocol;
+mod remote_error;
 mod transport;
 mod wire;
+
+pub use protocol::Protocol;
+pub use remote_error::RemoteError;

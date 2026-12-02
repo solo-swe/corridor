@@ -81,6 +81,8 @@ impl corridor::Protocol for NotesLink {
     const NAME: &'static str = "notes";
     /// The app's own protocol version; both sides of one release always match (§6.3)
     const VERSION: u32 = 1;
+    /// The app's release: the host program's file is `<NAME>-<RELEASE>`, and the client starts exactly this one
+    const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
 
     type Call = Call;        // a request with one answer
     type Reply = Reply;
@@ -150,6 +152,17 @@ impl corridor::host::Handle<NotesLink> for Handler {
 `run` is the program's main loop on stdin and stdout, not a server: it handles the preamble, the HELLO, the streams,
 flow control, the size limits, the exit codes, and pruning old versions, and returns when stdin ends. The handler sees
 typed requests, never bytes.
+
+- **Arguments:** `<program> corridor` serves; `<program> --version` prints `RELEASE`; anything else is bad usage.
+- **One handler, every stream:** each stream runs in a task of its own, so a slow call doesn't hold up another. A
+  stream the client cancels (`RESET`, or `END` on a subscription) drops the handler's future; `Ctx` says so too, for
+  work the handler started elsewhere.
+- **`subscribe` and `bytes` are optional:** a handler that offers only calls answers the others with `unsupported`.
+- **`RemoteError`** is `{ code, message, retryable }`. corridor's own codes: `bad_request` (the request didn't decode
+  as the protocol's type), `bad_reply` (the answer didn't serialize), `too_large` (an answer over 4 MiB) and
+  `unsupported`.
+- **`EventSink::send`** waits while the connection's outgoing queue is full; **`ByteSink::write`** waits for the
+  client's credit (§5).
 
 ### 3.4 How the host side runs: a stdio program
 
@@ -318,6 +331,11 @@ The same shape as herdr's, written fresh:
 - **Limits:** 4 MiB per `MSG` (and per `HELLO`, `OPEN` and `END`), 32 KiB per `DATA` frame, exactly 4 bytes per
   `CREDIT`, 64 open streams, a 1 MiB credit window per stream direction. Interactive streams (calls, subscriptions)
   go before bulk ones (bytes), so a download can't hold up a call; within each, frames keep their order.
+- **Streams:** an `OPEN` whose ID is even, not above the last, or past the 64 open is answered with `RESET`; one whose
+  payload doesn't decode, with an `END` carrying `bad_request`. Only the host sends `MSG` and `DATA` on a stream, so
+  the client sending them, or `CREDIT` on a stream that isn't a bytes stream, resets the stream. Frames for a stream
+  that is no longer open are ignored, since they may have crossed its end. A `HELLO` other than the first, a frame
+  that breaks the rules above, or a client whose wire, `NAME` or `VERSION` differ ends the connection (exit 70).
 - **Flow control** counts `DATA` payloads only. The receiver gives credit back once the app has read half the window;
   a sender past its credit has its stream reset, and a `CREDIT` that would take the window past 1 MiB is the peer's
   error.
@@ -379,7 +397,9 @@ sequenceDiagram
 ### 6.3 Versioned
 
 - **One file per version** (`<app>-<version>`), so two copies of the app at different versions on one machine each
-  find their own. `run` deletes all but the 3 most recently used at start.
+  find their own. `run` deletes all but the 3 most recently used at start: each start sets its own file's modified
+  time, and the others are ranked by theirs. It does so only when it runs from the install folder, and it leaves
+  `.part` files, other names, folders and links alone.
 - **Both sides of a release match:** the client starts exactly its own version. The HELLO still checks the wire
   version and the app's `NAME` and `VERSION`, so `existing` mode (and bugs) fail with `ProtocolMismatch`, never with a
   garbled message.

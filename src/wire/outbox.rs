@@ -38,6 +38,10 @@ impl Outbox {
     pub(crate) fn is_empty(&self) -> bool {
         self.interactive.is_empty() && self.bulk.is_empty()
     }
+
+    pub(crate) fn len(&self) -> usize {
+        self.interactive.len() + self.bulk.len()
+    }
 }
 
 #[cfg(test)]
@@ -63,7 +67,11 @@ mod tests {
     fn an_empty_outbox_has_nothing_to_write() {
         let mut outbox = Outbox::default();
         assert!(outbox.is_empty());
+        assert_eq!(outbox.len(), 0);
         assert_eq!(outbox.pop(), None);
+        outbox.push(Class::Bulk, data(1, 0));
+        outbox.push(Class::Interactive, msg(3, "1"));
+        assert_eq!(outbox.len(), 2);
     }
 
     #[test]
