@@ -1,0 +1,196 @@
+//! The JSON payloads of HELLO, OPEN and END.
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::names::{AppName, Version};
+
+/// The wire's version, in the HELLO and the preamble.
+pub(crate) const WIRE_VERSION: u32 = 1;
+
+/// Each side's first frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Hello {
+    /// The wire's version.
+    pub(crate) corridor: u32,
+    pub(crate) app: App,
+    /// The host's side only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) host: Option<Host>,
+}
+
+/// The app's protocol: its `NAME` and `VERSION`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct App {
+    pub(crate) name: AppName,
+    pub(crate) version: u32,
+}
+
+/// The machine the host program runs on. Data from the remote, shown to the app and never put into a command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Host {
+    /// The host program's release version.
+    pub(crate) version: Version,
+    pub(crate) os: String,
+    pub(crate) cpu: String,
+    pub(crate) hostname: String,
+    pub(crate) user: String,
+    pub(crate) home: String,
+}
+
+/// What kind of stream an OPEN starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum StreamKind {
+    Call,
+    Subscribe,
+    Bytes,
+}
+
+/// A stream's first frame: its kind and the app's request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Open {
+    pub(crate) kind: StreamKind,
+    pub(crate) body: serde_json::Value,
+}
+
+/// The end of one side of a stream.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub(crate) struct End {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<EndError>,
+}
+
+/// The handler's error, carried to the client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct EndError {
+    pub(crate) code: String,
+    pub(crate) message: String,
+    pub(crate) retryable: bool,
+}
+
+/// A value as a payload.
+pub(crate) fn to_payload<T: Serialize>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
+    serde_json::to_vec(value)
+}
+
+/// A payload as a value; the peer's bytes, so any failure is the peer's.
+pub(crate) fn from_payload<T: DeserializeOwned>(payload: &[u8]) -> Result<T, serde_json::Error> {
+    serde_json::from_slice(payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host_hello() -> Hello {
+        Hello {
+            corridor: WIRE_VERSION,
+            app: App {
+                name: AppName::new("notes").unwrap(),
+                version: 3,
+            },
+            host: Some(Host {
+                version: Version::new("1.4.0").unwrap(),
+                os: "linux".into(),
+                cpu: "aarch64".into(),
+                hostname: "build-box".into(),
+                user: "me".into(),
+                home: "/home/me".into(),
+            }),
+        }
+    }
+
+    /// The golden JSON: each payload's text, fixed. Changing one changes the wire's version.
+    #[test]
+    fn payloads_encode_to_their_golden_json() {
+        let client_hello = Hello {
+            host: None,
+            ..host_hello()
+        };
+        let cases: [(Vec<u8>, &str); 6] = [
+            (
+                to_payload(&client_hello).unwrap(),
+                r#"{"corridor":1,"app":{"name":"notes","version":3}}"#,
+            ),
+            (
+                to_payload(&host_hello()).unwrap(),
+                r#"{"corridor":1,"app":{"name":"notes","version":3},"host":{"version":"1.4.0","os":"linux","cpu":"aarch64","hostname":"build-box","user":"me","home":"/home/me"}}"#,
+            ),
+            (
+                to_payload(&Open {
+                    kind: StreamKind::Call,
+                    body: serde_json::json!({"Notes": {"notebook": "n1"}}),
+                })
+                .unwrap(),
+                r#"{"kind":"call","body":{"Notes":{"notebook":"n1"}}}"#,
+            ),
+            (
+                to_payload(&Open {
+                    kind: StreamKind::Subscribe,
+                    body: serde_json::Value::Null,
+                })
+                .unwrap(),
+                r#"{"kind":"subscribe","body":null}"#,
+            ),
+            (to_payload(&End::default()).unwrap(), "{}"),
+            (
+                to_payload(&End {
+                    error: Some(EndError {
+                        code: "not_found".into(),
+                        message: "no such note".into(),
+                        retryable: false,
+                    }),
+                })
+                .unwrap(),
+                r#"{"error":{"code":"not_found","message":"no such note","retryable":false}}"#,
+            ),
+        ];
+        for (payload, json) in cases {
+            assert_eq!(String::from_utf8(payload).unwrap(), json);
+        }
+    }
+
+    #[test]
+    fn payloads_decode_back() {
+        assert_eq!(
+            from_payload::<Hello>(&to_payload(&host_hello()).unwrap()).unwrap(),
+            host_hello()
+        );
+        let bytes = Open {
+            kind: StreamKind::Bytes,
+            body: serde_json::json!([1, 2]),
+        };
+        assert_eq!(
+            from_payload::<Open>(&to_payload(&bytes).unwrap()).unwrap(),
+            bytes
+        );
+    }
+
+    #[test]
+    fn a_hello_with_fields_from_a_later_version_still_decodes() {
+        let hello: Hello = from_payload(
+            br#"{"corridor":2,"app":{"name":"notes","version":3},"compression":true}"#,
+        )
+        .unwrap();
+        assert_eq!(hello.corridor, 2);
+    }
+
+    #[test]
+    fn malformed_payloads_are_refused() {
+        for payload in [
+            &b""[..],
+            b"{",
+            b"null",
+            br#"{"corridor":1}"#,
+            br#"{"corridor":-1,"app":{"name":"notes","version":3}}"#,
+            br#"{"corridor":1,"app":{"name":"Notes; rm -rf","version":3}}"#,
+            br#"{"corridor":1,"app":{"name":"notes","version":3},"host":{"version":"../x","os":"","cpu":"","hostname":"","user":"","home":""}}"#,
+        ] {
+            assert!(from_payload::<Hello>(payload).is_err(), "{}", String::from_utf8_lossy(payload));
+        }
+        assert!(from_payload::<Open>(br#"{"kind":"exec","body":null}"#).is_err());
+        assert!(from_payload::<Open>(br#"{"kind":"call"}"#).is_err());
+        assert!(from_payload::<End>(br#"{"error":{"code":"x"}}"#).is_err());
+    }
+}

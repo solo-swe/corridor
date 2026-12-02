@@ -83,16 +83,16 @@
       "description": "From [the design](docs/design.md) §9 and [AGENTS.md](AGENTS.md)'s CI section. A CI change, so a task of its own.\n\n## Change\n`.github/workflows/ci.yml`: on pushes to `main` and on pull requests, a job per platform (`ubuntu-24.04`, `macos-15`, `windows-2025`) running build, test, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all --check`, `cargo doc --no-deps` with warnings as errors, and (Linux) `cargo deny check`. Actions pinned by commit SHA, the token read-only (`permissions: contents: read`), checkouts without stored credentials, the toolchain from `rust-toolchain.toml`. Dependabot for the actions, weekly.\n\n## Done when\nCI is green on `main` on all three platforms.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [],
       "files": [
         ".github/workflows/ci.yml",
         ".github/dependabot.yml"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T15:48:47Z",
+      "updated_at": "2026-12-02T15:54:23Z",
       "created_by": "claude:c8e6a7cf",
-      "updated_by": "Hakan Serce",
+      "updated_by": "claude:3d78b292",
       "sprint_history": [
         {
           "sprint": "Corridor on SSH",
@@ -112,7 +112,6 @@
         }
       ],
       "review_requested_at": "2026-12-02T08:10:30Z",
-      "review_state": "approved",
       "notes": [
         {
           "at": "2026-12-02T08:10:30Z",
@@ -125,9 +124,23 @@
           "kind": "note",
           "text": "Approved: in CR-1 (round 1)",
           "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-02T15:54:23Z",
+          "kind": "outcome",
+          "text": "CI green on main (run 46919807864): Linux, macOS, Windows and cargo deny",
+          "by": "claude:3d78b292"
         }
       ],
-      "reviewed_at": "2026-12-02T15:48:47Z"
+      "reviews": [
+        {
+          "from": "2026-12-02T08:10:30Z",
+          "to": "2026-12-02T15:48:47Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-02T15:54:23Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9a780e640b",
@@ -137,13 +150,13 @@
       "description": "From [the design](docs/design.md) §5 and §4 (the `Transport` trait).\n\n## Change\n- The frame (`len: u32le · kind: u8 · stream: u32le · payload`) and its kinds HELLO, OPEN, MSG, DATA, CREDIT, END, RESET; the preamble `\\xFFCORRIDOR/1\\n` and skipping up to 64 KiB before it.\n- Streams: odd client IDs, increasing; at most 64 open; flow control with a 1 MiB credit window per direction; calls before bytes.\n- Limits: 4 MiB per MSG, 32 KiB per DATA frame.\n- The `Transport` trait (one duplex byte stream to a command) and `Local` (a child process, no SSH).\n\n## Tests\nGolden vectors for every frame kind; each limit at and past it; a sender over its credit is reset; interactive before bulk under load; the preamble after noise, at 64 KiB and past it. In memory, over duplex pipes.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [],
       "files": [
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T15:54:15Z",
+      "updated_at": "2026-12-02T15:54:25Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -154,7 +167,9 @@
       ],
       "sprint": "Corridor on SSH",
       "review": "async",
-      "number": 3
+      "number": 3,
+      "started_at": "2026-12-02T15:54:25Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9b7d4968cd",

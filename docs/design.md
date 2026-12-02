@@ -209,6 +209,8 @@ implementations:
 
 - `SystemSsh`, as above;
 - `Local`, which runs the host program as a child process with no SSH, for tests and for the developer's own machine.
+  It runs a command as `sshd` would, with `sh -c`, in a home of its own and with no environment but `PATH`, so it
+  needs a POSIX `sh`, as a remote does.
 
 `russh` can be added later as a third, without touching the wire or the API. It's what a mobile client needs (no
 `ssh` binary, keys in the platform's keychain), so the API keeps no assumption that `ssh` or `~/.ssh` exists (Q1).
@@ -299,20 +301,26 @@ The same shape as herdr's, written fresh:
   `/dev/null`, so a print in the handler can't corrupt the wire.
 - **Frame:** `len: u32le` (everything after it) · `kind: u8` · `stream: u32le` · payload.
 
-  | kind | | payload |
-  |---|---|---|
-  | `HELLO` | both, stream 0, first | JSON: `corridor` (the wire version), `app` (the protocol's `NAME` and `VERSION`), and from the host its version, OS, CPU, user and home |
-  | `OPEN` | client | `{ "kind": "call" \| "subscribe" \| "bytes", "body": … }`; odd stream IDs, increasing |
-  | `MSG` | both | one serialized value (a reply, an event) |
-  | `DATA` | both | raw bytes (the `bytes` kind) |
-  | `CREDIT` | both | `u32le`: more flow-control credit |
-  | `END` | both | `{}` or `{ "error": { "code", "message", "retryable" } }` |
-  | `RESET` | both | aborts both directions |
+  | kind | byte | | payload |
+  |---|---|---|---|
+  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version), `app` (`name` and `version`: the protocol's `NAME` and `VERSION`), and from the host `host`: its `version`, `os`, `cpu`, `hostname`, `user` and `home` |
+  | `OPEN` | 2 | client | `{ "kind": "call" \| "subscribe" \| "bytes", "body": … }`; odd stream IDs, increasing |
+  | `MSG` | 3 | both | one serialized value (a reply, an event) |
+  | `DATA` | 4 | both | raw bytes (the `bytes` kind) |
+  | `CREDIT` | 5 | both | `u32le`: more flow-control credit |
+  | `END` | 6 | both | `{}` or `{ "error": { "code", "message", "retryable" } }` |
+  | `RESET` | 7 | both | nothing; aborts both directions |
 
-- **Serialization:** JSON (`serde_json`), readable in a trace. Compression can come later, as a flag bit, if a
-  measurement asks for it.
-- **Limits:** 4 MiB per `MSG`, 32 KiB per `DATA` frame, 64 open streams, a 1 MiB credit window per stream direction.
-  Interactive streams (calls) go before bulk ones (bytes), so a download can't hold up a call.
+  Only a `HELLO` is on stream 0. An unknown kind, a length shorter than the header, or a payload outside its kind's
+  limits is a protocol failure, found from the header alone, before the payload is waited for.
+- **Serialization:** JSON (`serde_json`), readable in a trace. Unknown fields are ignored, so a later version may add
+  some. Compression can come later, as a flag bit, if a measurement asks for it.
+- **Limits:** 4 MiB per `MSG` (and per `HELLO`, `OPEN` and `END`), 32 KiB per `DATA` frame, exactly 4 bytes per
+  `CREDIT`, 64 open streams, a 1 MiB credit window per stream direction. Interactive streams (calls, subscriptions)
+  go before bulk ones (bytes), so a download can't hold up a call; within each, frames keep their order.
+- **Flow control** counts `DATA` payloads only. The receiver gives credit back once the app has read half the window;
+  a sender past its credit has its stream reset, and a `CREDIT` that would take the window past 1 MiB is the peer's
+  error.
 - **Pipelined start:** the client writes HELLO, OPEN and the first request together.
 - **Golden vectors** in the crate's tests fix the encoding.
 

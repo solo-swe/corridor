@@ -1,0 +1,471 @@
+//! Frames: `len: u32le` (everything after it) · `kind: u8` · `stream: u32le` · payload. Encoding and decoding are
+//! plain functions over buffers.
+
+use thiserror::Error;
+
+use super::streams::StreamId;
+
+/// The largest MSG payload, and the largest of any frame (HELLO, OPEN and END carry one value too).
+pub(crate) const MAX_MSG: usize = 4 * 1024 * 1024;
+/// The largest DATA payload.
+pub(crate) const MAX_DATA: usize = 32 * 1024;
+/// A CREDIT's payload: one `u32le`.
+const CREDIT_LEN: usize = 4;
+
+/// The bytes of `len` itself.
+const LEN_LEN: usize = 4;
+/// What `len` counts besides the payload: the kind and the stream.
+const HEADER_LEN: usize = 1 + 4;
+
+/// What a frame is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Both sides, first, on stream 0: who is talking (JSON).
+    Hello,
+    /// The client opens a stream (JSON).
+    Open,
+    /// One serialized value: a reply, an event.
+    Msg,
+    /// Raw bytes, under flow control.
+    Data,
+    /// More flow-control credit: one `u32le`.
+    Credit,
+    /// The sender's side of a stream is finished, maybe with an error (JSON).
+    End,
+    /// Both directions of a stream are aborted.
+    Reset,
+}
+
+impl Kind {
+    const fn byte(self) -> u8 {
+        match self {
+            Self::Hello => 1,
+            Self::Open => 2,
+            Self::Msg => 3,
+            Self::Data => 4,
+            Self::Credit => 5,
+            Self::End => 6,
+            Self::Reset => 7,
+        }
+    }
+
+    const fn from_byte(byte: u8) -> Option<Self> {
+        Some(match byte {
+            1 => Self::Hello,
+            2 => Self::Open,
+            3 => Self::Msg,
+            4 => Self::Data,
+            5 => Self::Credit,
+            6 => Self::End,
+            7 => Self::Reset,
+            _ => return None,
+        })
+    }
+
+    /// The sizes a payload of this kind may have.
+    const fn payload_sizes(self) -> (usize, usize) {
+        match self {
+            Self::Hello | Self::Open | Self::Msg | Self::End => (0, MAX_MSG),
+            Self::Data => (0, MAX_DATA),
+            Self::Credit => (CREDIT_LEN, CREDIT_LEN),
+            Self::Reset => (0, 0),
+        }
+    }
+}
+
+/// A frame that breaks the wire's rules. Each ends the connection, except where the design says to reset a stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub(crate) enum FrameError {
+    #[error("a frame's length {0} is shorter than its header")]
+    TooShort(u32),
+    #[error("unknown frame kind {0}")]
+    UnknownKind(u8),
+    #[error("a frame of {len} bytes is over the limit of {max}")]
+    TooLarge { len: usize, max: usize },
+    #[error("a {kind:?} payload of {len} bytes, outside {min}..={max}")]
+    WrongSize {
+        kind: Kind,
+        len: usize,
+        min: usize,
+        max: usize,
+    },
+    #[error("a {kind:?} frame on stream {stream}")]
+    WrongStream { kind: Kind, stream: StreamId },
+}
+
+/// One frame, valid by construction: its payload fits its kind, and only a HELLO is on stream 0.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Frame {
+    kind: Kind,
+    stream: StreamId,
+    payload: Vec<u8>,
+}
+
+impl Frame {
+    pub(crate) fn new(kind: Kind, stream: StreamId, payload: Vec<u8>) -> Result<Self, FrameError> {
+        let (min, max) = kind.payload_sizes();
+        if payload.len() < min || payload.len() > max {
+            return Err(FrameError::WrongSize {
+                kind,
+                len: payload.len(),
+                min,
+                max,
+            });
+        }
+        if (kind == Kind::Hello) != (stream == StreamId::CONNECTION) {
+            return Err(FrameError::WrongStream { kind, stream });
+        }
+        Ok(Self {
+            kind,
+            stream,
+            payload,
+        })
+    }
+
+    pub(crate) fn credit(stream: StreamId, amount: u32) -> Result<Self, FrameError> {
+        Self::new(Kind::Credit, stream, amount.to_le_bytes().to_vec())
+    }
+
+    pub(crate) fn reset(stream: StreamId) -> Result<Self, FrameError> {
+        Self::new(Kind::Reset, stream, Vec::new())
+    }
+
+    pub(crate) const fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    pub(crate) const fn stream(&self) -> StreamId {
+        self.stream
+    }
+
+    pub(crate) fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+
+    pub(crate) fn into_payload(self) -> Vec<u8> {
+        self.payload
+    }
+
+    /// A CREDIT's amount; `None` for any other kind.
+    pub(crate) fn credit_amount(&self) -> Option<u32> {
+        match (
+            self.kind,
+            <[u8; CREDIT_LEN]>::try_from(self.payload.as_slice()),
+        ) {
+            (Kind::Credit, Ok(bytes)) => Some(u32::from_le_bytes(bytes)),
+            _ => None,
+        }
+    }
+
+    /// Appends the frame's bytes to `out`.
+    pub(crate) fn encode(&self, out: &mut Vec<u8>) {
+        let len = u32::try_from(HEADER_LEN + self.payload.len())
+            .expect("a payload is at most 4 MiB, which Frame::new checked");
+        out.reserve(LEN_LEN + HEADER_LEN + self.payload.len());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.push(self.kind.byte());
+        out.extend_from_slice(&self.stream.get().to_le_bytes());
+        out.extend_from_slice(&self.payload);
+    }
+
+    /// Reads one frame from the start of `buf`: the frame and how many bytes it took, or `None` until `buf` holds a
+    /// whole one. A length over the limits fails as soon as the header is in, before its payload is waited for.
+    pub(crate) fn decode(buf: &[u8]) -> Result<Option<(Self, usize)>, FrameError> {
+        let Some(len) = read_u32(buf, 0) else {
+            return Ok(None);
+        };
+        let len_usize = usize::try_from(len).map_err(|_| FrameError::TooLarge {
+            len: usize::MAX,
+            max: MAX_MSG,
+        })?;
+        let Some(payload_len) = len_usize.checked_sub(HEADER_LEN) else {
+            return Err(FrameError::TooShort(len));
+        };
+        if payload_len > MAX_MSG {
+            return Err(FrameError::TooLarge {
+                len: payload_len,
+                max: MAX_MSG,
+            });
+        }
+        let Some(&kind_byte) = buf.get(LEN_LEN) else {
+            return Ok(None);
+        };
+        let kind = Kind::from_byte(kind_byte).ok_or(FrameError::UnknownKind(kind_byte))?;
+        let (min, max) = kind.payload_sizes();
+        if payload_len < min || payload_len > max {
+            return Err(FrameError::WrongSize {
+                kind,
+                len: payload_len,
+                min,
+                max,
+            });
+        }
+        let end = LEN_LEN + len_usize;
+        if buf.len() < end {
+            return Ok(None);
+        }
+        let stream = StreamId::from_wire(
+            read_u32(buf, LEN_LEN + 1).expect("the whole frame is in the buffer"),
+        );
+        let frame = Self::new(kind, stream, buf[LEN_LEN + HEADER_LEN..end].to_vec())?;
+        Ok(Some((frame, end)))
+    }
+}
+
+fn read_u32(buf: &[u8], at: usize) -> Option<u32> {
+    let bytes = buf.get(at..at + 4)?;
+    Some(u32::from_le_bytes(bytes.try_into().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: u32) -> StreamId {
+        StreamId::from_wire(n)
+    }
+
+    fn encoded(frame: &Frame) -> Vec<u8> {
+        let mut out = Vec::new();
+        frame.encode(&mut out);
+        out
+    }
+
+    /// The golden vectors: each kind's bytes, fixed. Changing one changes the wire's version.
+    fn golden() -> Vec<(Frame, Vec<u8>)> {
+        let hello = br#"{"corridor":1}"#.to_vec();
+        let open = br#"{"kind":"call","body":null}"#.to_vec();
+        vec![
+            (
+                Frame::new(Kind::Hello, StreamId::CONNECTION, hello.clone()).unwrap(),
+                [&[19, 0, 0, 0, 1, 0, 0, 0, 0][..], &hello].concat(),
+            ),
+            (
+                Frame::new(Kind::Open, id(1), open.clone()).unwrap(),
+                [&[32, 0, 0, 0, 2, 1, 0, 0, 0][..], &open].concat(),
+            ),
+            (
+                Frame::new(Kind::Msg, id(3), b"\"hi\"".to_vec()).unwrap(),
+                vec![9, 0, 0, 0, 3, 3, 0, 0, 0, b'"', b'h', b'i', b'"'],
+            ),
+            (
+                Frame::new(Kind::Data, id(5), vec![0, 1, 0xFF]).unwrap(),
+                vec![8, 0, 0, 0, 4, 5, 0, 0, 0, 0, 1, 0xFF],
+            ),
+            (
+                Frame::credit(id(7), 1 << 20).unwrap(),
+                vec![9, 0, 0, 0, 5, 7, 0, 0, 0, 0x00, 0x00, 0x10, 0x00],
+            ),
+            (
+                Frame::new(Kind::End, id(9), b"{}".to_vec()).unwrap(),
+                vec![7, 0, 0, 0, 6, 9, 0, 0, 0, b'{', b'}'],
+            ),
+            (
+                Frame::reset(id(0x0102_0301)).unwrap(),
+                vec![5, 0, 0, 0, 7, 0x01, 0x03, 0x02, 0x01],
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_kind_encodes_to_its_golden_vector() {
+        for (frame, bytes) in golden() {
+            assert_eq!(encoded(&frame), bytes, "{:?}", frame.kind());
+        }
+    }
+
+    #[test]
+    fn every_golden_vector_decodes_to_its_frame() {
+        for (frame, bytes) in golden() {
+            assert_eq!(Frame::decode(&bytes), Ok(Some((frame, bytes.len()))));
+        }
+    }
+
+    #[test]
+    fn a_partial_frame_waits_for_more_at_every_cut() {
+        for (_, bytes) in golden() {
+            for cut in 0..bytes.len() {
+                assert_eq!(Frame::decode(&bytes[..cut]), Ok(None), "cut at {cut}");
+            }
+        }
+    }
+
+    #[test]
+    fn frames_back_to_back_decode_one_at_a_time() {
+        let all: Vec<u8> = golden().into_iter().flat_map(|(_, bytes)| bytes).collect();
+        let mut rest = all.as_slice();
+        let mut kinds = Vec::new();
+        while let Some((frame, used)) = Frame::decode(rest).unwrap() {
+            kinds.push(frame.kind());
+            rest = &rest[used..];
+        }
+        assert_eq!(rest, [0_u8; 0]);
+        assert_eq!(
+            kinds,
+            [
+                Kind::Hello,
+                Kind::Open,
+                Kind::Msg,
+                Kind::Data,
+                Kind::Credit,
+                Kind::End,
+                Kind::Reset
+            ]
+        );
+    }
+
+    #[test]
+    fn a_msg_of_4_mib_goes_and_one_byte_more_is_refused() {
+        let frame = Frame::new(Kind::Msg, id(1), vec![b'x'; MAX_MSG]).unwrap();
+        let bytes = encoded(&frame);
+        assert_eq!(Frame::decode(&bytes), Ok(Some((frame, bytes.len()))));
+        assert_eq!(
+            Frame::new(Kind::Msg, id(1), vec![b'x'; MAX_MSG + 1]),
+            Err(FrameError::WrongSize {
+                kind: Kind::Msg,
+                len: MAX_MSG + 1,
+                min: 0,
+                max: MAX_MSG
+            })
+        );
+    }
+
+    #[test]
+    fn a_data_frame_of_32_kib_goes_and_one_byte_more_is_refused() {
+        let frame = Frame::new(Kind::Data, id(1), vec![7; MAX_DATA]).unwrap();
+        let bytes = encoded(&frame);
+        assert_eq!(Frame::decode(&bytes), Ok(Some((frame, bytes.len()))));
+        let wrong = FrameError::WrongSize {
+            kind: Kind::Data,
+            len: MAX_DATA + 1,
+            min: 0,
+            max: MAX_DATA,
+        };
+        assert_eq!(
+            Frame::new(Kind::Data, id(1), vec![7; MAX_DATA + 1]),
+            Err(wrong)
+        );
+        let header = header(MAX_DATA + 1, 4, 1);
+        assert_eq!(Frame::decode(&header), Err(wrong));
+    }
+
+    fn header(payload_len: usize, kind: u8, stream: u32) -> Vec<u8> {
+        let len = u32::try_from(payload_len + HEADER_LEN).unwrap();
+        [&len.to_le_bytes()[..], &[kind], &stream.to_le_bytes()].concat()
+    }
+
+    #[test]
+    fn an_oversized_length_fails_before_its_payload_arrives() {
+        let len = u32::try_from(MAX_MSG + HEADER_LEN + 1).unwrap();
+        assert_eq!(
+            Frame::decode(&len.to_le_bytes()),
+            Err(FrameError::TooLarge {
+                len: MAX_MSG + 1,
+                max: MAX_MSG
+            })
+        );
+        assert_eq!(
+            Frame::decode(&u32::MAX.to_le_bytes()),
+            Err(FrameError::TooLarge {
+                len: usize::try_from(u32::MAX).unwrap() - HEADER_LEN,
+                max: MAX_MSG
+            })
+        );
+    }
+
+    #[test]
+    fn a_length_shorter_than_the_header_is_refused() {
+        for len in 0..5_u32 {
+            assert_eq!(
+                Frame::decode(&len.to_le_bytes()),
+                Err(FrameError::TooShort(len))
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_kind_is_refused() {
+        for kind in [0, 8, 0xFF] {
+            assert_eq!(
+                Frame::decode(&header(0, kind, 1)),
+                Err(FrameError::UnknownKind(kind))
+            );
+        }
+    }
+
+    #[test]
+    fn a_credit_must_carry_exactly_four_bytes() {
+        for len in [0, 3, 5] {
+            let wrong = FrameError::WrongSize {
+                kind: Kind::Credit,
+                len,
+                min: 4,
+                max: 4,
+            };
+            assert_eq!(Frame::decode(&header(len, 5, 1)), Err(wrong));
+            assert_eq!(Frame::new(Kind::Credit, id(1), vec![0; len]), Err(wrong));
+        }
+    }
+
+    #[test]
+    fn a_reset_carries_nothing() {
+        let wrong = FrameError::WrongSize {
+            kind: Kind::Reset,
+            len: 1,
+            min: 0,
+            max: 0,
+        };
+        assert_eq!(Frame::decode(&header(1, 7, 1)), Err(wrong));
+    }
+
+    #[test]
+    fn only_a_hello_is_on_stream_0() {
+        let not_zero = FrameError::WrongStream {
+            kind: Kind::Hello,
+            stream: id(1),
+        };
+        assert_eq!(Frame::new(Kind::Hello, id(1), Vec::new()), Err(not_zero));
+        assert_eq!(Frame::decode(&header(0, 1, 1)), Err(not_zero));
+        for kind in [Kind::Open, Kind::Msg, Kind::Data, Kind::End, Kind::Reset] {
+            assert_eq!(
+                Frame::new(kind, StreamId::CONNECTION, Vec::new()),
+                Err(FrameError::WrongStream {
+                    kind,
+                    stream: StreamId::CONNECTION
+                })
+            );
+        }
+        assert_eq!(
+            Frame::decode(&header(0, 3, 0)),
+            Err(FrameError::WrongStream {
+                kind: Kind::Msg,
+                stream: StreamId::CONNECTION
+            })
+        );
+    }
+
+    #[test]
+    fn a_credit_reads_back_its_amount_and_other_kinds_have_none() {
+        assert_eq!(Frame::credit(id(1), 0).unwrap().credit_amount(), Some(0));
+        assert_eq!(
+            Frame::credit(id(1), u32::MAX).unwrap().credit_amount(),
+            Some(u32::MAX)
+        );
+        assert_eq!(
+            Frame::new(Kind::Data, id(1), vec![0; 4])
+                .unwrap()
+                .credit_amount(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_frame_gives_back_its_parts() {
+        let frame = Frame::new(Kind::Msg, id(3), b"1".to_vec()).unwrap();
+        assert_eq!(
+            (frame.kind(), frame.stream(), frame.payload()),
+            (Kind::Msg, id(3), &b"1"[..])
+        );
+        assert_eq!(frame.into_payload(), b"1");
+    }
+}
