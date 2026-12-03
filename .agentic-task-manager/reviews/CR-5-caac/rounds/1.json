@@ -1,0 +1,132 @@
+{
+  "number": 1,
+  "kind": {
+    "kind": "range",
+    "base": "26abcf7e1498da474f4450bf376e961404a8fd0a",
+    "head": "a33535daf17884a0a174cda57aac37fcef9bab01"
+  },
+  "files": [
+    {
+      "path": "Cargo.toml",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "docs/design.md",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/client/backoff.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/client/error.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/client/start.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/client/state.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/client/supervisor.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/client/supervisor/link.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/client/target.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/client/tests.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/client/tests/over_local.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/host.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/host/serve.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/host/serve/tests.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/host/testing.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/lib.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/names.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/testing.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/transport.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/wire.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/wire/flow.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/wire/messages.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/wire/streams.rs",
+      "status": "modified",
+      "binary": false
+    }
+  ],
+  "by": "claude:3d78b292",
+  "at": "2026-12-03T02:15:08Z"
+}

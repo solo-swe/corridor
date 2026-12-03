@@ -1,0 +1,3025 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 78b990c..95a5292 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -23,7 +23,7 @@ pedantic = { level = "warn", priority = -1 }
+ serde = { version = "1.0.229", features = ["derive"] }
+ serde_json = "1.0.154"
+ thiserror = "2.0.21"
+-tokio = { version = "1.54.1", features = ["fs", "io-std", "io-util", "process", "rt", "sync"] }
++tokio = { version = "1.54.1", features = ["fs", "io-std", "io-util", "macros", "process", "rt", "sync", "time"] }
+ tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+ 
+ [dev-dependencies]
+diff --git a/docs/design.md b/docs/design.md
+index e0fc12a..cc0c4a3 100644
+--- a/docs/design.md
++++ b/docs/design.md
+@@ -115,22 +115,32 @@ Host-initiated streams aren't needed: anything the host wants to say goes on a s
+ ```rust
+ let remote = corridor::Client::<NotesLink>::builder(Target::ssh("me@build-box"))   // as `ssh` takes it: a ~/.ssh/config alias works
+     // or Target::tailscale("build-box"): a machine in the user's tailnet (§4.4)
++    // or Target::local(home): this machine, with no SSH (§4)
+     .host_program(HostProgram::bundled(dir_with_one_binary_per_target))  // §6.1
+-    .connect()                              // returns at once; the connection comes up in the background
+-    .await?;
++    .connect()?;                            // returns at once; the connection comes up in the background
+ 
+ let mut state = remote.state();             // tokio::sync::watch: Connecting, Installing, AwaitingApproval, Connected, Reconnecting, Offline, Failed (§7)
+ let reply = remote.call(Call::Notes { notebook: id.clone() }).await?;   // Err(LinkLost) is retryable
+-let mut changes = remote.subscribe(Watch::Notebook { notebook: id }).await?;  // a Stream of Event | Resubscribed (§7.2)
+-let mut file = remote.bytes(Call::Attachment { .. }).await?;            // AsyncRead, with flow control
++let mut changes = remote.subscribe(Watch::Notebook { notebook: id })?;  // changes.next().await: Event(e) | Resubscribed (§7.2)
++let mut file = remote.bytes(Call::Attachment { .. })?;                  // AsyncRead, with flow control
+ remote.close().await;
+ ```
+ 
+-- **One `Client` per remote machine.** An app with five remote folders on two machines has two clients.
++- **One `Client` per remote machine.** An app with five remote folders on two machines has two clients. Cloning a
++  `Client` gives another handle on the same connection, which ends when the last handle is dropped.
+ - **Async, on tokio.**
++- **A request made before the connection is up waits for it.** The first requests go with the HELLO (§5). A request
++  made while the client is `Offline` or `Failed` fails at once, with `LinkLost` or the failure's own error. A
++  subscription made then waits, and opens with the next connection.
++- **Dropping a request ends it:** a call's future, a subscription or a bytes stream. Its stream is reset, and the
++  connection stays.
++- **The app steers the connection** with `retry()` (from `Offline` or `Failed`, or now rather than after the
++  backoff) and `go_offline()`.
+ - **Errors** form a closed set: `LinkLost` (retryable), `HostKeyUnknown { fingerprint }`, `HostKeyChanged`,
+-  `AuthFailed`, `TailscaleUnavailable`, `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
+-  `ProtocolMismatch`, `Remote(code, message)` from the handler, `TooLarge` and `Canceled`.
++  `AuthFailed { reason }`, `TailscaleUnavailable`, `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
++  `ProtocolMismatch { reason }` (another wire, `NAME` or `VERSION`, or a value that doesn't fit the protocol's
++  types), `Remote(RemoteError)` from the handler, `TooLarge` and `Canceled` (the client was closed). A bytes stream
++  reports them as an `io::Error` that carries the `Error`.
+ 
+ ### 3.3 The host
+ 
+@@ -202,7 +212,14 @@ three, since each ships `ssh`.
+ 
+ ```text
+ ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes \
+-    <target> 'exec "$HOME/.local/share/<app>/corridor/<app>-<version>" corridor || exit $?'
++    <target> '<the fixed start command>'
++```
++
++The start command runs the host program from its install folder (§6.2), or exits 65 when it isn't there:
++
++```sh
++d=${XDG_DATA_HOME:-}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; \
++p=$d/<app>/corridor/<app>-<version>; [ -x "$p" ] || exit 65; exec "$p" corridor
+ ```
+ 
+ | | System `ssh` (proposed) | A Rust SSH crate (`russh`) |
+@@ -221,9 +238,9 @@ open: corridor talks to a `Transport` that opens one duplex byte stream to a com
+ implementations:
+ 
+ - `SystemSsh`, as above;
+-- `Local`, which runs the host program as a child process with no SSH, for tests and for the developer's own machine.
+-  It runs a command as `sshd` would, with `sh -c`, in a home of its own and with no environment but `PATH`, so it
+-  needs a POSIX `sh`, as a remote does.
++- `Local` (`Target::local(home)`), which runs the host program as a child process with no SSH, for tests and for the
++  developer's own machine. It runs a command as `sshd` would, with `sh -c`, in a home of its own and with no
++  environment but `PATH`, so it needs a POSIX `sh`, as a remote does.
+ 
+ `russh` can be added later as a third, without touching the wire or the API. It's what a mobile client needs (no
+ `ssh` binary, keys in the platform's keychain), so the API keeps no assumption that `ssh` or `~/.ssh` exists (Q1).
+@@ -317,7 +334,7 @@ The same shape as herdr's, written fresh:
+   | kind | byte | | payload |
+   |---|---|---|---|
+   | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version), `app` (`name` and `version`: the protocol's `NAME` and `VERSION`), and from the host `host`: its `version`, `os`, `cpu`, `hostname`, `user` and `home` |
+-  | `OPEN` | 2 | client | `{ "kind": "call" \| "subscribe" \| "bytes", "body": … }`; odd stream IDs, increasing |
++  | `OPEN` | 2 | client | `{ "kind": "call" \| "subscribe" \| "bytes" \| "ping", "body": … }`; odd stream IDs, increasing |
+   | `MSG` | 3 | both | one serialized value (a reply, an event) |
+   | `DATA` | 4 | both | raw bytes (the `bytes` kind) |
+   | `CREDIT` | 5 | both | `u32le`: more flow-control credit |
+@@ -336,6 +353,11 @@ The same shape as herdr's, written fresh:
+   the client sending them, or `CREDIT` on a stream that isn't a bytes stream, resets the stream. Frames for a stream
+   that is no longer open are ignored, since they may have crossed its end. A `HELLO` other than the first, a frame
+   that breaks the rules above, or a client whose wire, `NAME` or `VERSION` differ ends the connection (exit 70).
++  A `ping` is the client's keep-alive (§7.2): the host ends it at once with `END {}`, with no handler.
++- **The client's side:** a host whose `HELLO` doesn't match fails the connection with `ProtocolMismatch`. A host that
++  sends `MSG` or `DATA` a stream doesn't take, or `DATA` past its credit, has that stream reset and failed. A host
++  that sends a second `HELLO`, opens a stream, or sends a malformed frame loses the link, and the client reconnects.
++  The client opens at most 64 streams; more requests wait for a free slot.
+ - **Flow control** counts `DATA` payloads only. The receiver gives credit back once the app has read half the window;
+   a sender past its credit has its stream reset, and a `CREDIT` that would take the window past 1 MiB is the peer's
+   error.
+@@ -436,8 +458,11 @@ stateDiagram-v2
+ - `AwaitingApproval` carries the URL to open (§4.4). It never times out on corridor's side: the server decides how
+   long it holds the login.
+ - `Connected` carries the host's HELLO (OS, CPU, user, host name, versions).
+-- `Reconnecting` carries the attempt number and when the next one is. Backoff is 1 s, doubling to 60 s, with jitter.
+-  A network change the OS reports retries at once.
++- `Reconnecting` carries the attempt number and when the next one is. Backoff is 1 s, doubling to 60 s, with jitter:
++  each wait is a random point in the upper half of its step. The count starts over once a connection gets as far as
++  the host's HELLO. A network change the OS reports retries at once, as the app's `retry()` does.
++- A host program that ends before its HELLO is a network error, and is retried, unless its exit says otherwise (65,
++  missing).
+ - **`Failed` never retries on its own.** Each of its reasons needs the user (confirm a key, fix a key, install a
+   build).
+ 
+@@ -448,8 +473,8 @@ stateDiagram-v2
+   know.
+ - **Subscriptions** are opened again by corridor after the reconnect. Each stream then yields `Resubscribed`, so the
+   app knows it missed events and reloads what it shows.
+-- **Detecting a drop:** `ServerAliveInterval` covers the TCP side. A `PING` call every 30 s while idle covers a host
+-  program that hangs.
++- **Detecting a drop:** `ServerAliveInterval` covers the TCP side. A `ping` stream (§5), opened once nothing has come
++  from the host for 30 s, covers a host program that hangs: if nothing comes in the 30 s after it, the link is lost.
+ 
+ ## 8. Security
+ 
+diff --git a/src/client.rs b/src/client.rs
+new file mode 100644
+index 0000000..aa7f304
+--- /dev/null
++++ b/src/client.rs
+@@ -0,0 +1,440 @@
++//! The client half: one [`Client`] per remote machine, carrying the app's calls, subscriptions and bytes streams on
++//! one connection, and reconnecting when it drops (the design's §3.2 and §7).
++
++mod backoff;
++mod error;
++mod start;
++mod state;
++mod supervisor;
++mod target;
++
++use std::io;
++use std::marker::PhantomData;
++use std::pin::Pin;
++use std::sync::Arc;
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::task::{Context, Poll, ready};
++
++use serde::Serialize;
++use serde::de::DeserializeOwned;
++use tokio::io::{AsyncRead, ReadBuf};
++use tokio::sync::{mpsc, oneshot, watch};
++
++pub use error::Error;
++pub use state::{HostInfo, State};
++pub use target::Target;
++
++use self::supervisor::{Command, Incoming, Request, Supervisor, Ticket, Timing};
++use self::target::Reach;
++use crate::Protocol;
++use crate::names::{AppName, Version};
++use crate::transport::Transport;
++use crate::transport::local::Local;
++use crate::wire::frame::MAX_MSG;
++use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
++
++/// The app's link to one remote machine.
++///
++/// The connection comes up in the background and comes back by itself when it drops; [`state`](Self::state) says
++/// where it stands. A request made before it is up waits for it (the first ones go with the HELLO, in one write); one
++/// made while it is [`Offline`](State::Offline) or [`Failed`](State::Failed) fails at once. Cloning a client gives
++/// another handle on the same connection, which ends once every handle is dropped.
++///
++/// # Examples
++///
++/// A program that is both halves: started with `corridor`, it is the host program; otherwise the client, over
++/// [`Target::local`].
++///
++/// ```rust,standalone_crate,ignore-windows
++/// # use serde::{Deserialize, Serialize};
++/// # pub struct NotesLink;
++/// # impl corridor::Protocol for NotesLink {
++/// #     const NAME: &'static str = "notes";
++/// #     const VERSION: u32 = 1;
++/// #     const RELEASE: &'static str = "1.4.0";
++/// #     type Call = Call;
++/// #     type Reply = Vec<String>;
++/// #     type Subscribe = ();
++/// #     type Event = ();
++/// # }
++/// # #[derive(Serialize, Deserialize)]
++/// # pub enum Call { Notebooks }
++/// # struct Handler;
++/// # impl corridor::host::Handle<NotesLink> for Handler {
++/// #     async fn call(&self, _: Call, _: &corridor::host::Ctx) -> Result<Vec<String>, corridor::RemoteError> {
++/// #         Ok(vec!["work".into(), "home".into()])
++/// #     }
++/// # }
++/// use corridor::{Client, State, Target};
++///
++/// fn main() -> std::process::ExitCode {
++///     if std::env::args().nth(1).as_deref() == Some("corridor") {
++///         return corridor::host::run::<NotesLink, _>(Handler);
++///     }
++///     // The remote's home, with this program installed where the client looks for it.
++/// #   let home = std::env::temp_dir().join(format!("notes-example-{}", std::process::id()));
++/// #   let folder = home.join(".local/share/notes/corridor");
++/// #   std::fs::create_dir_all(&folder).unwrap();
++/// #   std::os::unix::fs::symlink(std::env::current_exe().unwrap(), folder.join("notes-1.4.0")).unwrap();
++///     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
++///     runtime.block_on(async {
++///         let remote = Client::<NotesLink>::builder(Target::local(&home)).connect().unwrap();
++///         assert_eq!(remote.call(Call::Notebooks).await.unwrap(), ["work", "home"]);
++///         assert!(matches!(*remote.state().borrow(), State::Connected(_)));
++///         remote.close().await;
++///     });
++/// #   std::fs::remove_dir_all(&home).unwrap();
++///     std::process::ExitCode::SUCCESS
++/// }
++/// ```
++pub struct Client<P: Protocol> {
++    shared: Arc<Shared>,
++    protocol: PhantomData<fn() -> P>,
++}
++
++struct Shared {
++    commands: mpsc::UnboundedSender<Command>,
++    state: watch::Receiver<State>,
++    tickets: AtomicU64,
++}
++
++impl<P: Protocol> Clone for Client<P> {
++    fn clone(&self) -> Self {
++        Self {
++            shared: self.shared.clone(),
++            protocol: PhantomData,
++        }
++    }
++}
++
++impl<P: Protocol> std::fmt::Debug for Client<P> {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("Client")
++            .field("protocol", &P::NAME)
++            .field("state", &*self.shared.state.borrow())
++            .finish()
++    }
++}
++
++impl<P: Protocol> Client<P> {
++    /// A client for `target`, to configure and [`connect`](Builder::connect).
++    #[must_use]
++    pub fn builder(target: Target) -> Builder<P> {
++        Builder {
++            target,
++            timing: Timing::default(),
++            protocol: PhantomData,
++        }
++    }
++
++    /// The connection's state, to watch.
++    #[must_use]
++    pub fn state(&self) -> watch::Receiver<State> {
++        self.shared.state.clone()
++    }
++
++    /// Sends a call and waits for its reply. Dropping the future cancels the call: its stream is reset, and the
++    /// connection stays.
++    ///
++    /// # Errors
++    ///
++    /// [`Error::LinkLost`] when the connection dropped before the reply came (the call isn't resent); the handler's
++    /// [`Error::Remote`]; [`Error::TooLarge`] for a request or a reply over 4 MiB; [`Error::ProtocolMismatch`] for a
++    /// request that doesn't serialize or a reply that doesn't decode; when [`Offline`](State::Offline),
++    /// [`Error::LinkLost`], and when [`Failed`](State::Failed), its error; [`Error::Canceled`] once the client is
++    /// closed.
++    pub async fn call(&self, call: P::Call) -> Result<P::Reply, Error> {
++        let mut stream = self.open(StreamKind::Call, call)?;
++        let incoming = stream.next().await;
++        stream.done = true;
++        match incoming {
++            Some(Incoming::Msg(payload)) => from_payload(&payload)
++                .map_err(|error| Error::mismatch(format!("the reply didn't decode: {error}"))),
++            Some(Incoming::Failed(error)) => Err(error),
++            Some(other) => Err(Error::mismatch(format!(
++                "a call got {other:?} instead of a reply"
++            ))),
++            None => Err(Error::Canceled),
++        }
++    }
++
++    /// Opens a subscription: its events, until the host ends it. After a reconnect corridor opens it again, and it
++    /// yields [`Update::Resubscribed`] first, since events may have been missed. Dropping it ends it.
++    ///
++    /// # Errors
++    ///
++    /// [`Error::TooLarge`] for a request over 4 MiB, [`Error::ProtocolMismatch`] for one that doesn't serialize, and
++    /// [`Error::Canceled`] once the client is closed. The rest come from [`Subscription::next`].
++    pub fn subscribe(&self, request: P::Subscribe) -> Result<Subscription<P::Event>, Error> {
++        Ok(Subscription {
++            stream: self.open(StreamKind::Subscribe, request)?,
++            ended: false,
++            event: PhantomData,
++        })
++    }
++
++    /// Opens a bytes stream: the host's raw data for `call`, read with flow control, so the host sends only as fast
++    /// as the app reads. Dropping it ends it.
++    ///
++    /// # Errors
++    ///
++    /// As [`subscribe`](Self::subscribe). The rest come from reading, as an [`io::Error`] carrying the [`Error`].
++    pub fn bytes(&self, call: P::Call) -> Result<ByteStream, Error> {
++        Ok(ByteStream {
++            stream: self.open(StreamKind::Bytes, call)?,
++            chunk: Vec::new(),
++            read: 0,
++            finished: false,
++        })
++    }
++
++    /// Connects again now: from [`Offline`](State::Offline) or [`Failed`](State::Failed) once the user has acted,
++    /// or while [`Reconnecting`](State::Reconnecting), without waiting out the backoff (when the network is back,
++    /// say).
++    pub fn retry(&self) {
++        let _ = self.shared.commands.send(Command::Retry);
++    }
++
++    /// Drops the connection and stays [`Offline`](State::Offline) until [`retry`](Self::retry). Calls in flight
++    /// fail with [`Error::LinkLost`]; subscriptions are opened again on the next connection.
++    pub fn go_offline(&self) {
++        let _ = self.shared.commands.send(Command::GoOffline);
++    }
++
++    /// Ends the connection: the host program's input closes and it exits. Requests in flight, and any made after,
++    /// fail with [`Error::Canceled`].
++    pub async fn close(&self) {
++        let (reply, closed) = oneshot::channel();
++        if self.shared.commands.send(Command::Close(reply)).is_ok() {
++            let _ = closed.await;
++        }
++    }
++
++    fn open<T: Serialize>(&self, kind: StreamKind, body: T) -> Result<AppStream, Error> {
++        let body = serde_json::to_value(body)
++            .map_err(|error| Error::mismatch(format!("the request didn't serialize: {error}")))?;
++        let payload = to_payload(&Open { kind, body })
++            .map_err(|error| Error::mismatch(format!("the request didn't serialize: {error}")))?;
++        if payload.len() > MAX_MSG {
++            return Err(Error::TooLarge);
++        }
++        let ticket = Ticket(self.shared.tickets.fetch_add(1, Ordering::Relaxed));
++        let (to_app, incoming) = mpsc::unbounded_channel();
++        self.shared
++            .commands
++            .send(Command::Open(Request {
++                ticket,
++                kind,
++                payload,
++                to_app,
++            }))
++            .map_err(|_| Error::Canceled)?;
++        Ok(AppStream {
++            ticket,
++            incoming,
++            commands: self.shared.commands.downgrade(),
++            done: false,
++        })
++    }
++}
++
++/// How a [`Client`] connects; [`Client::builder`] makes one.
++#[derive(Debug)]
++pub struct Builder<P> {
++    target: Target,
++    timing: Timing,
++    protocol: PhantomData<fn() -> P>,
++}
++
++impl<P: Protocol> Builder<P> {
++    /// Starts connecting, in the background, and returns the client at once.
++    ///
++    /// # Errors
++    ///
++    /// [`Error::ProtocolMismatch`] when the protocol's `NAME` or `RELEASE` don't match `^[a-z0-9][a-z0-9.-]{0,63}$`.
++    ///
++    /// # Panics
++    ///
++    /// Outside a tokio runtime.
++    pub fn connect(self) -> Result<Client<P>, Error> {
++        match self.target.0.clone() {
++            Reach::Local { home } => self.connect_with(Local::new(home)),
++        }
++    }
++
++    #[cfg(test)]
++    pub(crate) fn timing(mut self, timing: Timing) -> Self {
++        self.timing = timing;
++        self
++    }
++
++    pub(crate) fn connect_with<T: Transport + 'static>(
++        self,
++        transport: T,
++    ) -> Result<Client<P>, Error> {
++        let name = AppName::new(P::NAME)
++            .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
++        let release = Version::new(P::RELEASE)
++            .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
++        let command = start::command(&name, &release);
++        let (commands, commands_rx) = mpsc::unbounded_channel();
++        let (state_tx, state) = watch::channel(State::Connecting);
++        let app = App {
++            name,
++            version: P::VERSION,
++        };
++        tokio::spawn(
++            Supervisor::new(transport, command, app, self.timing, commands_rx, state_tx).run(),
++        );
++        Ok(Client {
++            shared: Arc::new(Shared {
++                commands,
++                state,
++                tickets: AtomicU64::new(1),
++            }),
++            protocol: PhantomData,
++        })
++    }
++}
++
++/// The app's side of one stream: what the connection sends it, and a way back that doesn't keep the client alive.
++#[derive(Debug)]
++struct AppStream {
++    ticket: Ticket,
++    incoming: mpsc::UnboundedReceiver<Incoming>,
++    commands: mpsc::WeakUnboundedSender<Command>,
++    /// Whether the stream is over, so dropping it cancels nothing.
++    done: bool,
++}
++
++impl AppStream {
++    async fn next(&mut self) -> Option<Incoming> {
++        self.incoming.recv().await
++    }
++
++    fn send(&self, command: Command) {
++        if let Some(commands) = self.commands.upgrade() {
++            let _ = commands.send(command);
++        }
++    }
++}
++
++impl Drop for AppStream {
++    fn drop(&mut self) {
++        if !self.done {
++            self.send(Command::Cancel(self.ticket));
++        }
++    }
++}
++
++/// What a subscription yields.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum Update<E> {
++    /// An event.
++    Event(E),
++    /// The subscription was opened again after a reconnect: events may have been missed, so the app reloads what it
++    /// shows.
++    Resubscribed,
++}
++
++/// A subscription's events, from [`Client::subscribe`]. Dropping it ends the subscription.
++#[derive(Debug)]
++pub struct Subscription<E> {
++    stream: AppStream,
++    ended: bool,
++    event: PhantomData<fn() -> E>,
++}
++
++impl<E: DeserializeOwned> Subscription<E> {
++    /// The next update, or `None` once the subscription has ended. It waits across reconnects.
++    ///
++    /// # Errors
++    ///
++    /// The handler's [`Error::Remote`], or [`Error::Canceled`] once the client is closed, each the last item; an
++    /// event that doesn't decode is [`Error::ProtocolMismatch`], and the subscription goes on.
++    pub async fn next(&mut self) -> Option<Result<Update<E>, Error>> {
++        if self.ended {
++            return None;
++        }
++        let item = match self.stream.next().await {
++            Some(Incoming::Msg(payload)) => from_payload(&payload)
++                .map(Update::Event)
++                .map_err(|error| Error::mismatch(format!("an event didn't decode: {error}"))),
++            Some(Incoming::Resubscribed) => Ok(Update::Resubscribed),
++            Some(Incoming::Data(_)) => Err(Error::mismatch("a subscription got DATA")),
++            Some(Incoming::End) => {
++                self.end();
++                return None;
++            }
++            Some(Incoming::Failed(error)) => {
++                self.end();
++                Err(error)
++            }
++            None => {
++                self.end();
++                Err(Error::Canceled)
++            }
++        };
++        Some(item)
++    }
++
++    fn end(&mut self) {
++        self.ended = true;
++        self.stream.done = true;
++    }
++}
++
++/// A bytes stream's data, from [`Client::bytes`]. Reading gives the host credit to send more. A failure reads as an
++/// [`io::Error`] whose inner error is the [`Error`].
++#[derive(Debug)]
++pub struct ByteStream {
++    stream: AppStream,
++    chunk: Vec<u8>,
++    read: usize,
++    finished: bool,
++}
++
++impl ByteStream {
++    fn finish(&mut self, error: Option<Error>) -> Poll<io::Result<()>> {
++        self.finished = true;
++        self.stream.done = true;
++        Poll::Ready(error.map_or(Ok(()), |error| Err(io::Error::other(error))))
++    }
++}
++
++impl AsyncRead for ByteStream {
++    fn poll_read(
++        mut self: Pin<&mut Self>,
++        cx: &mut Context<'_>,
++        buf: &mut ReadBuf<'_>,
++    ) -> Poll<io::Result<()>> {
++        let this = &mut *self;
++        loop {
++            if this.read < this.chunk.len() {
++                let n = (this.chunk.len() - this.read).min(buf.remaining());
++                buf.put_slice(&this.chunk[this.read..this.read + n]);
++                this.read += n;
++                if n > 0 {
++                    this.stream.send(Command::Consumed(this.stream.ticket, n));
++                }
++                return Poll::Ready(Ok(()));
++            }
++            if this.finished {
++                return Poll::Ready(Ok(()));
++            }
++            match ready!(this.stream.incoming.poll_recv(cx)) {
++                Some(Incoming::Data(data)) => {
++                    this.chunk = data;
++                    this.read = 0;
++                }
++                Some(Incoming::End) => return this.finish(None),
++                Some(Incoming::Failed(error)) => return this.finish(Some(error)),
++                Some(Incoming::Msg(_) | Incoming::Resubscribed) => {}
++                None => return this.finish(Some(Error::Canceled)),
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/src/client/backoff.rs b/src/client/backoff.rs
+new file mode 100644
+index 0000000..e6b12cc
+--- /dev/null
++++ b/src/client/backoff.rs
+@@ -0,0 +1,49 @@
++//! How long to wait before reconnecting: 1 s, doubling to 60 s, with jitter (the design's §7.1).
++
++use std::hash::{BuildHasher, RandomState};
++use std::time::Duration;
++
++/// The wait before attempt `attempt` (from 1): a base of `first` that doubles each attempt up to `max`, and a point in
++/// the upper half of it that `random` picks, so clients that lost the same link don't come back at once.
++pub(super) fn delay(attempt: u32, first: Duration, max: Duration, random: u64) -> Duration {
++    let doubling = 2_u32.saturating_pow(attempt.saturating_sub(1));
++    let base = first.saturating_mul(doubling).min(max);
++    let half = base / 2;
++    let span = u128::from(u64::try_from(half.as_nanos()).unwrap_or(u64::MAX));
++    let extra = (span * u128::from(random)) >> 64;
++    half + Duration::from_nanos(u64::try_from(extra).unwrap_or(u64::MAX))
++}
++
++/// A random number, from the standard library's randomly keyed hasher.
++pub(super) fn random() -> u64 {
++    RandomState::new().hash_one(std::time::SystemTime::now())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const SECOND: Duration = Duration::from_secs(1);
++    const MINUTE: Duration = Duration::from_secs(60);
++
++    #[test]
++    fn the_wait_doubles_from_1_s_up_to_60_s() {
++        let bases: Vec<u64> = (1..=9)
++            .map(|attempt| (delay(attempt, SECOND, MINUTE, 0) * 2).as_secs())
++            .collect();
++        assert_eq!(bases, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
++        assert_eq!(delay(u32::MAX, SECOND, MINUTE, 0) * 2, MINUTE);
++    }
++
++    #[test]
++    fn the_jitter_keeps_the_wait_in_the_upper_half() {
++        assert_eq!(delay(3, SECOND, MINUTE, 0), 2 * SECOND);
++        assert_eq!(delay(3, SECOND, MINUTE, u64::MAX / 2 + 1), 3 * SECOND);
++        assert!(delay(3, SECOND, MINUTE, u64::MAX) < 4 * SECOND);
++    }
++
++    #[test]
++    fn random_numbers_differ() {
++        assert_ne!(random(), random());
++    }
++}
+diff --git a/src/client/error.rs b/src/client/error.rs
+new file mode 100644
+index 0000000..05e53a9
+--- /dev/null
++++ b/src/client/error.rs
+@@ -0,0 +1,100 @@
++//! The client's errors: a closed set, each one a caller can act on (the design's §3.2).
++
++use thiserror::Error;
++
++use crate::RemoteError;
++
++/// Why a request, or the connection, failed.
++#[derive(Debug, Clone, PartialEq, Eq, Error)]
++pub enum Error {
++    /// The connection dropped before the answer came. Trying again may help; corridor never resends a request itself,
++    /// since it can't know which requests are safe to repeat.
++    #[error("the link to the remote was lost")]
++    LinkLost,
++    /// The remote's host key isn't known yet: the app shows its fingerprint for the user to confirm.
++    #[error("the remote's host key isn't known yet (its fingerprint is {fingerprint})")]
++    HostKeyUnknown {
++        /// The key's SHA256 fingerprint, as `ssh-keygen -l` shows it.
++        fingerprint: String,
++    },
++    /// The remote's host key isn't the one pinned. corridor never accepts it; the user removes the old key.
++    #[error("the remote's host key changed")]
++    HostKeyChanged,
++    /// The login was refused.
++    #[error("the login was refused: {reason}")]
++    AuthFailed {
++        /// What the remote, or `ssh`, said.
++        reason: String,
++    },
++    /// The `tailscale` CLI isn't there, or its daemon isn't running.
++    #[error("Tailscale isn't available")]
++    TailscaleUnavailable,
++    /// There's no host program for the remote's platform.
++    #[error("no host program for {os} {arch}")]
++    UnsupportedPlatform {
++        /// The remote's operating system, as `uname -s` says it.
++        os: String,
++        /// The remote's CPU, as `uname -m` says it.
++        arch: String,
++    },
++    /// The host program couldn't be installed.
++    #[error("the host program couldn't be installed: {reason}")]
++    InstallFailed {
++        /// Why.
++        reason: String,
++    },
++    /// The two sides don't speak the same protocol: another wire, `NAME` or `VERSION`, or a value that doesn't fit
++    /// the protocol's types.
++    #[error("the two sides don't speak the same protocol: {reason}")]
++    ProtocolMismatch {
++        /// What differs.
++        reason: String,
++    },
++    /// The handler's own error.
++    #[error("the remote answered with an error: {0}")]
++    Remote(RemoteError),
++    /// The request, or its answer, is over the 4 MiB limit.
++    #[error("over the 4 MiB limit")]
++    TooLarge,
++    /// The client was closed, or dropped.
++    #[error("the client was closed")]
++    Canceled,
++}
++
++impl Error {
++    /// Whether trying again may help: a lost link, or a remote error its handler marked retryable.
++    #[must_use]
++    pub fn is_retryable(&self) -> bool {
++        match self {
++            Self::LinkLost => true,
++            Self::Remote(error) => error.is_retryable(),
++            _ => false,
++        }
++    }
++
++    pub(crate) fn mismatch(reason: impl Into<String>) -> Self {
++        Self::ProtocolMismatch {
++            reason: reason.into(),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_lost_link_and_a_retryable_remote_error_may_be_tried_again() {
++        assert!(Error::LinkLost.is_retryable());
++        assert!(Error::Remote(RemoteError::new("busy", "later").retryable()).is_retryable());
++        for error in [
++            Error::Remote(RemoteError::new("not_found", "no such note")),
++            Error::HostKeyChanged,
++            Error::TooLarge,
++            Error::Canceled,
++            Error::mismatch("notes 4"),
++        ] {
++            assert!(!error.is_retryable(), "{error}");
++        }
++    }
++}
+diff --git a/src/client/start.rs b/src/client/start.rs
+new file mode 100644
+index 0000000..47562df
+--- /dev/null
++++ b/src/client/start.rs
+@@ -0,0 +1,114 @@
++//! The fixed command that starts the host program on the remote (the design's §4 and §6.2). Only the app's name and
++//! its release go into it, both checked against the name pattern.
++
++use crate::names::{AppName, Version};
++
++/// The start command's exit code when the host program isn't installed.
++pub(crate) const MISSING: i32 = 65;
++
++/// Runs `<install folder>/<name>-<release> corridor`, or exits [`MISSING`]. The install folder is
++/// `$XDG_DATA_HOME/<name>/corridor` when that is an absolute path, as the host program's pruning reads it, and
++/// `$HOME/.local/share/<name>/corridor` otherwise.
++pub(crate) fn command(name: &AppName, release: &Version) -> String {
++    format!(
++        "d=${{XDG_DATA_HOME:-}}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; \
++         p=$d/{name}/corridor/{name}-{release}; [ -x \"$p\" ] || exit {MISSING}; exec \"$p\" corridor"
++    )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_command_is_fixed_but_for_the_name_and_release() {
++        assert_eq!(
++            command(
++                &AppName::new("notes").unwrap(),
++                &Version::new("1.4.0").unwrap()
++            ),
++            "d=${XDG_DATA_HOME:-}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; \
++             p=$d/notes/corridor/notes-1.4.0; [ -x \"$p\" ] || exit 65; exec \"$p\" corridor"
++        );
++    }
++
++    #[cfg(unix)]
++    mod over_local {
++        use std::fs;
++        use std::os::unix::fs::PermissionsExt;
++        use std::path::Path;
++
++        use tokio::io::AsyncReadExt;
++
++        use super::*;
++        use crate::testing::TempDir;
++        use crate::transport::Transport;
++        use crate::transport::local::Local;
++
++        /// Runs the start command in `home`, with `XDG_DATA_HOME` set to `xdg` when given; its output and exit code.
++        async fn start(home: &Path, xdg: Option<&str>) -> (String, Option<i32>) {
++            let command = command(
++                &AppName::new("notes").unwrap(),
++                &Version::new("1.4.0").unwrap(),
++            );
++            let command = match xdg {
++                Some(xdg) => format!("XDG_DATA_HOME='{xdg}'; {command}"),
++                None => command,
++            };
++            let mut channel = Local::new(home).open(&command).await.unwrap();
++            drop(channel.input);
++            let mut output = String::new();
++            channel.output.read_to_string(&mut output).await.unwrap();
++            (output, channel.exit.await.unwrap())
++        }
++
++        /// Puts a host program at `folder/notes-1.4.0` that prints its argument and where it is.
++        fn install(folder: &Path) {
++            fs::create_dir_all(folder).unwrap();
++            let program = folder.join("notes-1.4.0");
++            fs::write(&program, "#!/bin/sh\necho \"$1 from $0\"\n").unwrap();
++            fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
++        }
++
++        #[tokio::test]
++        async fn a_missing_host_program_exits_65() {
++            let home = TempDir::new("start");
++            assert_eq!(
++                start(home.path(), None).await,
++                (String::new(), Some(MISSING))
++            );
++        }
++
++        #[tokio::test]
++        async fn a_host_program_that_isnt_executable_counts_as_missing() {
++            let home = TempDir::new("start");
++            let folder = home.path().join(".local/share/notes/corridor");
++            install(&folder);
++            fs::set_permissions(
++                folder.join("notes-1.4.0"),
++                fs::Permissions::from_mode(0o600),
++            )
++            .unwrap();
++            assert_eq!(start(home.path(), None).await.1, Some(MISSING));
++        }
++
++        #[tokio::test]
++        async fn the_host_program_in_the_home_folder_is_run_with_corridor() {
++            let home = TempDir::new("start");
++            let folder = home.path().join(".local/share/notes/corridor");
++            install(&folder);
++            let expected = format!("corridor from {}\n", folder.join("notes-1.4.0").display());
++            assert_eq!(start(home.path(), None).await, (expected, Some(0)));
++        }
++
++        #[tokio::test]
++        async fn an_absolute_xdg_data_home_is_followed_and_a_relative_one_ignored() {
++            let home = TempDir::new("start");
++            let xdg = home.path().join("data");
++            install(&xdg.join("notes/corridor"));
++            let (output, code) = start(home.path(), Some(xdg.to_str().unwrap())).await;
++            assert_eq!((output.starts_with("corridor from"), code), (true, Some(0)));
++            assert_eq!(start(home.path(), Some("data")).await.1, Some(MISSING));
++        }
++    }
++}
+diff --git a/src/client/state.rs b/src/client/state.rs
+new file mode 100644
+index 0000000..55a6d75
+--- /dev/null
++++ b/src/client/state.rs
+@@ -0,0 +1,71 @@
++//! The connection's states (the design's §7.1), which the app watches.
++
++use tokio::time::Instant;
++
++use super::Error;
++use crate::wire::messages::Host;
++
++/// Where the connection stands.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum State {
++    /// Starting the host program, and waiting for its HELLO.
++    Connecting,
++    /// Uploading the host program: `sent` of `total` bytes.
++    Installing {
++        /// Bytes uploaded so far.
++        sent: u64,
++        /// The host program's size.
++        total: u64,
++    },
++    /// Waiting for the user to approve the login at `url` (Tailscale's check mode). It never times out on corridor's
++    /// side.
++    AwaitingApproval {
++        /// The `https:` URL to open for the user.
++        url: String,
++    },
++    /// Connected to the host program on the machine described.
++    Connected(HostInfo),
++    /// The link was lost; the next attempt starts at `at`, unless [`retry`](super::Client::retry) starts it sooner.
++    Reconnecting {
++        /// The attempt that comes next, from 1.
++        attempt: u32,
++        /// When it starts.
++        at: Instant,
++    },
++    /// Not connected, because the app said so; [`retry`](super::Client::retry) connects again.
++    Offline,
++    /// Stopped by something only the user can fix. corridor never retries on its own: the app calls
++    /// [`retry`](super::Client::retry) once the user has acted.
++    Failed(Error),
++}
++
++/// The machine the host program runs on, from its HELLO. Data from the remote, to show.
++#[derive(Debug, Clone, PartialEq, Eq)]
++#[non_exhaustive]
++pub struct HostInfo {
++    /// The host program's release.
++    pub release: String,
++    /// Its operating system, as Rust names it (`linux`, `macos`).
++    pub os: String,
++    /// Its CPU, as Rust names it (`x86_64`, `aarch64`).
++    pub cpu: String,
++    /// The machine's host name.
++    pub hostname: String,
++    /// The user it runs as.
++    pub user: String,
++    /// That user's home folder.
++    pub home: String,
++}
++
++impl From<Host> for HostInfo {
++    fn from(host: Host) -> Self {
++        Self {
++            release: host.version.into(),
++            os: host.os,
++            cpu: host.cpu,
++            hostname: host.hostname,
++            user: host.user,
++            home: host.home,
++        }
++    }
++}
+diff --git a/src/client/supervisor.rs b/src/client/supervisor.rs
+new file mode 100644
+index 0000000..4e95210
+--- /dev/null
++++ b/src/client/supervisor.rs
+@@ -0,0 +1,256 @@
++//! The connection's life (the design's §7): connect and serve the app's streams while connected; between
++//! connections, wait out the backoff, stay offline, or stay failed. One task per client runs it.
++
++mod link;
++
++use std::collections::BTreeMap;
++use std::time::Duration;
++
++use tokio::sync::{mpsc, oneshot, watch};
++use tokio::time::Instant;
++
++use super::{Error, State, backoff};
++use crate::transport::Transport;
++use crate::wire::messages::{App, StreamKind};
++
++/// An app's stream for the life of the client. A subscription keeps its ticket across reconnects, under a new stream
++/// ID on each connection.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
++pub(crate) struct Ticket(pub(crate) u64);
++
++/// What the app's side asks of the connection.
++#[derive(Debug)]
++pub(crate) enum Command {
++    Open(Request),
++    /// The app dropped the stream before it ended.
++    Cancel(Ticket),
++    /// The app read this many bytes of a bytes stream.
++    Consumed(Ticket, usize),
++    Retry,
++    GoOffline,
++    Close(oneshot::Sender<()>),
++}
++
++/// A stream the app opens: its OPEN's payload, checked against the size limit, and where its frames go.
++#[derive(Debug)]
++pub(crate) struct Request {
++    pub(crate) ticket: Ticket,
++    pub(crate) kind: StreamKind,
++    pub(crate) payload: Vec<u8>,
++    pub(crate) to_app: mpsc::UnboundedSender<Incoming>,
++}
++
++/// What reaches the app's side of a stream.
++#[derive(Debug)]
++pub(crate) enum Incoming {
++    Msg(Vec<u8>),
++    Data(Vec<u8>),
++    /// The host ended the stream without an error.
++    End,
++    /// The subscription was opened again after a reconnect: events may have been missed.
++    Resubscribed,
++    /// The stream failed; nothing follows.
++    Failed(Error),
++}
++
++/// The supervisor's timings: the design's, which tests shorten.
++#[derive(Debug, Clone, Copy)]
++pub(crate) struct Timing {
++    pub(crate) first_backoff: Duration,
++    pub(crate) max_backoff: Duration,
++    /// Silence after which a ping goes out, and then after which the link counts as lost.
++    pub(crate) ping_after: Duration,
++    /// How long a host program that has closed its output gets to exit.
++    pub(crate) exit_wait: Duration,
++}
++
++impl Default for Timing {
++    fn default() -> Self {
++        Self {
++            first_backoff: Duration::from_secs(1),
++            max_backoff: Duration::from_secs(60),
++            ping_after: Duration::from_secs(30),
++            exit_wait: Duration::from_secs(5),
++        }
++    }
++}
++
++/// A stream the app wants open: it waits for a connection, or a free slot on it.
++#[derive(Debug)]
++struct Wanted {
++    kind: StreamKind,
++    payload: Vec<u8>,
++    to_app: mpsc::UnboundedSender<Incoming>,
++    /// A subscription that was open when the link was lost; it says [`Incoming::Resubscribed`] when opened again.
++    resubscribe: bool,
++}
++
++impl Wanted {
++    fn fail(self, error: Error) {
++        let _ = self.to_app.send(Incoming::Failed(error));
++    }
++}
++
++/// How a connection ended.
++#[derive(Debug)]
++enum Outcome {
++    Lost,
++    Offline,
++    Failed(Error),
++    Closed(Option<oneshot::Sender<()>>),
++}
++
++/// What comes after a wait between connections.
++#[derive(Debug)]
++enum Next {
++    Connect,
++    Offline,
++    Closed(Option<oneshot::Sender<()>>),
++}
++
++pub(crate) struct Supervisor<T> {
++    transport: T,
++    command: String,
++    app: App,
++    timing: Timing,
++    commands: mpsc::UnboundedReceiver<Command>,
++    state: watch::Sender<State>,
++    wanted: BTreeMap<Ticket, Wanted>,
++}
++
++impl<T: Transport> Supervisor<T> {
++    pub(crate) fn new(
++        transport: T,
++        command: String,
++        app: App,
++        timing: Timing,
++        commands: mpsc::UnboundedReceiver<Command>,
++        state: watch::Sender<State>,
++    ) -> Self {
++        Self {
++            transport,
++            command,
++            app,
++            timing,
++            commands,
++            state,
++            wanted: BTreeMap::new(),
++        }
++    }
++
++    pub(crate) async fn run(mut self) {
++        let mut attempt = 0_u32;
++        let reply = loop {
++            self.state.send_replace(State::Connecting);
++            let (outcome, connected) = self.connection().await;
++            if connected {
++                attempt = 0;
++            }
++            let mut next = match outcome {
++                Outcome::Lost => {
++                    attempt = attempt.saturating_add(1);
++                    self.backoff(attempt).await
++                }
++                Outcome::Offline => Next::Offline,
++                Outcome::Failed(error) => {
++                    attempt = 0;
++                    self.stopped(State::Failed(error.clone()), &error).await
++                }
++                Outcome::Closed(reply) => Next::Closed(reply),
++            };
++            if let Next::Offline = next {
++                attempt = 0;
++                next = self.stopped(State::Offline, &Error::LinkLost).await;
++            }
++            if let Next::Closed(reply) = next {
++                break reply;
++            }
++        };
++        self.commands.close();
++        for (_, wanted) in std::mem::take(&mut self.wanted) {
++            wanted.fail(Error::Canceled);
++        }
++        self.state.send_replace(State::Offline);
++        tracing::debug!("client closed");
++        if let Some(reply) = reply {
++            let _ = reply.send(());
++        }
++    }
++
++    /// Waits before attempt `attempt`, as [`State::Reconnecting`]. Streams the app opens meanwhile wait for the
++    /// connection.
++    async fn backoff(&mut self, attempt: u32) -> Next {
++        let delay = backoff::delay(
++            attempt,
++            self.timing.first_backoff,
++            self.timing.max_backoff,
++            backoff::random(),
++        );
++        let at = Instant::now() + delay;
++        tracing::debug!(attempt, ?delay, "reconnecting");
++        self.state.send_replace(State::Reconnecting { attempt, at });
++        loop {
++            tokio::select! {
++                () = tokio::time::sleep_until(at) => return Next::Connect,
++                command = self.commands.recv() => match command {
++                    None => return Next::Closed(None),
++                    Some(Command::Close(reply)) => return Next::Closed(Some(reply)),
++                    Some(Command::Retry) => return Next::Connect,
++                    Some(Command::GoOffline) => return Next::Offline,
++                    Some(Command::Open(request)) => self.want(request),
++                    Some(Command::Cancel(ticket)) => {
++                        self.wanted.remove(&ticket);
++                    }
++                    Some(Command::Consumed(..)) => {}
++                },
++            }
++        }
++    }
++
++    /// Stays in `state` (offline or failed) until the app retries or closes. Calls and bytes streams fail with
++    /// `error`, those waiting and those the app opens meanwhile; subscriptions wait, to be opened on the next
++    /// connection.
++    async fn stopped(&mut self, state: State, error: &Error) -> Next {
++        self.state.send_replace(state);
++        let waiting: Vec<Ticket> = self
++            .wanted
++            .iter()
++            .filter(|(_, wanted)| wanted.kind != StreamKind::Subscribe)
++            .map(|(ticket, _)| *ticket)
++            .collect();
++        for ticket in waiting {
++            if let Some(wanted) = self.wanted.remove(&ticket) {
++                wanted.fail(error.clone());
++            }
++        }
++        loop {
++            match self.commands.recv().await {
++                None => return Next::Closed(None),
++                Some(Command::Close(reply)) => return Next::Closed(Some(reply)),
++                Some(Command::Retry) => return Next::Connect,
++                Some(Command::Open(request)) if request.kind == StreamKind::Subscribe => {
++                    self.want(request);
++                }
++                Some(Command::Open(request)) => {
++                    let _ = request.to_app.send(Incoming::Failed(error.clone()));
++                }
++                Some(Command::Cancel(ticket)) => {
++                    self.wanted.remove(&ticket);
++                }
++                Some(Command::GoOffline | Command::Consumed(..)) => {}
++            }
++        }
++    }
++
++    fn want(&mut self, request: Request) {
++        self.wanted.insert(
++            request.ticket,
++            Wanted {
++                kind: request.kind,
++                payload: request.payload,
++                to_app: request.to_app,
++                resubscribe: false,
++            },
++        );
++    }
++}
+diff --git a/src/client/supervisor/link.rs b/src/client/supervisor/link.rs
+new file mode 100644
+index 0000000..5cd79fc
+--- /dev/null
++++ b/src/client/supervisor/link.rs
+@@ -0,0 +1,570 @@
++//! One connection: the pipelined start, the host's HELLO, the app's streams on it, the keep-alive ping, and how it
++//! ended. A reader task and a writer task move the frames; this loop decides.
++
++use std::collections::HashMap;
++use std::io;
++
++use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
++use tokio::sync::mpsc;
++use tokio::task::JoinHandle;
++use tokio::time::{Instant, timeout};
++
++use super::{Command, Error, Incoming, Outcome, State, Supervisor, Ticket};
++use crate::RemoteError;
++use crate::client::start::MISSING;
++use crate::transport::{Channel, Transport};
++use crate::wire::flow::RecvWindow;
++use crate::wire::frame::{Frame, Kind};
++use crate::wire::io::{FrameReader, FrameWriter, PreambleError};
++use crate::wire::messages::{
++    End, EndError, Hello, Open, StreamKind, WIRE_VERSION, from_payload, to_payload,
++};
++use crate::wire::streams::{Opener, StreamError, StreamId};
++
++/// Frames read ahead of the loop; beyond them, the reader waits and the host's writes with it.
++const INBOUND: usize = 64;
++/// Frames written in one flush.
++const BATCH: usize = 32;
++/// How much of the host program's standard error is kept, to log when the connection ends.
++const STDERR_TAIL: usize = 4096;
++
++/// What the reader task tells the loop.
++#[derive(Debug)]
++enum Inbound {
++    Frame(Frame),
++    NoPreamble(PreambleError),
++    Broken(String),
++    Ended,
++}
++
++/// Why the loop stopped.
++#[derive(Debug)]
++enum Stop {
++    Closed(Option<tokio::sync::oneshot::Sender<()>>),
++    Offline,
++    Failed(Error),
++    Lost(String),
++    NoPreamble(PreambleError),
++    Ended,
++}
++
++/// A stream open on this connection.
++#[derive(Debug)]
++struct Live {
++    /// The app's stream; `None` for the keep-alive ping.
++    ticket: Option<Ticket>,
++    kind: StreamKind,
++    /// Whether a call's reply has come.
++    replied: bool,
++    /// A bytes stream's flow control.
++    window: Option<RecvWindow>,
++}
++
++/// The connection's own state.
++struct Link {
++    out: mpsc::UnboundedSender<Frame>,
++    opener: Opener,
++    live: HashMap<StreamId, Live>,
++    by_ticket: HashMap<Ticket, StreamId>,
++    /// Whether the host's HELLO has come.
++    hello: bool,
++    /// When a frame last came.
++    heard: Instant,
++    /// When the outstanding ping went out.
++    ping: Option<Instant>,
++    /// Why the connection can't go on, found while handling an event.
++    broken: Option<String>,
++}
++
++impl Link {
++    fn send(&mut self, frame: Frame) {
++        if self.out.send(frame).is_err() {
++            self.broken
++                .get_or_insert_with(|| "writing to the host program failed".into());
++        }
++    }
++
++    fn open(&mut self, kind: StreamKind, ticket: Option<Ticket>, payload: Vec<u8>) -> bool {
++        let id = match self.opener.open() {
++            Ok(id) => id,
++            Err(StreamError::Exhausted) => {
++                self.broken
++                    .get_or_insert_with(|| "the connection used up its stream IDs".into());
++                return false;
++            }
++            Err(_) => return false,
++        };
++        match Frame::new(Kind::Open, id, payload) {
++            Ok(frame) => self.send(frame),
++            Err(error) => {
++                tracing::error!(%error, "an OPEN over the limit reached the connection");
++                self.opener.close(id);
++                return false;
++            }
++        }
++        self.live.insert(
++            id,
++            Live {
++                ticket,
++                kind,
++                replied: false,
++                window: (kind == StreamKind::Bytes).then(RecvWindow::new),
++            },
++        );
++        if let Some(ticket) = ticket {
++            self.by_ticket.insert(ticket, id);
++        }
++        true
++    }
++
++    /// Forgets a stream that ended; it frees its slot.
++    fn remove(&mut self, id: StreamId) -> Option<Live> {
++        let live = self.live.remove(&id)?;
++        self.opener.close(id);
++        if let Some(ticket) = live.ticket {
++            self.by_ticket.remove(&ticket);
++        }
++        Some(live)
++    }
++
++    /// When the loop should act if nothing comes: send a ping, or, with one out, give the link up.
++    fn deadline(&self, after: std::time::Duration) -> Instant {
++        match self.ping {
++            None => self.heard + after,
++            Some(sent) => self.heard.max(sent) + after,
++        }
++    }
++
++    fn on_deadline(&mut self) -> Option<Stop> {
++        if self.ping.is_some() {
++            return Some(Stop::Lost("the host program stopped answering".into()));
++        }
++        let payload = to_payload(&Open {
++            kind: StreamKind::Ping,
++            body: serde_json::Value::Null,
++        })
++        .expect("an OPEN always serializes");
++        if self.open(StreamKind::Ping, None, payload) {
++            tracing::trace!("ping");
++            self.ping = Some(Instant::now());
++        } else {
++            self.heard = Instant::now();
++        }
++        None
++    }
++}
++
++impl<T: Transport> Supervisor<T> {
++    /// Runs one connection, to its end; and whether it got as far as the host's HELLO.
++    pub(super) async fn connection(&mut self) -> (Outcome, bool) {
++        let channel = match self.transport.open(&self.command).await {
++            Ok(channel) => channel,
++            Err(error) => {
++                tracing::warn!(%error, "starting the host program failed");
++                return (Outcome::Lost, false);
++            }
++        };
++        let Channel {
++            input,
++            output,
++            errors,
++            exit,
++        } = channel;
++        let (inbound_tx, mut inbound) = mpsc::channel(INBOUND);
++        let reading = Abort(tokio::spawn(read(output, inbound_tx)));
++        let stderr = Abort(tokio::spawn(tail(errors)));
++        let (out, frames) = mpsc::unbounded_channel();
++        let writing = tokio::spawn(write(input, frames));
++        let mut link = Link {
++            out,
++            opener: Opener::new(),
++            live: HashMap::new(),
++            by_ticket: HashMap::new(),
++            hello: false,
++            heard: Instant::now(),
++            ping: None,
++            broken: None,
++        };
++        let hello = Hello {
++            corridor: WIRE_VERSION,
++            app: self.app.clone(),
++            host: None,
++        };
++        link.send(
++            Frame::new(
++                Kind::Hello,
++                StreamId::CONNECTION,
++                to_payload(&hello).expect("a HELLO always serializes"),
++            )
++            .expect("a HELLO is far under the 4 MiB limit"),
++        );
++        self.open_waiting(&mut link);
++
++        let stop = loop {
++            let deadline = link.deadline(self.timing.ping_after);
++            let stop = tokio::select! {
++                command = self.commands.recv() => self.on_command(&mut link, command),
++                inbound = inbound.recv() => match inbound {
++                    Some(Inbound::Frame(frame)) => self.on_frame(&mut link, frame),
++                    Some(Inbound::NoPreamble(error)) => Some(Stop::NoPreamble(error)),
++                    Some(Inbound::Broken(why)) => Some(Stop::Lost(why)),
++                    Some(Inbound::Ended) | None => Some(Stop::Ended),
++                },
++                () = tokio::time::sleep_until(deadline) => link.on_deadline(),
++            };
++            if let Some(stop) = stop.or_else(|| link.broken.take().map(Stop::Lost)) {
++                break stop;
++            }
++        };
++        drop(reading);
++        let connected = link.hello;
++        let ending = Ending {
++            writing,
++            exit,
++            stderr,
++        };
++        (self.wrap_up(stop, link, ending).await, connected)
++    }
++
++    /// What a stopped connection's end comes to. A host program that ended before its HELLO is asked how it exited.
++    async fn wrap_up(&mut self, stop: Stop, mut link: Link, ending: Ending) -> Outcome {
++        let Ending {
++            writing,
++            exit,
++            stderr,
++        } = ending;
++        let outcome = match stop {
++            Stop::Closed(reply) => {
++                drop(link);
++                let _ = timeout(self.timing.exit_wait, writing).await;
++                let _ = timeout(self.timing.exit_wait, exit).await;
++                return Outcome::Closed(reply);
++            }
++            Stop::Offline => Outcome::Offline,
++            Stop::Failed(error) => Outcome::Failed(error),
++            Stop::Lost(why) => {
++                tracing::warn!(why, "the link was lost");
++                Outcome::Lost
++            }
++            Stop::NoPreamble(PreambleError::TooMuchNoise { .. }) => Outcome::Failed(
++                Error::mismatch("no preamble in the first 64 KiB of the remote's output"),
++            ),
++            Stop::NoPreamble(_) | Stop::Ended => {
++                drop(std::mem::replace(
++                    &mut link.out,
++                    mpsc::unbounded_channel().0,
++                ));
++                let code = timeout(self.timing.exit_wait, exit)
++                    .await
++                    .ok()
++                    .and_then(Result::ok)
++                    .flatten();
++                let tail = timeout(self.timing.exit_wait, stderr.join())
++                    .await
++                    .ok()
++                    .flatten()
++                    .unwrap_or_default();
++                tracing::debug!(?code, stderr = %tail.escape_ascii(), "the host program ended");
++                if !link.hello && code == Some(MISSING) {
++                    Outcome::Failed(Error::InstallFailed {
++                        reason: "the host program isn't installed on the remote".into(),
++                    })
++                } else {
++                    Outcome::Lost
++                }
++            }
++        };
++        let error = match &outcome {
++            Outcome::Failed(error) => error.clone(),
++            _ => Error::LinkLost,
++        };
++        self.lose(&mut link, &error);
++        outcome
++    }
++
++    /// Opens the streams the app wants that aren't open yet, while slots are free.
++    fn open_waiting(&mut self, link: &mut Link) {
++        for (ticket, wanted) in &mut self.wanted {
++            if link.by_ticket.contains_key(ticket) {
++                continue;
++            }
++            if !link.open(wanted.kind, Some(*ticket), wanted.payload.clone()) {
++                return;
++            }
++            if std::mem::take(&mut wanted.resubscribe) {
++                let _ = wanted.to_app.send(Incoming::Resubscribed);
++            }
++        }
++    }
++
++    /// The connection is gone: its calls and bytes streams fail with `error`; its subscriptions wait to be opened
++    /// again.
++    fn lose(&mut self, link: &mut Link, error: &Error) {
++        for (_, live) in link.live.drain() {
++            let Some(ticket) = live.ticket else { continue };
++            if live.kind == StreamKind::Subscribe {
++                if let Some(wanted) = self.wanted.get_mut(&ticket) {
++                    wanted.resubscribe = true;
++                }
++            } else if let Some(wanted) = self.wanted.remove(&ticket) {
++                wanted.fail(error.clone());
++            }
++        }
++    }
++
++    fn on_command(&mut self, link: &mut Link, command: Option<Command>) -> Option<Stop> {
++        match command {
++            None => return Some(Stop::Closed(None)),
++            Some(Command::Close(reply)) => return Some(Stop::Closed(Some(reply))),
++            Some(Command::GoOffline) => return Some(Stop::Offline),
++            Some(Command::Retry) => {}
++            Some(Command::Open(request)) => {
++                self.want(request);
++                self.open_waiting(link);
++            }
++            Some(Command::Cancel(ticket)) => {
++                self.wanted.remove(&ticket);
++                if let Some(id) = link.by_ticket.get(&ticket).copied() {
++                    link.remove(id);
++                    link.send(Frame::reset(id).expect("an app's stream is never stream 0"));
++                    self.open_waiting(link);
++                }
++            }
++            Some(Command::Consumed(ticket, len)) => {
++                if let Some(id) = link.by_ticket.get(&ticket).copied()
++                    && let Some(window) = link.live.get_mut(&id).and_then(|l| l.window.as_mut())
++                    && let Some(grant) = window.consume(len)
++                {
++                    link.send(Frame::credit(id, grant).expect("a CREDIT is never on stream 0"));
++                }
++            }
++        }
++        None
++    }
++
++    fn on_frame(&mut self, link: &mut Link, frame: Frame) -> Option<Stop> {
++        link.heard = Instant::now();
++        if !link.hello {
++            return self.on_hello(link, &frame);
++        }
++        let id = frame.stream();
++        match frame.kind() {
++            Kind::Hello => return Some(Stop::Lost("the host sent a second HELLO".into())),
++            Kind::Open => return Some(Stop::Lost("the host opened a stream".into())),
++            Kind::Credit => {}
++            Kind::Msg => self.on_msg(link, id, frame.into_payload()),
++            Kind::Data => self.on_data(link, id, frame.into_payload()),
++            Kind::End => self.on_end(link, id, frame.payload()),
++            Kind::Reset => {
++                if let Some(live) = link.remove(id) {
++                    self.finish(
++                        &live,
++                        Incoming::Failed(Error::Remote(RemoteError::new(
++                            "reset",
++                            "the host reset the stream",
++                        ))),
++                    );
++                    if live.ticket.is_none() {
++                        link.ping = None;
++                    }
++                    self.open_waiting(link);
++                }
++            }
++        }
++        None
++    }
++
++    fn on_hello(&mut self, link: &mut Link, frame: &Frame) -> Option<Stop> {
++        if frame.kind() != Kind::Hello {
++            return Some(Stop::Failed(Error::mismatch(format!(
++                "the host's first frame was a {:?}, not a HELLO",
++                frame.kind()
++            ))));
++        }
++        let hello: Hello = match from_payload(frame.payload()) {
++            Ok(hello) => hello,
++            Err(error) => {
++                return Some(Stop::Failed(Error::mismatch(format!(
++                    "the host's HELLO didn't decode: {error}"
++                ))));
++            }
++        };
++        if hello.corridor != WIRE_VERSION || hello.app != self.app {
++            return Some(Stop::Failed(Error::mismatch(format!(
++                "the host program speaks wire {} with {} {}; this client speaks wire {WIRE_VERSION} with {} {}",
++                hello.corridor, hello.app.name, hello.app.version, self.app.name, self.app.version
++            ))));
++        }
++        let Some(host) = hello.host else {
++            return Some(Stop::Failed(Error::mismatch(
++                "the host's HELLO doesn't describe its machine",
++            )));
++        };
++        link.hello = true;
++        tracing::debug!(host = %host.hostname, "connected");
++        self.state.send_replace(State::Connected(host.into()));
++        None
++    }
++
++    fn on_msg(&mut self, link: &mut Link, id: StreamId, payload: Vec<u8>) {
++        let Some(live) = link.live.get_mut(&id) else {
++            return;
++        };
++        match live.kind {
++            StreamKind::Call if !live.replied => live.replied = true,
++            StreamKind::Subscribe => {}
++            _ => return self.refuse(link, id, "the host sent a MSG the stream doesn't take"),
++        }
++        let live = &link.live[&id];
++        self.deliver(live, Incoming::Msg(payload));
++    }
++
++    fn on_data(&mut self, link: &mut Link, id: StreamId, payload: Vec<u8>) {
++        let Some(live) = link.live.get_mut(&id) else {
++            return;
++        };
++        let Some(window) = live.window.as_mut() else {
++            return self.refuse(
++                link,
++                id,
++                "the host sent DATA on a stream that isn't a bytes stream",
++            );
++        };
++        if window.receive(payload.len()).is_err() {
++            return self.refuse(link, id, "the host sent DATA past its credit");
++        }
++        let live = &link.live[&id];
++        self.deliver(live, Incoming::Data(payload));
++    }
++
++    fn on_end(&mut self, link: &mut Link, id: StreamId, payload: &[u8]) {
++        let Some(live) = link.remove(id) else {
++            return;
++        };
++        if live.ticket.is_none() {
++            link.ping = None;
++            return;
++        }
++        let incoming = match from_payload::<End>(payload) {
++            Err(error) => Incoming::Failed(Error::mismatch(format!(
++                "the host's END didn't decode: {error}"
++            ))),
++            Ok(End { error: Some(error) }) => Incoming::Failed(remote(error)),
++            Ok(End { error: None }) if live.kind == StreamKind::Call && !live.replied => {
++                Incoming::Failed(Error::mismatch("the host ended a call without a reply"))
++            }
++            Ok(End { error: None }) => Incoming::End,
++        };
++        self.finish(&live, incoming);
++        self.open_waiting(link);
++    }
++
++    /// Resets a stream whose host broke its rules, and fails it.
++    fn refuse(&mut self, link: &mut Link, id: StreamId, why: &str) {
++        tracing::debug!(stream = %id, why, "stream reset");
++        if let Some(live) = link.remove(id) {
++            link.send(Frame::reset(id).expect("an app's stream is never stream 0"));
++            self.finish(&live, Incoming::Failed(Error::mismatch(why)));
++            self.open_waiting(link);
++        }
++    }
++
++    fn deliver(&self, live: &Live, incoming: Incoming) {
++        if let Some(wanted) = live.ticket.and_then(|ticket| self.wanted.get(&ticket)) {
++            let _ = wanted.to_app.send(incoming);
++        }
++    }
++
++    /// The stream is over: the app gets `incoming` last, and the stream isn't opened again.
++    fn finish(&mut self, live: &Live, incoming: Incoming) {
++        if let Some(wanted) = live.ticket.and_then(|ticket| self.wanted.remove(&ticket)) {
++            let _ = wanted.to_app.send(incoming);
++        }
++    }
++}
++
++/// The handler's error from an END; corridor's own `too_large` is the client's [`Error::TooLarge`].
++fn remote(error: EndError) -> Error {
++    if error.code == "too_large" {
++        return Error::TooLarge;
++    }
++    let remote = RemoteError::new(error.code, error.message);
++    Error::Remote(if error.retryable {
++        remote.retryable()
++    } else {
++        remote
++    })
++}
++
++/// What's left of a connection's process and tasks once its loop stops.
++struct Ending {
++    writing: JoinHandle<io::Result<()>>,
++    exit: crate::transport::Exit,
++    stderr: Abort<Vec<u8>>,
++}
++
++/// Aborts its task when dropped.
++struct Abort<T>(JoinHandle<T>);
++
++impl<T> Abort<T> {
++    async fn join(mut self) -> Option<T> {
++        (&mut self.0).await.ok()
++    }
++}
++
++impl<T> Drop for Abort<T> {
++    fn drop(&mut self) {
++        self.0.abort();
++    }
++}
++
++async fn read(output: Box<dyn AsyncRead + Send + Unpin>, inbound: mpsc::Sender<Inbound>) {
++    let mut reader = FrameReader::new(output);
++    if let Err(error) = reader.read_preamble().await {
++        let _ = inbound.send(Inbound::NoPreamble(error)).await;
++        return;
++    }
++    loop {
++        let (next, last) = match reader.read().await {
++            Ok(Some(frame)) => (Inbound::Frame(frame), false),
++            Ok(None) => (Inbound::Ended, true),
++            Err(error) => (Inbound::Broken(error.to_string()), true),
++        };
++        if inbound.send(next).await.is_err() || last {
++            return;
++        }
++    }
++}
++
++async fn write(
++    input: Box<dyn AsyncWrite + Send + Unpin>,
++    mut frames: mpsc::UnboundedReceiver<Frame>,
++) -> io::Result<()> {
++    let mut writer = FrameWriter::new(input);
++    while let Some(frame) = frames.recv().await {
++        writer.queue(&frame);
++        for _ in 1..BATCH {
++            let Ok(frame) = frames.try_recv() else { break };
++            writer.queue(&frame);
++        }
++        writer.flush().await?;
++    }
++    writer.close().await
++}
++
++/// Reads the host program's standard error to its end, so it never blocks on it; keeps the last part.
++async fn tail(mut errors: Box<dyn AsyncRead + Send + Unpin>) -> Vec<u8> {
++    let mut tail = Vec::new();
++    let mut buf = [0_u8; 4096];
++    loop {
++        match errors.read(&mut buf).await {
++            Ok(0) | Err(_) => return tail,
++            Ok(n) => {
++                tail.extend_from_slice(&buf[..n]);
++                if tail.len() > STDERR_TAIL {
++                    tail.drain(..tail.len() - STDERR_TAIL);
++                }
++            }
++        }
++    }
++}
+diff --git a/src/client/target.rs b/src/client/target.rs
+new file mode 100644
+index 0000000..55ad102
+--- /dev/null
++++ b/src/client/target.rs
+@@ -0,0 +1,20 @@
++//! Where a client connects.
++
++use std::path::PathBuf;
++
++/// The machine a client connects to, and how it is reached.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Target(pub(super) Reach);
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(super) enum Reach {
++    Local { home: PathBuf },
++}
++
++impl Target {
++    /// This machine, with no SSH: the host program runs as a child process, through `sh -c` as `sshd` would run it,
++    /// with `home` as its home folder and no environment but `PATH`. For tests, and for an app's own machine.
++    pub fn local(home: impl Into<PathBuf>) -> Self {
++        Self(Reach::Local { home: home.into() })
++    }
++}
+diff --git a/src/client/tests.rs b/src/client/tests.rs
+new file mode 100644
+index 0000000..7f3bc57
+--- /dev/null
++++ b/src/client/tests.rs
+@@ -0,0 +1,759 @@
++//! The client over a fake transport whose remote end each test plays, frame by frame, on tokio's paused clock.
++
++use std::future::Future;
++use std::time::Duration;
++
++use serde_json::{Value, json};
++use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
++use tokio::time::{Instant, timeout};
++
++use super::*;
++use crate::RemoteError;
++use crate::host::testing::{Call, Notes, Watch};
++use crate::transport::Channel;
++use crate::wire::flow::WINDOW;
++use crate::wire::frame::{Frame, Kind, MAX_DATA};
++use crate::wire::io::FrameReader;
++use crate::wire::messages::Hello;
++use crate::wire::preamble::{MAX_NOISE, PREAMBLE};
++use crate::wire::streams::{MAX_OPEN, StreamId};
++
++#[cfg(unix)]
++mod over_local;
++
++/// A transport whose every open hands the test the remote's end, as a [`Remote`].
++struct Fake {
++    remotes: mpsc::UnboundedSender<Remote>,
++}
++
++impl Transport for Fake {
++    fn open(&self, command: &str) -> impl Future<Output = io::Result<Channel>> + Send {
++        let (input, remote_input) = duplex(1 << 20);
++        let (remote_output, output) = duplex(1 << 20);
++        let (remote_errors, errors) = duplex(4096);
++        let (exit, exited) = oneshot::channel();
++        let _ = self.remotes.send(Remote {
++            command: command.to_owned(),
++            reader: FrameReader::new(remote_input),
++            output: remote_output,
++            queued: Vec::new(),
++            errors: remote_errors,
++            exit,
++        });
++        std::future::ready(Ok(Channel {
++            input: Box::new(input),
++            output: Box::new(output),
++            errors: Box::new(errors),
++            exit: Box::pin(async move { Ok(exited.await.ok().flatten()) }),
++        }))
++    }
++}
++
++/// The remote's end of one connection, which the test plays.
++struct Remote {
++    command: String,
++    reader: FrameReader<DuplexStream>,
++    output: DuplexStream,
++    /// Bytes for the next [`flush`](Remote::flush).
++    queued: Vec<u8>,
++    errors: DuplexStream,
++    exit: oneshot::Sender<Option<i32>>,
++}
++
++fn host_hello() -> Value {
++    json!({
++        "corridor": 1,
++        "app": {"name": "notes", "version": 3},
++        "host": {"version": "1.4.0", "os": "linux", "cpu": "aarch64", "hostname": "build-box", "user": "me", "home": "/home/me"}
++    })
++}
++
++impl Remote {
++    async fn read(&mut self) -> Option<Frame> {
++        self.reader.read().await.unwrap()
++    }
++
++    /// The client's next frame: its kind, stream and payload as text.
++    async fn expect(&mut self) -> (Kind, u32, String) {
++        let frame = self.read().await.expect("a frame from the client");
++        (
++            frame.kind(),
++            frame.stream().get(),
++            String::from_utf8_lossy(frame.payload()).into_owned(),
++        )
++    }
++
++    /// Whether the client sends nothing more while time runs on.
++    async fn quiet(&mut self) -> bool {
++        timeout(Duration::from_secs(1), self.reader.read())
++            .await
++            .is_err()
++    }
++
++    async fn hello(&mut self) -> Hello {
++        let frame = self.read().await.expect("the client's HELLO");
++        assert_eq!(frame.kind(), Kind::Hello);
++        from_payload(frame.payload()).unwrap()
++    }
++
++    async fn greet_with(&mut self, hello: &Value) {
++        self.queued.extend_from_slice(PREAMBLE);
++        self.queue(Kind::Hello, 0, serde_json::to_vec(hello).unwrap());
++        self.flush().await;
++    }
++
++    async fn greet(&mut self) {
++        self.greet_with(&host_hello()).await;
++    }
++
++    fn queue(&mut self, kind: Kind, stream: u32, payload: Vec<u8>) {
++        Frame::new(kind, StreamId::from_wire(stream), payload)
++            .unwrap()
++            .encode(&mut self.queued);
++    }
++
++    async fn flush(&mut self) {
++        self.output.write_all(&self.queued).await.unwrap();
++        self.queued.clear();
++    }
++
++    async fn send(&mut self, kind: Kind, stream: u32, payload: &[u8]) {
++        self.queue(kind, stream, payload.to_vec());
++        self.flush().await;
++    }
++
++    async fn answer(&mut self, stream: u32, json: &Value) {
++        self.queue(Kind::Msg, stream, serde_json::to_vec(json).unwrap());
++        self.queue(Kind::End, stream, b"{}".to_vec());
++        self.flush().await;
++    }
++
++    /// The host program ends: its pipes close and it exits with `code`.
++    fn exit(self, code: Option<i32>) {
++        let _ = self.exit.send(code);
++    }
++}
++
++fn open(stream: u32, kind: &str, body: &Value) -> (Kind, u32, String) {
++    (
++        Kind::Open,
++        stream,
++        format!(r#"{{"kind":"{kind}","body":{body}}}"#),
++    )
++}
++
++/// A client of the `notes` protocol over [`Fake`], and the remotes it opens.
++fn client() -> (Client<Notes>, mpsc::UnboundedReceiver<Remote>) {
++    let (remotes, opened) = mpsc::unbounded_channel();
++    let client = Client::builder(Target::local("/unused"))
++        .connect_with(Fake { remotes })
++        .unwrap();
++    (client, opened)
++}
++
++/// A client connected to a remote that has greeted it.
++async fn connected() -> (Client<Notes>, Remote, mpsc::UnboundedReceiver<Remote>) {
++    let (client, mut opened) = client();
++    let mut remote = opened.recv().await.unwrap();
++    remote.hello().await;
++    remote.greet().await;
++    state(&client, |s| matches!(s, State::Connected(_))).await;
++    (client, remote, opened)
++}
++
++/// Waits until the client's state matches, and returns it.
++async fn state(client: &Client<Notes>, wanted: impl Fn(&State) -> bool) -> State {
++    client.state().wait_for(wanted).await.unwrap().clone()
++}
++
++fn remote_error(code: &str) -> Error {
++    Error::Remote(RemoteError::new(code, "it failed"))
++}
++
++/// Starts `call` in a task of its own.
++fn spawn_call(
++    client: &Client<Notes>,
++    call: Call,
++) -> tokio::task::JoinHandle<Result<String, Error>> {
++    let client = client.clone();
++    tokio::spawn(async move { client.call(call).await })
++}
++
++#[tokio::test(start_paused = true)]
++async fn the_client_starts_the_host_program_and_greets_it_with_its_hello() {
++    let (client, mut opened) = client();
++    let mut remote = opened.recv().await.unwrap();
++    assert!(remote.command.ends_with(
++        "p=$d/notes/corridor/notes-1.4.0; [ -x \"$p\" ] || exit 65; exec \"$p\" corridor"
++    ));
++    let hello = remote.hello().await;
++    assert_eq!(
++        (
++            hello.corridor,
++            hello.app.name.as_str(),
++            hello.app.version,
++            hello.host
++        ),
++        (1, "notes", 3, None)
++    );
++    assert_eq!(*client.state().borrow(), State::Connecting);
++    remote.greet().await;
++    let State::Connected(host) = state(&client, |s| matches!(s, State::Connected(_))).await else {
++        unreachable!()
++    };
++    assert_eq!(
++        (
++            host.release.as_str(),
++            host.os.as_str(),
++            host.hostname.as_str(),
++            host.home.as_str()
++        ),
++        ("1.4.0", "linux", "build-box", "/home/me")
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_call_made_at_once_goes_right_behind_the_hello() {
++    let (client, mut opened) = client();
++    let call = spawn_call(&client, Call::Echo("hi".into()));
++    let mut remote = opened.recv().await.unwrap();
++    remote.hello().await;
++    assert_eq!(
++        remote.expect().await,
++        open(1, "call", &json!({"Echo": "hi"}))
++    );
++    remote.greet().await;
++    remote.answer(1, &json!("hi")).await;
++    assert_eq!(call.await.unwrap(), Ok("hi".into()));
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_handler_error_comes_back_as_it_was_sent() {
++    let (client, mut remote, _opened) = connected().await;
++    for (n, retryable) in [(1, true), (3, false)] {
++        let call = spawn_call(&client, Call::Fail);
++        remote.expect().await;
++        let end =
++            json!({"error": {"code": "nope", "message": "it failed", "retryable": retryable}});
++        remote.send(Kind::End, n, end.to_string().as_bytes()).await;
++        let error = call.await.unwrap().unwrap_err();
++        assert_eq!(error.is_retryable(), retryable);
++        assert!(
++            matches!(&error, Error::Remote(e) if e.code() == "nope" && e.message() == "it failed")
++        );
++    }
++}
++
++#[tokio::test(start_paused = true)]
++async fn an_answer_over_the_limit_is_too_large() {
++    let (client, mut remote, _opened) = connected().await;
++    let call = spawn_call(&client, Call::TooBig);
++    remote.expect().await;
++    let end = json!({"error": {"code": "too_large", "message": "", "retryable": false}});
++    remote.send(Kind::End, 1, end.to_string().as_bytes()).await;
++    assert_eq!(call.await.unwrap(), Err(Error::TooLarge));
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_request_over_4_mib_is_refused_before_it_is_sent() {
++    let (client, mut remote, _opened) = connected().await;
++    let big = Call::Echo("x".repeat(MAX_MSG));
++    assert_eq!(client.call(big).await, Err(Error::TooLarge));
++    let watch = Watch::Count(u32::try_from(MAX_MSG).unwrap());
++    assert!(client.subscribe(watch).is_ok());
++    assert_eq!(
++        remote.expect().await.1,
++        1,
++        "the refused call took no stream"
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_reply_that_doesnt_fit_the_protocol_is_a_mismatch() {
++    let (client, mut remote, _opened) = connected().await;
++    let call = spawn_call(&client, Call::Echo("hi".into()));
++    remote.expect().await;
++    remote.answer(1, &json!(42)).await;
++    assert!(matches!(
++        call.await.unwrap(),
++        Err(Error::ProtocolMismatch { .. })
++    ));
++
++    let call = spawn_call(&client, Call::Echo("hi".into()));
++    remote.expect().await;
++    remote.send(Kind::End, 3, b"{}").await;
++    assert_eq!(
++        call.await.unwrap(),
++        Err(Error::mismatch("the host ended a call without a reply"))
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_subscription_yields_its_events_until_the_host_ends_it() {
++    let (client, mut remote, _opened) = connected().await;
++    let mut changes = client.subscribe(Watch::Count(2)).unwrap();
++    assert_eq!(
++        remote.expect().await,
++        open(1, "subscribe", &json!({"Count": 2}))
++    );
++    remote.queue(Kind::Msg, 1, b"0".to_vec());
++    remote.queue(Kind::Msg, 1, b"1".to_vec());
++    remote.queue(Kind::End, 1, b"{}".to_vec());
++    remote.flush().await;
++    assert_eq!(changes.next().await, Some(Ok(Update::Event(0))));
++    assert_eq!(changes.next().await, Some(Ok(Update::Event(1))));
++    assert_eq!(changes.next().await, None);
++    assert_eq!(changes.next().await, None);
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_subscription_ended_with_an_error_yields_it_last() {
++    let (client, mut remote, _opened) = connected().await;
++    let mut changes = client.subscribe(Watch::Forever).unwrap();
++    remote.expect().await;
++    remote.send(Kind::Msg, 1, b"\"not a number\"").await;
++    let end = json!({"error": {"code": "nope", "message": "it failed", "retryable": false}});
++    remote.send(Kind::End, 1, end.to_string().as_bytes()).await;
++    assert!(matches!(
++        changes.next().await,
++        Some(Err(Error::ProtocolMismatch { .. }))
++    ));
++    assert_eq!(changes.next().await, Some(Err(remote_error("nope"))));
++    assert_eq!(changes.next().await, None);
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_bytes_stream_reads_many_windows_giving_credit_back_at_half() {
++    let (client, mut remote, _opened) = connected().await;
++    let mut file = client.bytes(Call::Bytes(0)).unwrap();
++    assert_eq!(
++        remote.expect().await,
++        open(1, "bytes", &json!({"Bytes": 0}))
++    );
++    let total = 3 * WINDOW as usize + 100;
++    let data: Vec<u8> = (0..total).map(|n| u8::try_from(n % 251).unwrap()).collect();
++    let expected = data.clone();
++    let reading = tokio::spawn(async move {
++        let mut read = Vec::new();
++        file.read_to_end(&mut read).await.map(|_| read)
++    });
++    let (mut credit, mut sent, mut grants) = (WINDOW as usize, 0, Vec::new());
++    while sent < total {
++        if credit == 0 {
++            let frame = remote.read().await.unwrap();
++            let grant = frame.credit_amount().expect("a CREDIT");
++            grants.push(grant);
++            credit += grant as usize;
++            continue;
++        }
++        let n = MAX_DATA.min(credit).min(total - sent);
++        remote.send(Kind::Data, 1, &data[sent..sent + n]).await;
++        (sent, credit) = (sent + n, credit - n);
++    }
++    remote.send(Kind::End, 1, b"{}").await;
++    assert_eq!(reading.await.unwrap().unwrap(), expected);
++    assert!(
++        grants.iter().all(|grant| *grant == WINDOW / 2),
++        "{grants:?}"
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_host_sending_past_its_credit_has_its_stream_reset() {
++    let (client, mut remote, _opened) = connected().await;
++    let mut file = client.bytes(Call::Bytes(0)).unwrap();
++    remote.expect().await;
++    for _ in 0..WINDOW as usize / MAX_DATA {
++        remote.queue(Kind::Data, 1, vec![1; MAX_DATA]);
++    }
++    remote.queue(Kind::Data, 1, vec![1]);
++    remote.flush().await;
++    assert_eq!(remote.expect().await, (Kind::Reset, 1, String::new()));
++    let mut read = Vec::new();
++    let error = file.read_to_end(&mut read).await.unwrap_err();
++    assert_eq!(read.len(), WINDOW as usize);
++    let error = error.into_inner().unwrap().downcast::<Error>().unwrap();
++    assert_eq!(
++        *error,
++        Error::mismatch("the host sent DATA past its credit")
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn dropping_a_call_resets_its_stream_and_keeps_the_connection() {
++    let (client, mut remote, _opened) = connected().await;
++    assert!(
++        timeout(Duration::from_secs(1), client.call(Call::Hang))
++            .await
++            .is_err()
++    );
++    assert_eq!(remote.expect().await, open(1, "call", &json!("Hang")));
++    assert_eq!(remote.expect().await, (Kind::Reset, 1, String::new()));
++    let call = spawn_call(&client, Call::Echo("still here".into()));
++    assert_eq!(remote.expect().await.1, 3);
++    remote.answer(3, &json!("still here")).await;
++    assert_eq!(call.await.unwrap(), Ok("still here".into()));
++}
++
++#[tokio::test(start_paused = true)]
++async fn dropping_a_subscription_or_a_bytes_stream_resets_it() {
++    let (client, mut remote, _opened) = connected().await;
++    drop(client.subscribe(Watch::Forever).unwrap());
++    drop(client.bytes(Call::Bytes(10)).unwrap());
++    let frames = [
++        remote.expect().await,
++        remote.expect().await,
++        remote.expect().await,
++        remote.expect().await,
++    ];
++    assert_eq!(
++        frames,
++        [
++            open(1, "subscribe", &json!("Forever")),
++            (Kind::Reset, 1, String::new()),
++            open(3, "bytes", &json!({"Bytes": 10})),
++            (Kind::Reset, 3, String::new()),
++        ]
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn the_65th_stream_waits_for_a_free_slot() {
++    let (client, mut remote, _opened) = connected().await;
++    let mut subscriptions: Vec<_> = (0..MAX_OPEN)
++        .map(|_| client.subscribe(Watch::Forever).unwrap())
++        .collect();
++    let call = spawn_call(&client, Call::Echo("65th".into()));
++    for n in 0..u32::try_from(MAX_OPEN).unwrap() {
++        assert_eq!(
++            remote.expect().await,
++            open(2 * n + 1, "subscribe", &json!("Forever"))
++        );
++    }
++    assert!(remote.quiet().await, "a 65th stream was opened");
++    remote.send(Kind::End, 1, b"{}").await;
++    assert_eq!(subscriptions[0].next().await, None);
++    assert_eq!(
++        remote.expect().await,
++        open(129, "call", &json!({"Echo": "65th"}))
++    );
++    remote.answer(129, &json!("65th")).await;
++    assert_eq!(call.await.unwrap(), Ok("65th".into()));
++}
++
++#[tokio::test(start_paused = true)]
++async fn frames_for_streams_not_open_are_ignored() {
++    let (client, mut remote, _opened) = connected().await;
++    let call = spawn_call(&client, Call::Echo("hi".into()));
++    remote.expect().await;
++    remote.send(Kind::Msg, 99, b"1").await;
++    remote.send(Kind::End, 99, b"{}").await;
++    remote.send(Kind::Reset, 97, b"").await;
++    remote.send(Kind::Credit, 1, &5_u32.to_le_bytes()).await;
++    remote.answer(1, &json!("hi")).await;
++    assert_eq!(call.await.unwrap(), Ok("hi".into()));
++    assert!(matches!(*client.state().borrow(), State::Connected(_)));
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_host_that_breaks_a_streams_rules_has_it_reset() {
++    let (client, mut remote, _opened) = connected().await;
++    let call = spawn_call(&client, Call::Echo("hi".into()));
++    remote.expect().await;
++    remote.send(Kind::Data, 1, b"x").await;
++    assert_eq!(remote.expect().await, (Kind::Reset, 1, String::new()));
++    assert!(matches!(
++        call.await.unwrap(),
++        Err(Error::ProtocolMismatch { .. })
++    ));
++
++    let call = spawn_call(&client, Call::Echo("hi".into()));
++    remote.expect().await;
++    remote.send(Kind::Reset, 3, b"").await;
++    assert_eq!(
++        call.await.unwrap(),
++        Err(Error::Remote(RemoteError::new(
++            "reset",
++            "the host reset the stream"
++        )))
++    );
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_host_that_opens_a_stream_or_says_hello_twice_loses_the_link() {
++    for kind in [Kind::Open, Kind::Hello] {
++        let (client, mut remote, _opened) = connected().await;
++        let stream = if kind == Kind::Hello { 0 } else { 2 };
++        remote.send(kind, stream, b"{}").await;
++        state(&client, |s| matches!(s, State::Reconnecting { .. })).await;
++    }
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_host_of_another_protocol_fails_the_connection_until_the_app_retries() {
++    let mismatched = [
++        json!({"corridor": 2, "app": {"name": "notes", "version": 3}, "host": host_hello()["host"]}),
++        json!({"corridor": 1, "app": {"name": "todos", "version": 3}, "host": host_hello()["host"]}),
++        json!({"corridor": 1, "app": {"name": "notes", "version": 4}, "host": host_hello()["host"]}),
++        json!({"corridor": 1, "app": {"name": "notes", "version": 3}}),
++        json!({"corridor": 1}),
++    ];
++    for hello in mismatched {
++        let (client, mut opened) = client();
++        let call = spawn_call(&client, Call::Echo("hi".into()));
++        let mut remote = opened.recv().await.unwrap();
++        remote.hello().await;
++        remote.greet_with(&hello).await;
++        let failed = state(&client, |s| matches!(s, State::Failed(_))).await;
++        let State::Failed(error @ Error::ProtocolMismatch { .. }) = failed else {
++            panic!("{failed:?} for {hello}")
++        };
++        assert_eq!(call.await.unwrap(), Err(error.clone()));
++        assert_eq!(client.call(Call::Echo("hi".into())).await, Err(error));
++        tokio::time::sleep(Duration::from_secs(3600)).await;
++        assert!(opened.try_recv().is_err(), "it retried on its own");
++        client.retry();
++        assert!(opened.recv().await.is_some());
++    }
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_first_frame_other_than_a_hello_fails_the_connection() {
++    let (client, mut opened) = client();
++    let mut remote = opened.recv().await.unwrap();
++    remote.queued.extend_from_slice(PREAMBLE);
++    remote.send(Kind::Msg, 1, b"1").await;
++    assert!(matches!(
++        state(&client, |s| matches!(s, State::Failed(_))).await,
++        State::Failed(Error::ProtocolMismatch { .. })
++    ));
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_missing_host_program_fails_as_not_installed() {
++    let (client, mut opened) = client();
++    let remote = opened.recv().await.unwrap();
++    remote.exit(Some(65));
++    assert!(matches!(
++        state(&client, |s| matches!(s, State::Failed(_))).await,
++        State::Failed(Error::InstallFailed { .. })
++    ));
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_host_greeting_behind_a_motd_is_found() {
++    let (client, mut opened) = client();
++    let mut remote = opened.recv().await.unwrap();
++    remote.errors.write_all(b"a warning\n").await.unwrap();
++    remote.queued.resize(MAX_NOISE, b'm');
++    remote.greet().await;
++    state(&client, |s| matches!(s, State::Connected(_))).await;
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_remote_printing_more_than_64_kib_before_the_preamble_fails() {
++    let (client, mut opened) = client();
++    let mut remote = opened.recv().await.unwrap();
++    remote.queued.resize(MAX_NOISE + 1, b'm');
++    remote.greet().await;
++    assert!(matches!(
++        state(&client, |s| matches!(s, State::Failed(_))).await,
++        State::Failed(Error::ProtocolMismatch { .. })
++    ));
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_host_program_that_ends_before_its_hello_is_tried_again() {
++    let (client, mut opened) = client();
++    let mut remote = opened.recv().await.unwrap();
++    remote
++        .output
++        .write_all(b"sh: notes: crashed\n")
++        .await
++        .unwrap();
++    remote.exit(Some(1));
++    state(&client, |s| {
++        matches!(s, State::Reconnecting { attempt: 1, .. })
++    })
++    .await;
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_lost_link_fails_calls_in_flight_and_opens_subscriptions_again() {
++    let (client, mut remote, mut opened) = connected().await;
++    let mut changes = client.subscribe(Watch::Forever).unwrap();
++    let hanging = spawn_call(&client, Call::Hang);
++    assert_eq!(remote.expect().await.1, 1);
++    assert_eq!(remote.expect().await.1, 3);
++    remote.send(Kind::Msg, 1, b"0").await;
++    assert_eq!(changes.next().await, Some(Ok(Update::Event(0))));
++    remote.exit(None);
++    assert_eq!(hanging.await.unwrap(), Err(Error::LinkLost));
++
++    let mut remote = opened.recv().await.unwrap();
++    remote.hello().await;
++    assert_eq!(
++        remote.expect().await,
++        open(1, "subscribe", &json!("Forever"))
++    );
++    remote.greet().await;
++    remote.send(Kind::Msg, 1, b"5").await;
++    assert_eq!(changes.next().await, Some(Ok(Update::Resubscribed)));
++    assert_eq!(changes.next().await, Some(Ok(Update::Event(5))));
++}
++
++#[tokio::test(start_paused = true)]
++async fn the_backoff_doubles_while_the_host_stays_away_and_starts_over_once_connected() {
++    let (client, mut opened) = client();
++    for attempt in 1..=7 {
++        opened.recv().await.unwrap().exit(None);
++        let reconnecting = state(
++            &client,
++            |s| matches!(s, State::Reconnecting { attempt: a, .. } if *a == attempt),
++        )
++        .await;
++        let State::Reconnecting { at, .. } = reconnecting else {
++            unreachable!()
++        };
++        let base = Duration::from_secs(1 << (attempt - 1)).min(Duration::from_secs(60));
++        let wait = at - Instant::now();
++        assert!(
++            wait >= base / 2 && wait <= base,
++            "attempt {attempt} waits {wait:?}"
++        );
++    }
++    let mut remote = opened.recv().await.unwrap();
++    remote.hello().await;
++    remote.greet().await;
++    state(&client, |s| matches!(s, State::Connected(_))).await;
++    remote.exit(None);
++    state(&client, |s| {
++        matches!(s, State::Reconnecting { attempt: 1, .. })
++    })
++    .await;
++}
++
++#[tokio::test(start_paused = true)]
++async fn retry_skips_the_backoff() {
++    let (client, mut opened) = client();
++    opened.recv().await.unwrap().exit(None);
++    state(&client, |s| matches!(s, State::Reconnecting { .. })).await;
++    let asked = Instant::now();
++    client.retry();
++    assert!(opened.recv().await.is_some());
++    assert_eq!(Instant::now(), asked);
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_call_made_while_reconnecting_waits_for_the_connection() {
++    let (client, remote, mut opened) = connected().await;
++    remote.exit(None);
++    state(&client, |s| matches!(s, State::Reconnecting { .. })).await;
++    let call = spawn_call(&client, Call::Echo("later".into()));
++    let mut remote = opened.recv().await.unwrap();
++    remote.hello().await;
++    assert_eq!(
++        remote.expect().await,
++        open(1, "call", &json!({"Echo": "later"}))
++    );
++    remote.greet().await;
++    remote.answer(1, &json!("later")).await;
++    assert_eq!(call.await.unwrap(), Ok("later".into()));
++}
++
++#[tokio::test(start_paused = true)]
++async fn a_silent_host_is_pinged_after_30_s_and_given_up_30_s_later() {
++    let (client, mut remote, _opened) = connected().await;
++    let start = Instant::now();
++    assert_eq!(remote.expect().await, open(1, "ping", &Value::Null));
++    assert_eq!(start.elapsed(), Duration::from_secs(30));
++    remote.send(Kind::End, 1, b"{}").await;
++    assert_eq!(remote.expect().await, open(3, "ping", &Value::Null));
++    assert_eq!(start.elapsed(), Duration::from_secs(60));
++    state(&client, |s| matches!(s, State::Reconnecting { .. })).await;
++    assert_eq!(start.elapsed(), Duration::from_secs(90));
++}
++
++#[tokio::test(start_paused = true)]
++async fn going_offline_fails_calls_and_keeps_subscriptions_for_the_retry() {
++    let (client, mut remote, mut opened) = connected().await;
++    let mut changes = client.subscribe(Watch::Forever).unwrap();
++    let hanging = spawn_call(&client, Call::Hang);
++    remote.expect().await;
++    remote.expect().await;
++    client.go_offline();
++    state(&client, |s| *s == State::Offline).await;
++    assert_eq!(hanging.await.unwrap(), Err(Error::LinkLost));
++    assert_eq!(
++        client.call(Call::Echo("hi".into())).await,
++        Err(Error::LinkLost)
++    );
++    assert!(
++        remote.read().await.is_none(),
++        "the host program's input stays open"
++    );
++
++    client.retry();
++    let mut remote = opened.recv().await.unwrap();
++    remote.hello().await;
++    assert_eq!(
++        remote.expect().await,
++        open(1, "subscribe", &json!("Forever"))
++    );
++    remote.greet().await;
++    assert_eq!(changes.next().await, Some(Ok(Update::Resubscribed)));
++}
++
++#[tokio::test(start_paused = true)]
++async fn closing_ends_the_host_programs_input_and_cancels_whats_left() {
++    let (client, mut remote, _opened) = connected().await;
++    let mut changes = client.subscribe(Watch::Forever).unwrap();
++    remote.expect().await;
++    let closing = tokio::spawn({
++        let client = client.clone();
++        async move { client.close().await }
++    });
++    assert!(remote.read().await.is_none());
++    remote.exit(Some(0));
++    closing.await.unwrap();
++    assert_eq!(*client.state().borrow(), State::Offline);
++    assert_eq!(changes.next().await, Some(Err(Error::Canceled)));
++    assert_eq!(changes.next().await, None);
++    assert_eq!(
++        client.call(Call::Echo("hi".into())).await,
++        Err(Error::Canceled)
++    );
++    assert!(matches!(
++        client.subscribe(Watch::Forever),
++        Err(Error::Canceled)
++    ));
++}
++
++#[tokio::test(start_paused = true)]
++async fn dropping_every_handle_ends_the_connection() {
++    let (client, mut remote, _opened) = connected().await;
++    let other = client.clone();
++    drop(client);
++    assert!(remote.quiet().await, "one handle is still there");
++    drop(other);
++    assert!(remote.read().await.is_none());
++}
++
++#[tokio::test]
++async fn a_protocol_whose_name_or_release_is_outside_the_pattern_is_refused() {
++    struct BadRelease;
++    impl Protocol for BadRelease {
++        const NAME: &'static str = "notes";
++        const VERSION: u32 = 1;
++        const RELEASE: &'static str = "1.4.0; rm -rf ~";
++        type Call = ();
++        type Reply = ();
++        type Subscribe = ();
++        type Event = ();
++    }
++    let (remotes, mut opened) = mpsc::unbounded_channel();
++    let refused =
++        Client::<BadRelease>::builder(Target::local("/unused")).connect_with(Fake { remotes });
++    assert!(matches!(refused, Err(Error::ProtocolMismatch { .. })));
++    assert!(opened.try_recv().is_err());
++}
+diff --git a/src/client/tests/over_local.rs b/src/client/tests/over_local.rs
+new file mode 100644
+index 0000000..ae761ac
+--- /dev/null
++++ b/src/client/tests/over_local.rs
+@@ -0,0 +1,163 @@
++//! The client and the real host program together, over [`Local`]: the host program is this test binary, run again
++//! as the process tests' `host_program`, installed where the start command looks for it.
++
++use std::fs;
++use std::os::unix::fs::PermissionsExt;
++
++use super::*;
++use crate::testing::TempDir;
++
++/// A home folder with the test host program installed in it.
++fn home_with_host_program() -> TempDir {
++    let home = TempDir::new("client");
++    let folder = home.path().join(".local/share/notes/corridor");
++    fs::create_dir_all(&folder).unwrap();
++    let exe = std::env::current_exe().unwrap();
++    let exe = exe.to_str().unwrap();
++    assert!(!exe.contains('\''), "the test binary's path has a quote");
++    let program = folder.join("notes-1.4.0");
++    fs::write(
++        &program,
++        format!(
++            "#!/bin/sh\nCORRIDOR_TEST_HOST=\"$1\" exec '{exe}' host::process::tests::host_program --exact --ignored --nocapture --test-threads=1\n"
++        ),
++    )
++    .unwrap();
++    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
++    home
++}
++
++fn quick() -> Timing {
++    Timing {
++        first_backoff: Duration::from_millis(20),
++        max_backoff: Duration::from_millis(100),
++        ..Timing::default()
++    }
++}
++
++fn connect<P: Protocol>(home: &TempDir) -> Client<P> {
++    Client::<P>::builder(Target::local(home.path()))
++        .timing(quick())
++        .connect()
++        .unwrap()
++}
++
++async fn wait_for<P: Protocol>(client: &Client<P>, wanted: impl Fn(&State) -> bool) -> State {
++    let waiting = async { client.state().wait_for(wanted).await.unwrap().clone() };
++    timeout(Duration::from_secs(20), waiting)
++        .await
++        .expect("the state didn't come")
++}
++
++#[tokio::test]
++async fn calls_subscriptions_and_bytes_reach_the_host_program_and_back() {
++    let home = home_with_host_program();
++    let client = connect::<Notes>(&home);
++    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
++    let State::Connected(host) = wait_for(&client, |s| matches!(s, State::Connected(_))).await
++    else {
++        unreachable!()
++    };
++    assert_eq!(
++        (host.release.as_str(), host.home.as_str()),
++        ("1.4.0", home.path().to_str().unwrap())
++    );
++
++    let error = client.call(Call::Fail).await.unwrap_err();
++    assert_eq!(
++        error,
++        Error::Remote(RemoteError::new("nope", "it failed").retryable())
++    );
++
++    let mut changes = client.subscribe(Watch::Count(3)).unwrap();
++    for n in 0..3 {
++        assert_eq!(changes.next().await, Some(Ok(Update::Event(n))));
++    }
++    assert_eq!(changes.next().await, None);
++
++    let len = 3 * WINDOW as usize + 7;
++    let mut data = Vec::new();
++    client
++        .bytes(Call::Bytes(len))
++        .unwrap()
++        .read_to_end(&mut data)
++        .await
++        .unwrap();
++    assert_eq!(data.len(), len);
++    assert!(
++        data.iter()
++            .enumerate()
++            .all(|(n, b)| usize::from(*b) == n % 251)
++    );
++
++    let started = Instant::now();
++    client.close().await;
++    assert!(
++        started.elapsed() < Duration::from_secs(5),
++        "the host program didn't exit"
++    );
++}
++
++#[tokio::test]
++async fn a_host_program_that_dies_loses_its_calls_and_resubscribes() {
++    let home = home_with_host_program();
++    let client = connect::<Notes>(&home);
++    let mut changes = client.subscribe(Watch::Forever).unwrap();
++    assert_eq!(changes.next().await, Some(Ok(Update::Event(0))));
++    let hanging = client.call(Call::Hang);
++    tokio::pin!(hanging);
++    assert!(
++        timeout(Duration::from_millis(50), &mut hanging)
++            .await
++            .is_err()
++    );
++    assert_eq!(client.call(Call::Exit).await, Err(Error::LinkLost));
++    assert_eq!(hanging.await, Err(Error::LinkLost));
++    assert_eq!(changes.next().await, Some(Ok(Update::Resubscribed)));
++    assert_eq!(changes.next().await, Some(Ok(Update::Event(0))));
++    assert!(matches!(*client.state().borrow(), State::Connected(_)));
++    assert_eq!(
++        client.call(Call::Echo("back".into())).await,
++        Ok("back".into())
++    );
++}
++
++/// The test protocol at a later `VERSION`, which the installed host program doesn't speak.
++struct NotesV4;
++
++impl Protocol for NotesV4 {
++    const NAME: &'static str = "notes";
++    const VERSION: u32 = 4;
++    const RELEASE: &'static str = "1.4.0";
++    type Call = Call;
++    type Reply = String;
++    type Subscribe = Watch;
++    type Event = u32;
++}
++
++#[tokio::test]
++async fn a_host_program_of_another_version_is_a_protocol_mismatch() {
++    let home = home_with_host_program();
++    let client = connect::<NotesV4>(&home);
++    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
++    assert_eq!(
++        failed,
++        State::Failed(Error::mismatch(
++            "the host program speaks wire 1 with notes 3; this client speaks wire 1 with notes 4"
++        ))
++    );
++}
++
++#[tokio::test]
++async fn a_missing_host_program_fails_as_not_installed() {
++    let home = TempDir::new("client");
++    let client = connect::<Notes>(&home);
++    assert!(matches!(
++        wait_for(&client, |s| matches!(s, State::Failed(_))).await,
++        State::Failed(Error::InstallFailed { .. })
++    ));
++    assert!(matches!(
++        client.call(Call::Echo("hi".into())).await,
++        Err(Error::InstallFailed { .. })
++    ));
++}
+diff --git a/src/host.rs b/src/host.rs
+index 6858536..4ebd7d3 100644
+--- a/src/host.rs
++++ b/src/host.rs
+@@ -9,7 +9,7 @@ mod prune;
+ mod serve;
+ mod sinks;
+ #[cfg(test)]
+-mod testing;
++pub(crate) mod testing;
+ 
+ use std::future::Future;
+ use std::process::ExitCode;
+@@ -80,7 +80,10 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
+ ///
+ /// # Examples
+ ///
+-/// ```no_run
++/// The host program of an imaginary notes app. (This example then runs itself as its host program, through a
++/// [`Client`](crate::Client) over [`Target::local`](crate::Target::local), to check its answer.)
++///
++/// ```rust,standalone_crate,ignore-windows
+ /// # use serde::{Deserialize, Serialize};
+ /// # pub struct NotesLink;
+ /// # impl corridor::Protocol for NotesLink {
+@@ -108,6 +111,20 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
+ /// }
+ ///
+ /// fn main() -> std::process::ExitCode {
++/// #   if std::env::args().nth(1).is_none() {
++/// #       let home = std::env::temp_dir().join(format!("notes-host-example-{}", std::process::id()));
++/// #       let folder = home.join(".local/share/notes/corridor");
++/// #       std::fs::create_dir_all(&folder).unwrap();
++/// #       std::os::unix::fs::symlink(std::env::current_exe().unwrap(), folder.join("notes-1.4.0")).unwrap();
++/// #       let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
++/// #       runtime.block_on(async {
++/// #           let remote = corridor::Client::<NotesLink>::builder(corridor::Target::local(&home)).connect().unwrap();
++/// #           assert_eq!(remote.call(Call::Notebooks).await.unwrap(), ["work", "home"]);
++/// #           remote.close().await;
++/// #       });
++/// #       std::fs::remove_dir_all(&home).unwrap();
++/// #       return std::process::ExitCode::SUCCESS;
++/// #   }
+ ///     corridor::host::run::<NotesLink, _>(Handler)
+ /// }
+ /// ```
+diff --git a/src/host/serve.rs b/src/host/serve.rs
+index 743503c..2ea2c87 100644
+--- a/src/host/serve.rs
++++ b/src/host/serve.rs
+@@ -285,6 +285,11 @@ impl<P: Protocol, H: Handle<P>> Streams<P, H> {
+                     Some(grants),
+                 )
+             }
++            StreamKind::Ping => {
++                self.acceptor.close(id);
++                self.send(Class::Interactive, end(id, None)).await;
++                return;
++            }
+         };
+         self.running.insert(
+             id,
+diff --git a/src/host/serve/tests.rs b/src/host/serve/tests.rs
+index 8e56940..d34a149 100644
+--- a/src/host/serve/tests.rs
++++ b/src/host/serve/tests.rs
+@@ -346,6 +346,20 @@ async fn the_65th_open_stream_is_reset_and_a_freed_slot_is_used_again() {
+     assert_eq!(client.expect().await, msg(2 * max + 3, "\"freed\""));
+ }
+ 
++#[tokio::test]
++async fn a_ping_is_ended_at_once_even_with_every_other_slot_taken() {
++    let mut client = Client::connect(Handler::default()).await;
++    let max = u32::try_from(MAX_OPEN).unwrap();
++    for n in 0..max - 1 {
++        client.open(2 * n + 1, "call", &json!("Hang"));
++    }
++    client.open(2 * max - 1, "ping", &Value::Null);
++    client.open(2 * max + 1, "ping", &Value::Null);
++    client.flush().await;
++    assert_eq!(client.expect().await, end_ok(2 * max - 1));
++    assert_eq!(client.expect().await, end_ok(2 * max + 1));
++}
++
+ #[tokio::test]
+ async fn a_finished_streams_slot_is_free_again() {
+     let mut client = Client::connect(Handler::default()).await;
+diff --git a/src/host/testing.rs b/src/host/testing.rs
+index f077beb..da664f5 100644
+--- a/src/host/testing.rs
++++ b/src/host/testing.rs
+@@ -30,6 +30,8 @@ pub(crate) enum Call {
+     Print,
+     Hang,
+     Bytes(usize),
++    /// Ends the host program's process, as a crash would. Only for a host program in a process of its own.
++    Exit,
+ }
+ 
+ #[derive(Debug, Serialize, Deserialize)]
+@@ -75,6 +77,7 @@ impl Handle<Notes> for Handler {
+                 Ok(String::new())
+             }
+             Call::Bytes(_) => Err(RemoteError::new("not_a_call", "ask for bytes")),
++            Call::Exit => std::process::exit(9),
+         }
+     }
+ 
+diff --git a/src/lib.rs b/src/lib.rs
+index f6961b3..6dbe5b7 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -5,12 +5,18 @@
+ //! connection per machine carrying many streams (calls, subscriptions, bytes), a host program the library installs
+ //! and versions on the remote, plain SSH and Tailscale routes, and reconnecting.
+ 
++mod client;
+ pub mod host;
+ mod names;
+ mod protocol;
+ mod remote_error;
++#[cfg(all(test, unix))]
++mod testing;
+ mod transport;
+ mod wire;
+ 
++pub use client::{
++    Builder, ByteStream, Client, Error, HostInfo, State, Subscription, Target, Update,
++};
+ pub use protocol::Protocol;
+ pub use remote_error::RemoteError;
+diff --git a/src/names.rs b/src/names.rs
+index 4c5af0c..ca921a4 100644
+--- a/src/names.rs
++++ b/src/names.rs
+@@ -1,14 +1,6 @@
+ //! Validated names: the strings that may go into a remote command or a file name (the design's §6.2), built only
+ //! through their check.
+ 
+-#![cfg_attr(
+-    not(test),
+-    expect(
+-        dead_code,
+-        reason = "the wire's HELLO and the install use them, from COR-4 and COR-8"
+-    )
+-)]
+-
+ use std::fmt;
+ 
+ use serde::{Deserialize, Serialize};
+@@ -60,6 +52,7 @@ impl Version {
+         check("version", value).map(|()| Self(value.to_owned()))
+     }
+ 
++    #[cfg(test)]
+     pub(crate) fn as_str(&self) -> &str {
+         &self.0
+     }
+diff --git a/src/testing.rs b/src/testing.rs
+new file mode 100644
+index 0000000..60ff0b7
+--- /dev/null
++++ b/src/testing.rs
+@@ -0,0 +1,31 @@
++//! Helpers for the crate's tests.
++
++use std::fs;
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicUsize, Ordering};
++
++/// A folder of its own under the system's temporary folder, deleted when dropped.
++pub(crate) struct TempDir(PathBuf);
++
++impl TempDir {
++    pub(crate) fn new(prefix: &str) -> Self {
++        static COUNT: AtomicUsize = AtomicUsize::new(0);
++        let path = std::env::temp_dir().join(format!(
++            "corridor-{prefix}-{}-{}",
++            std::process::id(),
++            COUNT.fetch_add(1, Ordering::SeqCst)
++        ));
++        fs::create_dir_all(&path).unwrap();
++        Self(path)
++    }
++
++    pub(crate) fn path(&self) -> &Path {
++        &self.0
++    }
++}
++
++impl Drop for TempDir {
++    fn drop(&mut self) {
++        let _ = fs::remove_dir_all(&self.0);
++    }
++}
+diff --git a/src/transport.rs b/src/transport.rs
+index fee946e..b5c2b52 100644
+--- a/src/transport.rs
++++ b/src/transport.rs
+@@ -1,11 +1,6 @@
+ //! The transport (the design's §4): one duplex byte stream to a command on the remote. The system's `ssh` is one
+ //! transport; [`local::Local`], with no SSH, is another.
+ 
+-#![cfg_attr(
+-    not(test),
+-    expect(dead_code, reason = "the client half opens transports, from COR-5")
+-)]
+-
+ pub(crate) mod local;
+ 
+ use std::future::Future;
+diff --git a/src/wire.rs b/src/wire.rs
+index 92f2529..3b0814d 100644
+--- a/src/wire.rs
++++ b/src/wire.rs
+@@ -1,14 +1,6 @@
+ //! The wire (the design's §5): the preamble, frames and their JSON payloads, streams, flow control, and the order
+ //! frames go out in.
+ 
+-#![cfg_attr(
+-    not(test),
+-    expect(
+-        dead_code,
+-        reason = "the host and client halves use the wire, from COR-4 and COR-5"
+-    )
+-)]
+-
+ pub(crate) mod flow;
+ pub(crate) mod frame;
+ pub(crate) mod io;
+diff --git a/src/wire/flow.rs b/src/wire/flow.rs
+index 59caa31..62038bb 100644
+--- a/src/wire/flow.rs
++++ b/src/wire/flow.rs
+@@ -29,6 +29,7 @@ impl SendCredit {
+         Self { available: WINDOW }
+     }
+ 
++    #[cfg(test)]
+     pub(crate) const fn available(&self) -> u32 {
+         self.available
+     }
+diff --git a/src/wire/messages.rs b/src/wire/messages.rs
+index 4ec147e..8c3224d 100644
+--- a/src/wire/messages.rs
++++ b/src/wire/messages.rs
+@@ -45,6 +45,8 @@ pub(crate) enum StreamKind {
+     Call,
+     Subscribe,
+     Bytes,
++    /// The client's keep-alive: the host ends it at once, with no handler.
++    Ping,
+ }
+ 
+ /// A stream's first frame: its kind and the app's request.
+@@ -108,7 +110,7 @@ mod tests {
+             host: None,
+             ..host_hello()
+         };
+-        let cases: [(Vec<u8>, &str); 6] = [
++        let cases: [(Vec<u8>, &str); 7] = [
+             (
+                 to_payload(&client_hello).unwrap(),
+                 r#"{"corridor":1,"app":{"name":"notes","version":3}}"#,
+@@ -133,6 +135,14 @@ mod tests {
+                 .unwrap(),
+                 r#"{"kind":"subscribe","body":null}"#,
+             ),
++            (
++                to_payload(&Open {
++                    kind: StreamKind::Ping,
++                    body: serde_json::Value::Null,
++                })
++                .unwrap(),
++                r#"{"kind":"ping","body":null}"#,
++            ),
+             (to_payload(&End::default()).unwrap(), "{}"),
+             (
+                 to_payload(&End {
+diff --git a/src/wire/streams.rs b/src/wire/streams.rs
+index e6e67d3..71c73ad 100644
+--- a/src/wire/streams.rs
++++ b/src/wire/streams.rs
+@@ -116,6 +116,7 @@ impl Acceptor {
+         Ok(())
+     }
+ 
++    #[cfg(test)]
+     pub(crate) fn is_open(&self, id: StreamId) -> bool {
+         self.open.contains(&id)
+     }
