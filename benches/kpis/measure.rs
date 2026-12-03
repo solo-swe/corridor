@@ -286,14 +286,17 @@ async fn bulk(transport: Transport, report: &mut Report) {
         "%",
         Target::None,
     ));
-    report.add(Row::new(
-        name,
-        "4 bulk",
-        "all of it: corridor, % of cat",
-        100.0 * cat.as_secs_f64() / corridor.as_secs_f64(),
-        "%",
-        Target::None,
-    ));
+    report.add(
+        Row::new(
+            name,
+            "4 bulk",
+            "all of it: corridor, % of cat",
+            100.0 * cat.as_secs_f64() / corridor.as_secs_f64(),
+            "%",
+            Target::AtLeast(70.0),
+        )
+        .gated(),
+    );
     report.add(
         Row::new(
             name,
