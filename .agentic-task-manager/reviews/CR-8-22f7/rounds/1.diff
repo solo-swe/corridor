@@ -1,0 +1,939 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 3c7012e..c11a6f0 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -30,5 +30,9 @@ tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+ [dev-dependencies]
+ tokio = { version = "1.54.1", features = ["macros", "rt", "test-util"] }
+ 
++[[test]]
++name = "scenarios"
++harness = false
++
+ [target."cfg(unix)".dependencies]
+ rustix = { version = "1.1.6", default-features = false, features = ["std", "stdio", "system"] }
+diff --git a/docs/design.md b/docs/design.md
+index 8c4fd82..a1ade4d 100644
+--- a/docs/design.md
++++ b/docs/design.md
+@@ -551,7 +551,9 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
+ - **The wire:** golden vectors, frame limits, flow control (a sender that exceeds its credit is reset), interactive
+   before bulk, the preamble behind 64 KiB of noise and past it. All in memory, over duplex pipes.
+ - **Host and client together** over the `Local` transport (no SSH), with a test protocol: calls, subscriptions,
+-  bytes, a handler error, a host that exits mid-stream (`LinkLost`, then `Resubscribed`), a version mismatch.
++  bytes, a handler error, a host that exits mid-stream (`LinkLost`, then `Resubscribed`), a version mismatch. The
++  scenario suite (`tests/scenarios.rs`) writes these once against the public API, with the limits and the connection
++  states, and runs each over every transport's fixture: `Local`, and `SystemSsh` in the SSH test job.
+ - **Installing**, over `Local` with a temporary home: missing, uploaded, checked, a wrong checksum refused, a cut
+   upload leaving only a `.part`, pruning to 3 versions.
+ - **Real SSH:** an OpenSSH server in a container (a pinned image, by digest), on Linux CI only. Covered: an unknown
+diff --git a/tests/scenarios.rs b/tests/scenarios.rs
+new file mode 100644
+index 0000000..9f39f01
+--- /dev/null
++++ b/tests/scenarios.rs
+@@ -0,0 +1,176 @@
++//! The client-host scenarios: a client and the host program together, each scenario run over every transport this
++//! machine has (`Local` now; the SSH test job adds the container's `SystemSsh`). Written once, against the public API
++//! only.
++//!
++//! This binary is also the scenarios' host program: started as `<binary> corridor`, it serves the suite's protocol.
++//! So it has its own `main` rather than libtest's: `cargo test --test scenarios [filter]` runs the scenarios whose
++//! name contains `filter`.
++//!
++//! The scenarios:
++//!
++//! - **Happy paths:** a call; 200 calls at once; a subscription with its events; a bytes stream of several windows; a
++//!   first call pipelined behind the HELLO; `close` ending the host program.
++//! - **Failures:** a handler error (`Remote`); the host killed mid-call (`LinkLost`) and mid-subscription
++//!   (`Resubscribed`); another protocol version, and another app's name (`ProtocolMismatch`); no host program (exit
++//!   65, `InstallFailed`); the preamble behind a 60 KiB banner, and lost behind 70 KiB (`ProtocolMismatch`); a call
++//!   canceled by dropping it, the connection kept.
++//! - **Limits:** a request of 4 MiB and one byte more (`TooLarge`); a reply of 4 MiB and one byte more; 64 open streams
++//!   and the 65th waiting for a slot; a slow reader holding the host to one window; a call answered while a download
++//!   runs.
++//! - **Connection states:** connecting then connected; a lost link reconnecting after the first backoff; offline and
++//!   back; failed, then retried once the user acted; closed for good.
++
++#[cfg(unix)]
++#[path = "scenarios/failures.rs"]
++mod failures;
++#[cfg(unix)]
++#[path = "scenarios/fixture.rs"]
++mod fixture;
++#[cfg(unix)]
++#[path = "scenarios/happy.rs"]
++mod happy;
++#[cfg(unix)]
++#[path = "scenarios/limits.rs"]
++mod limits;
++#[cfg(unix)]
++#[path = "scenarios/protocol.rs"]
++mod protocol;
++#[cfg(unix)]
++#[path = "scenarios/states.rs"]
++mod states;
++
++use std::process::ExitCode;
++
++#[cfg(unix)]
++fn main() -> ExitCode {
++    if std::env::args().nth(1).as_deref() == Some("corridor") {
++        return corridor::host::run::<protocol::Notes, _>(protocol::Handler::default());
++    }
++    runner::run(scenarios())
++}
++
++/// `Local` needs a POSIX `sh`, and the SSH fixture a Linux container: nothing runs on Windows yet.
++#[cfg(not(unix))]
++fn main() -> ExitCode {
++    println!("the scenarios need a POSIX sh: none run on this platform");
++    ExitCode::SUCCESS
++}
++
++#[cfg(unix)]
++macro_rules! scenarios {
++    ($($module:ident :: $name:ident),* $(,)?) => {
++        vec![$(
++            runner::Scenario {
++                name: concat!(stringify!($module), "::", stringify!($name)),
++                run: |transport| Box::pin($module::$name(transport)),
++            }
++        ),*]
++    };
++}
++
++#[cfg(unix)]
++fn scenarios() -> Vec<runner::Scenario> {
++    scenarios![
++        happy::a_call,
++        happy::many_concurrent_calls,
++        happy::a_subscription_with_events,
++        happy::a_bytes_stream_of_several_windows,
++        happy::a_pipelined_first_call,
++        happy::close_ends_the_host_program,
++        failures::a_handler_error,
++        failures::a_host_killed_mid_call_and_mid_subscription,
++        failures::a_version_mismatch,
++        failures::a_name_mismatch,
++        failures::a_missing_host_program,
++        failures::the_preamble_behind_a_banner,
++        failures::the_preamble_lost_behind_too_much_noise,
++        failures::a_call_canceled_by_dropping_it,
++        limits::a_request_of_4_mib_and_one_byte_more,
++        limits::a_reply_of_4_mib_and_one_byte_more,
++        limits::sixty_four_open_streams_and_the_65th,
++        limits::a_slow_reader_holds_back_a_bytes_stream,
++        limits::a_call_answered_while_a_download_runs,
++        states::connecting_then_connected,
++        states::a_lost_link_reconnects_after_the_first_backoff,
++        states::offline_and_back,
++        states::failed_then_retried_once_the_user_acted,
++        states::closed_is_offline_for_good,
++    ]
++}
++
++#[cfg(unix)]
++mod runner {
++    //! Runs each scenario over each transport, one at a time, each in a runtime and a thread of its own.
++
++    use std::future::Future;
++    use std::pin::Pin;
++    use std::process::ExitCode;
++    use std::time::{Duration, Instant};
++
++    use crate::fixture::Transport;
++
++    /// How long a scenario may take.
++    const LIMIT: Duration = Duration::from_secs(60);
++
++    pub struct Scenario {
++        pub name: &'static str,
++        pub run: fn(Transport) -> Pin<Box<dyn Future<Output = ()>>>,
++    }
++
++    pub fn run(scenarios: Vec<Scenario>) -> ExitCode {
++        let filter: Option<String> = std::env::args().skip(1).find(|arg| !arg.starts_with('-'));
++        let chosen: Vec<Scenario> = scenarios
++            .into_iter()
++            .filter(|s| filter.as_ref().is_none_or(|f| s.name.contains(f.as_str())))
++            .collect();
++        let transports = Transport::available();
++        println!(
++            "\nrunning {} scenarios over {} transport(s)",
++            chosen.len(),
++            transports.len()
++        );
++        let mut failed = Vec::new();
++        let started = Instant::now();
++        for scenario in &chosen {
++            for &transport in &transports {
++                let label = format!("{} [{}]", scenario.name, transport.name());
++                let run = scenario.run;
++                let outcome = std::thread::spawn(move || {
++                    tokio::runtime::Builder::new_current_thread()
++                        .enable_all()
++                        .build()
++                        .unwrap()
++                        .block_on(async { tokio::time::timeout(LIMIT, run(transport)).await })
++                })
++                .join();
++                match outcome {
++                    Ok(Ok(())) => println!("scenario {label} ... ok"),
++                    Ok(Err(_)) => {
++                        println!("scenario {label} ... FAILED (over {LIMIT:?})");
++                        failed.push(label);
++                    }
++                    Err(_) => {
++                        println!("scenario {label} ... FAILED");
++                        failed.push(label);
++                    }
++                }
++            }
++        }
++        let runs = chosen.len() * transports.len();
++        println!(
++            "\nscenario result: {}. {} passed; {} failed; finished in {:.2}s\n",
++            if failed.is_empty() { "ok" } else { "FAILED" },
++            runs - failed.len(),
++            failed.len(),
++            started.elapsed().as_secs_f64()
++        );
++        if failed.is_empty() {
++            ExitCode::SUCCESS
++        } else {
++            for label in failed {
++                println!("    {label}");
++            }
++            ExitCode::FAILURE
++        }
++    }
++}
+diff --git a/tests/scenarios/failures.rs b/tests/scenarios/failures.rs
+new file mode 100644
+index 0000000..9830b1b
+--- /dev/null
++++ b/tests/scenarios/failures.rs
+@@ -0,0 +1,113 @@
++//! Failures: the handler's, the host program's, the protocol's, and the app's own cancels.
++
++use std::time::Duration;
++
++use corridor::{Error, RemoteError, State, Update};
++use tokio::time::timeout;
++
++use crate::fixture::{Fixture, Remote, Transport, wait_for};
++use crate::protocol::{Call, Jots, Notes, NotesV2, Watch};
++
++pub async fn a_handler_error(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    let error = client.call(Call::Fail).await.unwrap_err();
++    assert_eq!(
++        error,
++        Error::Remote(RemoteError::new("nope", "it failed").retryable())
++    );
++    assert!(error.is_retryable());
++}
++
++pub async fn a_host_killed_mid_call_and_mid_subscription(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    let mut events = client.subscribe(Watch::Forever).unwrap();
++    assert_eq!(events.next().await, Some(Ok(Update::Event(0))));
++    let hanging = client.call(Call::Hang);
++    tokio::pin!(hanging);
++    assert!(
++        timeout(Duration::from_millis(100), &mut hanging)
++            .await
++            .is_err()
++    );
++
++    assert_eq!(client.call(Call::Exit).await, Err(Error::LinkLost));
++    assert_eq!(hanging.await, Err(Error::LinkLost));
++    assert_eq!(events.next().await, Some(Ok(Update::Resubscribed)));
++    assert_eq!(events.next().await, Some(Ok(Update::Event(0))));
++    assert_eq!(
++        client.call(Call::Echo("back".into())).await,
++        Ok("back".into())
++    );
++}
++
++pub async fn a_version_mismatch(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<NotesV2>();
++    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
++    assert!(
++        matches!(&failed, State::Failed(Error::ProtocolMismatch { reason }) if reason.contains("notes 2")),
++        "{failed:?}"
++    );
++    assert!(matches!(
++        client.call(Call::Echo("hi".into())).await,
++        Err(Error::ProtocolMismatch { .. })
++    ));
++}
++
++pub async fn a_name_mismatch(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::InstalledAs("jots"));
++    let client = fixture.client::<Jots>();
++    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
++    assert!(
++        matches!(&failed, State::Failed(Error::ProtocolMismatch { reason }) if reason.contains("notes")),
++        "{failed:?}"
++    );
++}
++
++pub async fn a_missing_host_program(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Missing);
++    let client = fixture.client::<Notes>();
++    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
++    assert!(
++        matches!(failed, State::Failed(Error::InstallFailed { .. })),
++        "{failed:?}"
++    );
++}
++
++pub async fn the_preamble_behind_a_banner(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Noisy(60 * 1024));
++    let client = fixture.client::<Notes>();
++    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
++}
++
++pub async fn the_preamble_lost_behind_too_much_noise(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Noisy(70 * 1024));
++    let client = fixture.client::<Notes>();
++    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
++    assert!(
++        matches!(failed, State::Failed(Error::ProtocolMismatch { .. })),
++        "{failed:?}"
++    );
++}
++
++pub async fn a_call_canceled_by_dropping_it(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    let pid = client.call(Call::Pid).await.unwrap();
++    assert!(
++        timeout(Duration::from_millis(200), client.call(Call::Hang))
++            .await
++            .is_err()
++    );
++    assert_eq!(
++        client.call(Call::Echo("still".into())).await,
++        Ok("still".into())
++    );
++    assert_eq!(
++        client.call(Call::Pid).await.unwrap(),
++        pid,
++        "the same connection"
++    );
++}
+diff --git a/tests/scenarios/fixture.rs b/tests/scenarios/fixture.rs
+new file mode 100644
+index 0000000..41eb30c
+--- /dev/null
++++ b/tests/scenarios/fixture.rs
+@@ -0,0 +1,145 @@
++//! Fixtures: a remote with the suite's host program, reached by one transport, giving clients connected to it. The
++//! host program is this test binary, which serves when started as `<binary> corridor`.
++
++use std::fs;
++use std::os::unix::fs::PermissionsExt;
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::Duration;
++
++use corridor::{Client, Protocol, State, Target};
++use tokio::time::timeout;
++
++/// The transports a scenario runs over.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Transport {
++    /// This machine, with no SSH.
++    Local,
++}
++
++impl Transport {
++    /// Those this machine can run.
++    pub fn available() -> Vec<Self> {
++        vec![Self::Local]
++    }
++
++    pub fn name(self) -> &'static str {
++        match self {
++            Self::Local => "local",
++        }
++    }
++}
++
++/// What the remote has when the scenario starts.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Remote {
++    /// The host program, installed for `notes`.
++    Installed,
++    /// No host program.
++    Missing,
++    /// The host program, printing this many bytes before it starts, as a login banner would.
++    Noisy(usize),
++    /// The host program installed under another app's name.
++    InstalledAs(&'static str),
++}
++
++/// A remote reached over one transport.
++pub struct Fixture {
++    transport: Transport,
++    home: TempDir,
++}
++
++impl Fixture {
++    pub fn new(transport: Transport, remote: Remote) -> Self {
++        let fixture = Self {
++            transport,
++            home: TempDir::new(),
++        };
++        match remote {
++            Remote::Installed => fixture.install("notes", ""),
++            Remote::Missing => {}
++            Remote::Noisy(bytes) => {
++                fixture.install(
++                    "notes",
++                    &format!("head -c {bytes} /dev/zero | tr '\\0' x\n"),
++                );
++            }
++            Remote::InstalledAs(name) => fixture.install(name, ""),
++        }
++        fixture
++    }
++
++    /// Installs the host program for the app `name` at release 1.4.0, running `prelude` first.
++    pub fn install(&self, name: &str, prelude: &str) {
++        let folder = self
++            .home
++            .path()
++            .join(format!(".local/share/{name}/corridor"));
++        fs::create_dir_all(&folder).unwrap();
++        let exe = std::env::current_exe().unwrap();
++        let exe = exe.to_str().unwrap();
++        assert!(!exe.contains('\''), "the test binary's path has a quote");
++        let program = folder.join(format!("{name}-1.4.0"));
++        fs::write(
++            &program,
++            format!("#!/bin/sh\n{prelude}exec '{exe}' \"$@\"\n"),
++        )
++        .unwrap();
++        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
++    }
++
++    fn target(&self) -> Target {
++        match self.transport {
++            Transport::Local => Target::local(self.home.path()),
++        }
++    }
++
++    /// A client of protocol `P`, connecting.
++    pub fn client<P: Protocol>(&self) -> Client<P> {
++        Client::<P>::builder(self.target()).connect().unwrap()
++    }
++}
++
++/// Waits up to 20 s for the client's state to satisfy `wanted`, and gives it.
++pub async fn wait_for<P: Protocol>(client: &Client<P>, wanted: impl Fn(&State) -> bool) -> State {
++    let mut state = client.state();
++    let waiting = async { state.wait_for(wanted).await.unwrap().clone() };
++    timeout(Duration::from_secs(20), waiting)
++        .await
++        .expect("the state didn't come")
++}
++
++/// Whether the process `pid` is still running.
++pub fn running(pid: &str) -> bool {
++    std::process::Command::new("kill")
++        .args(["-0", pid])
++        .stderr(std::process::Stdio::null())
++        .status()
++        .is_ok_and(|status| status.success())
++}
++
++/// A folder of its own under the system's temporary folder, deleted when dropped.
++struct TempDir(PathBuf);
++
++impl TempDir {
++    fn new() -> Self {
++        static COUNT: AtomicUsize = AtomicUsize::new(0);
++        let path = std::env::temp_dir().join(format!(
++            "corridor-scenario-{}-{}",
++            std::process::id(),
++            COUNT.fetch_add(1, Ordering::SeqCst)
++        ));
++        fs::create_dir_all(&path).unwrap();
++        Self(path)
++    }
++
++    fn path(&self) -> &Path {
++        &self.0
++    }
++}
++
++impl Drop for TempDir {
++    fn drop(&mut self) {
++        let _ = fs::remove_dir_all(&self.0);
++    }
++}
+diff --git a/tests/scenarios/happy.rs b/tests/scenarios/happy.rs
+new file mode 100644
+index 0000000..a3dce36
+--- /dev/null
++++ b/tests/scenarios/happy.rs
+@@ -0,0 +1,86 @@
++//! Happy paths.
++
++use corridor::{State, Update};
++use tokio::io::AsyncReadExt;
++use tokio::task::JoinSet;
++
++use crate::fixture::{Fixture, Remote, Transport, running, wait_for};
++use crate::protocol::{Call, Notes, WINDOW, Watch, pattern};
++
++pub async fn a_call(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
++    let State::Connected(host) = wait_for(&client, |s| matches!(s, State::Connected(_))).await
++    else {
++        unreachable!()
++    };
++    assert_eq!(host.release, "1.4.0");
++}
++
++pub async fn many_concurrent_calls(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    let mut calls = JoinSet::new();
++    for n in 0..200 {
++        let client = client.clone();
++        calls.spawn(async move { (n, client.call(Call::Echo(n.to_string())).await) });
++    }
++    let mut answered = 0;
++    while let Some(done) = calls.join_next().await {
++        let (n, reply) = done.unwrap();
++        assert_eq!(reply, Ok(n.to_string()));
++        answered += 1;
++    }
++    assert_eq!(answered, 200);
++}
++
++pub async fn a_subscription_with_events(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    let mut events = client.subscribe(Watch::Count(5)).unwrap();
++    for n in 0..5 {
++        assert_eq!(events.next().await, Some(Ok(Update::Event(n))));
++    }
++    assert_eq!(events.next().await, None);
++}
++
++pub async fn a_bytes_stream_of_several_windows(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    let len = 3 * WINDOW + 12_345;
++    let mut data = Vec::new();
++    client
++        .bytes(Call::Bytes(len))
++        .unwrap()
++        .read_to_end(&mut data)
++        .await
++        .unwrap();
++    assert!(data == pattern(len), "the bytes came back changed");
++}
++
++pub async fn a_pipelined_first_call(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    assert_eq!(*client.state().borrow(), State::Connecting);
++    assert_eq!(
++        client.call(Call::Echo("first".into())).await,
++        Ok("first".into())
++    );
++}
++
++pub async fn close_ends_the_host_program(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    let pid = client.call(Call::Pid).await.unwrap();
++    assert!(running(&pid));
++    client.close().await;
++    assert_eq!(*client.state().borrow(), State::Offline);
++    for _ in 0..50 {
++        if !running(&pid) {
++            return;
++        }
++        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
++    }
++    panic!("the host program {pid} still runs after close");
++}
+diff --git a/tests/scenarios/limits.rs b/tests/scenarios/limits.rs
+new file mode 100644
+index 0000000..74e390d
+--- /dev/null
++++ b/tests/scenarios/limits.rs
+@@ -0,0 +1,125 @@
++//! Limits: the message size, the open streams, and flow control.
++
++use std::time::{Duration, Instant};
++
++use corridor::Error;
++use tokio::io::AsyncReadExt;
++use tokio::task::JoinSet;
++use tokio::time::timeout;
++
++use crate::fixture::{Fixture, Remote, Transport};
++use crate::protocol::{Call, MAX_MSG, Notes, WINDOW, pattern};
++
++/// The longest text an `Echo` request can carry: 4 MiB less its envelope.
++fn longest_echo() -> usize {
++    let envelope = serde_json::to_vec(&serde_json::json!({
++        "kind": "call",
++        "body": Call::Echo(String::new()),
++    }))
++    .unwrap();
++    MAX_MSG - envelope.len()
++}
++
++pub async fn a_request_of_4_mib_and_one_byte_more(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    let longest = "x".repeat(longest_echo());
++    assert_eq!(
++        client
++            .call(Call::Echo(longest.clone()))
++            .await
++            .map(|r| r.len()),
++        Ok(longest.len())
++    );
++    assert_eq!(
++        client.call(Call::Echo(longest + "x")).await,
++        Err(Error::TooLarge)
++    );
++}
++
++pub async fn a_reply_of_4_mib_and_one_byte_more(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    // A reply is a JSON string: its text and two quotes.
++    assert_eq!(
++        client.call(Call::Big(MAX_MSG - 2)).await.map(|r| r.len()),
++        Ok(MAX_MSG - 2)
++    );
++    assert_eq!(
++        client.call(Call::Big(MAX_MSG - 1)).await,
++        Err(Error::TooLarge)
++    );
++    assert_eq!(
++        client.call(Call::Echo("after".into())).await,
++        Ok("after".into())
++    );
++}
++
++pub async fn sixty_four_open_streams_and_the_65th(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    client.call(Call::Pid).await.unwrap();
++    let mut hanging = JoinSet::new();
++    let handles: Vec<_> = (0..64)
++        .map(|_| {
++            let client = client.clone();
++            hanging.spawn(async move { client.call(Call::Hang).await })
++        })
++        .collect();
++    tokio::time::sleep(Duration::from_millis(300)).await;
++    let waiting = client.call(Call::Echo("65th".into()));
++    tokio::pin!(waiting);
++    assert!(
++        timeout(Duration::from_millis(300), &mut waiting)
++            .await
++            .is_err(),
++        "the 65th waits for a slot"
++    );
++    handles[0].abort();
++    assert_eq!(
++        timeout(Duration::from_secs(10), waiting).await,
++        Ok(Ok("65th".into())),
++        "dropping one call frees its slot"
++    );
++    assert_eq!(hanging.len(), 64, "the other 63 still hang");
++    hanging.abort_all();
++}
++
++pub async fn a_slow_reader_holds_back_a_bytes_stream(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    let len = 8 * WINDOW;
++    let mut stream = client.bytes(Call::Bytes(len)).unwrap();
++    tokio::time::sleep(Duration::from_millis(500)).await;
++    let written: usize = client.call(Call::Written).await.unwrap().parse().unwrap();
++    assert!(
++        written > 0 && written <= WINDOW,
++        "the host wrote {written} bytes with nothing read"
++    );
++    let mut data = Vec::new();
++    stream.read_to_end(&mut data).await.unwrap();
++    assert!(data == pattern(len), "the bytes came back changed");
++}
++
++pub async fn a_call_answered_while_a_download_runs(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    let len = 32 * WINDOW;
++    let mut stream = client.bytes(Call::Bytes(len)).unwrap();
++    let reading = tokio::spawn(async move {
++        let mut data = Vec::new();
++        stream.read_to_end(&mut data).await.map(|_| data.len())
++    });
++    tokio::time::sleep(Duration::from_millis(50)).await;
++    let started = Instant::now();
++    assert_eq!(
++        client.call(Call::Echo("quick".into())).await,
++        Ok("quick".into())
++    );
++    assert!(
++        started.elapsed() < Duration::from_secs(2),
++        "a call waited {:?} behind the download",
++        started.elapsed()
++    );
++    assert_eq!(reading.await.unwrap().unwrap(), len);
++}
+diff --git a/tests/scenarios/protocol.rs b/tests/scenarios/protocol.rs
+new file mode 100644
+index 0000000..4a5a920
+--- /dev/null
++++ b/tests/scenarios/protocol.rs
+@@ -0,0 +1,143 @@
++//! The suite's protocol and its handler: the host program the scenarios talk to.
++
++use std::sync::Arc;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::Duration;
++
++use corridor::host::{ByteSink, Ctx, EventSink, Handle};
++use corridor::{Protocol, RemoteError};
++use serde::{Deserialize, Serialize};
++
++/// A message's largest payload on the wire.
++pub const MAX_MSG: usize = 4 * 1024 * 1024;
++
++/// A bytes stream's flow-control window.
++pub const WINDOW: usize = 1024 * 1024;
++
++pub struct Notes;
++
++impl Protocol for Notes {
++    const NAME: &'static str = "notes";
++    const VERSION: u32 = 1;
++    const RELEASE: &'static str = "1.4.0";
++    type Call = Call;
++    type Reply = String;
++    type Subscribe = Watch;
++    type Event = u32;
++}
++
++/// The same app at a later protocol version.
++pub struct NotesV2;
++
++impl Protocol for NotesV2 {
++    const NAME: &'static str = "notes";
++    const VERSION: u32 = 2;
++    const RELEASE: &'static str = "1.4.0";
++    type Call = Call;
++    type Reply = String;
++    type Subscribe = Watch;
++    type Event = u32;
++}
++
++/// Another app, whose host program is found where `notes` is installed under its name.
++pub struct Jots;
++
++impl Protocol for Jots {
++    const NAME: &'static str = "jots";
++    const VERSION: u32 = 1;
++    const RELEASE: &'static str = "1.4.0";
++    type Call = Call;
++    type Reply = String;
++    type Subscribe = Watch;
++    type Event = u32;
++}
++
++#[derive(Debug, Serialize, Deserialize)]
++pub enum Call {
++    Echo(String),
++    Fail,
++    /// A reply of this many `x`.
++    Big(usize),
++    /// Answers after this many milliseconds.
++    Sleep(u64),
++    Hang,
++    /// Ends the host program's process, as a crash would.
++    Exit,
++    /// The host program's process ID.
++    Pid,
++    /// How many bytes the bytes streams have written so far.
++    Written,
++    Bytes(usize),
++}
++
++#[derive(Debug, Serialize, Deserialize)]
++pub enum Watch {
++    Count(u32),
++    Forever,
++}
++
++/// The bytes of a bytes stream of `len`: `n % 251` at each offset `n`.
++pub fn pattern(len: usize) -> Vec<u8> {
++    (0..len)
++        .map(|n| u8::try_from(n % 251).expect("below 251"))
++        .collect()
++}
++
++#[derive(Default)]
++pub struct Handler {
++    written: Arc<AtomicUsize>,
++}
++
++fn send_error(error: corridor::host::SendError) -> RemoteError {
++    RemoteError::new("send", error.to_string())
++}
++
++impl Handle<Notes> for Handler {
++    async fn call(&self, call: Call, _ctx: &Ctx) -> Result<String, RemoteError> {
++        match call {
++            Call::Echo(text) => Ok(text),
++            Call::Fail => Err(RemoteError::new("nope", "it failed").retryable()),
++            Call::Big(len) => Ok("x".repeat(len)),
++            Call::Sleep(ms) => {
++                tokio::time::sleep(Duration::from_millis(ms)).await;
++                Ok("slept".into())
++            }
++            Call::Hang => std::future::pending().await,
++            Call::Exit => std::process::exit(9),
++            Call::Pid => Ok(std::process::id().to_string()),
++            Call::Written => Ok(self.written.load(Ordering::SeqCst).to_string()),
++            Call::Bytes(_) => Err(RemoteError::new("not_a_call", "ask for bytes")),
++        }
++    }
++
++    async fn subscribe(
++        &self,
++        watch: Watch,
++        events: EventSink<u32>,
++        _ctx: &Ctx,
++    ) -> Result<(), RemoteError> {
++        match watch {
++            Watch::Count(n) => {
++                for event in 0..n {
++                    events.send(event).await.map_err(send_error)?;
++                }
++                Ok(())
++            }
++            Watch::Forever => {
++                events.send(0).await.map_err(send_error)?;
++                std::future::pending().await
++            }
++        }
++    }
++
++    async fn bytes(&self, call: Call, mut out: ByteSink, _ctx: &Ctx) -> Result<(), RemoteError> {
++        let Call::Bytes(len) = call else {
++            return Err(RemoteError::new("not_bytes", "ask for Bytes"));
++        };
++        for chunk in pattern(len).chunks(64 * 1024) {
++            out.write(chunk).await.map_err(send_error)?;
++            self.written.fetch_add(chunk.len(), Ordering::SeqCst);
++        }
++        Ok(())
++    }
++}
+diff --git a/tests/scenarios/states.rs b/tests/scenarios/states.rs
+new file mode 100644
+index 0000000..b26c82b
+--- /dev/null
++++ b/tests/scenarios/states.rs
+@@ -0,0 +1,80 @@
++//! Connection states: each transition a fixture can drive. The backoff's timing on a paused clock is the client's
++//! unit tests' (`src/client/tests.rs`): a real host program runs on the real clock.
++
++use std::time::Duration;
++
++use corridor::{Error, State};
++use tokio::time::Instant;
++
++use crate::fixture::{Fixture, Remote, Transport, wait_for};
++use crate::protocol::{Call, Notes};
++
++pub async fn connecting_then_connected(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    assert_eq!(*client.state().borrow(), State::Connecting);
++    wait_for(&client, |s| matches!(s, State::Connected(_))).await;
++}
++
++pub async fn a_lost_link_reconnects_after_the_first_backoff(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    client.call(Call::Pid).await.unwrap();
++    let lost = Instant::now();
++    assert_eq!(client.call(Call::Exit).await, Err(Error::LinkLost));
++    let State::Reconnecting { attempt, at } =
++        wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await
++    else {
++        unreachable!()
++    };
++    assert_eq!(attempt, 1);
++    let wait = at.duration_since(lost);
++    assert!(
++        wait >= Duration::from_millis(400) && wait <= Duration::from_millis(1100),
++        "the first wait was {wait:?}"
++    );
++    wait_for(&client, |s| matches!(s, State::Connected(_))).await;
++}
++
++pub async fn offline_and_back(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    client.call(Call::Pid).await.unwrap();
++    client.go_offline();
++    wait_for(&client, |s| *s == State::Offline).await;
++    assert_eq!(
++        client.call(Call::Echo("hi".into())).await,
++        Err(Error::LinkLost)
++    );
++    client.retry();
++    assert_eq!(
++        client.call(Call::Echo("back".into())).await,
++        Ok("back".into()),
++        "a call right after retry waits for the connection"
++    );
++}
++
++pub async fn failed_then_retried_once_the_user_acted(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Missing);
++    let client = fixture.client::<Notes>();
++    wait_for(&client, |s| matches!(s, State::Failed(_))).await;
++    fixture.install("notes", "");
++    client.retry();
++    wait_for(&client, |s| matches!(s, State::Connected(_))).await;
++    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
++}
++
++pub async fn closed_is_offline_for_good(transport: Transport) {
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    client.call(Call::Pid).await.unwrap();
++    client.close().await;
++    assert_eq!(*client.state().borrow(), State::Offline);
++    assert_eq!(
++        client.call(Call::Echo("hi".into())).await,
++        Err(Error::Canceled)
++    );
++    client.retry();
++    tokio::time::sleep(Duration::from_millis(200)).await;
++    assert_eq!(*client.state().borrow(), State::Offline);
++}

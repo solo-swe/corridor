@@ -1,0 +1,57 @@
+{
+  "number": 1,
+  "kind": {
+    "kind": "range",
+    "base": "7c3831e981cd9d42e480d05b578b25d3b08e4d55",
+    "head": "e3fc8a2face9feb618619280f27cbb42688cc352"
+  },
+  "files": [
+    {
+      "path": "Cargo.toml",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "docs/design.md",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/failures.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/fixture.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/happy.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/limits.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/protocol.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/states.rs",
+      "status": "added",
+      "binary": false
+    }
+  ],
+  "by": "claude:3d78b292",
+  "at": "2026-12-03T05:04:37Z"
+}
