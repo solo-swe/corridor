@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 21,
+    "next_number": 23,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -1113,7 +1113,7 @@
       "description": "A bytes stream runs at 68–76% of `cat` streaming the same bytes over `Local` ([ADR 0001](docs/adr/0001-kpis.md), KPI 4), under its 80% target. The KPI benchmark (`benches/kpis.rs`) reports the miss as known, citing this task, and doesn't fail `--check` on it.\n\n## Change\n- Profile the bytes path on both sides: the bridge's `ByteSink` writes and frame encoding, the outgoing queue, `CREDIT` round trips, and the client's reader with its copies into the app's buffer.\n- Fix what costs the most, without changing the wire (or changing it as a versioned wire change, with the user's agreement).\n- Once the share is over 80% in three runs, remove the known miss from `benches/kpis/measure.rs`, so CI gates on it.\n\n## Tests\nThe scenario suite and the unit tests still pass; `cargo bench --bench kpis -- --check` passes with the gate enforced.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a237a3-87a0-7533-8ac9-bb2fc96e4a1e"
       ],
@@ -1122,7 +1122,7 @@
         "benches/kpis/measure.rs"
       ],
       "created_at": "2026-12-03T06:54:59Z",
-      "updated_at": "2026-12-03T06:54:59Z",
+      "updated_at": "2026-12-03T07:26:07Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1132,7 +1132,9 @@
         }
       ],
       "sprint": "Corridor on SSH",
-      "number": 19
+      "number": 19,
+      "started_at": "2026-12-03T07:26:07Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23aaf-5906-71f0-8376-efcdbe277e12",
@@ -1142,14 +1144,14 @@
       "description": "proptest is a dev dependency (added with COR-13), and the Rust guide asks for property tests where the code is algebraic. The wire is: what it encodes, it decodes back.\n\n## Change\n- The guide's Tests section: property tests with proptest for algebraic code (the wire's encoding, the preamble search).\n- Properties for `src/wire/`: any frame within the limits encodes and decodes back to itself, whatever the read sizes it arrives in; any frame past a limit is refused from its header alone; the preamble is found behind any noise up to 64 KiB, and refused past it; the flow-control window never goes negative and gives credit back as the design's §5 says.\n- Next to the unit tests they extend (`src/wire/<module>/tests.rs`), with the default case count, and fixed regressions kept in `proptest-regressions/`.\n\n## Tests\nThese are the tests; `cargo test` stays under a few seconds more.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/wire/",
         "docs/guides/rust.md"
       ],
       "created_at": "2026-12-03T06:54:59Z",
-      "updated_at": "2026-12-03T07:25:46Z",
+      "updated_at": "2026-12-03T07:30:34Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1162,7 +1164,105 @@
       "number": 20,
       "started_at": "2026-12-03T07:23:25Z",
       "started_by": "claude:3d78b292",
-      "commit": "0cb9458d1024c7edbd875fb1a2de6969773ab562"
+      "commit": "0cb9458d1024c7edbd875fb1a2de6969773ab562",
+      "code_reviews": [
+        {
+          "id": "01a23acb-d6df-766f-945e-8c37337d8800",
+          "ref": "CR-13"
+        }
+      ],
+      "review_requested_at": "2026-12-03T07:26:07Z",
+      "notes": [
+        {
+          "at": "2026-12-03T07:26:07Z",
+          "kind": "review",
+          "text": "CR-13: Property tests of the wire with proptest",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T07:30:03Z",
+          "kind": "note",
+          "text": "Approved: in CR-13 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T07:30:34Z",
+          "kind": "outcome",
+          "text": "Approved in CR-13: proptest properties for frames, the preamble and flow control; the guide’s property-test rule.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-03T07:26:07Z",
+          "to": "2026-12-03T07:30:03Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-03T07:30:34Z",
+      "completed_by": "claude:3d78b292"
+    },
+    {
+      "id": "01a23ace-a2f6-7062-88ea-c39ed5787333",
+      "name": "Example: chat, one binary as client and bridge",
+      "type": "docs",
+      "priority": "P2",
+      "labels": [
+        "examples"
+      ],
+      "description": "A small chat app in `examples/chat/` that shows a call, a subscription and the bridge relaying to the app's own remote side ([the design](docs/design.md) §3.4, \"relays to a daemon's local socket\").\n\n## Behavior\n- **One binary, three roles:**\n  - `chat <target>`: the client;\n  - `chat corridor`: the bridge, started by corridor over SSH;\n  - `chat serve`: the person on the remote machine, in their own terminal.\n- **A message the client types** goes out as a call, `Send(text)`, which the bridge relays to `chat serve`. `chat serve` prints it and answers, and the client shows the **ACK** (✓, with the round trip's time).\n- **The client subscribes** to the remote person's messages: what they type in `chat serve` arrives as events and is printed as it comes.\n- **The connection's states** (connecting, installing, reconnecting, offline) show as a status line. A dropped link shows `Resubscribed` as \"(reconnected; messages may have been missed)\".\n- **The relay:** `chat serve` listens on a Unix socket in the app's folder on the remote (mode 0600). The bridge connects to it, and when no one is serving, its handler answers with a retryable `RemoteError` (\"no one is on the other side\").\n- **Targets:** `Target::ssh` from the command line, and `--local` for trying both sides on one machine (`Target::local` with a temporary home). The bridge is installed with `Bridge::bundled`, from a folder of builds that a README line says how to make for the remote's platform; with `--local`, the running binary itself.\n\n## Done when\n- `cargo run --example chat -- --local` lets two terminals chat on one machine, as the example's README shows.\n- It builds in CI (`cargo build --all-targets` already builds examples), with no new dependency beyond what corridor and its dev dependencies have, or one proposed first.\n- The README has a short section pointing to the examples.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "examples/chat/",
+        "Cargo.toml",
+        "README.md"
+      ],
+      "created_at": "2026-12-03T07:29:10Z",
+      "updated_at": "2026-12-03T07:29:10Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Corridor on SSH",
+          "from": "2026-12-03T07:29:10Z"
+        }
+      ],
+      "sprint": "Corridor on SSH",
+      "number": 21
+    },
+    {
+      "id": "01a23ace-a2f6-7062-88ea-c39f1dfe09c1",
+      "name": "Example: fetch, a remote file fetcher",
+      "type": "docs",
+      "priority": "P2",
+      "labels": [
+        "examples"
+      ],
+      "description": "A small app in `examples/fetch/` that shows what the chat example doesn't: a bytes stream with flow control, the install's progress, and a drop in the middle of a download.\n\n## Behavior\n- **One binary:** `fetch <target> ls [dir]`, `fetch <target> get <remote path> [local path]`, and `fetch corridor` as the bridge.\n- **`ls`** is a call that answers with a remote folder's entries: name, size, and whether it's a folder.\n- **`get`** is a bytes stream of the file, written to disk as it comes, with a progress line (bytes, rate). A slow disk holds the remote back by flow control, not by memory.\n- **Paths are the app's own rules, in its handler:** only under the remote user's home, no `..` out of it; a refused path is a `RemoteError` the client prints.\n- **The install shows:** on a first connect, `State::Installing { sent, total }` drives a progress line.\n- **A drop mid-download** fails the stream with `LinkLost`. The example says so and tells the user to run `get` again, since corridor never resends by itself.\n- **Targets:** `Target::ssh`, and `--local` (`Target::local` on a temporary home seeded with a few files, so the example runs on one machine).\n\n## Done when\n- `cargo run --example fetch -- --local ls` and `… get` work on one machine, as the example's README shows.\n- It builds in CI, with no new dependency, or one proposed first.\n- The README's examples section lists it.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "examples/fetch/",
+        "Cargo.toml",
+        "README.md"
+      ],
+      "created_at": "2026-12-03T07:29:10Z",
+      "updated_at": "2026-12-03T07:29:10Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Corridor on SSH",
+          "from": "2026-12-03T07:29:10Z"
+        }
+      ],
+      "sprint": "Corridor on SSH",
+      "number": 22
     }
   ]
 }

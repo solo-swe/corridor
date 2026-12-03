@@ -1,0 +1,32 @@
+{
+  "number": 1,
+  "kind": {
+    "kind": "range",
+    "base": "8752a17df95b3b4eb56668ffb80cdceb965643dd",
+    "head": "0cb9458d1024c7edbd875fb1a2de6969773ab562"
+  },
+  "files": [
+    {
+      "path": "docs/guides/rust.md",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/wire/flow.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/wire/frame.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/wire/preamble.rs",
+      "status": "modified",
+      "binary": false
+    }
+  ],
+  "by": "claude:3d78b292",
+  "at": "2026-12-03T07:26:07Z"
+}

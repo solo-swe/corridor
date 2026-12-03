@@ -1,0 +1,258 @@
+diff --git a/docs/guides/rust.md b/docs/guides/rust.md
+index 79f778a..0fe2453 100644
+--- a/docs/guides/rust.md
++++ b/docs/guides/rust.md
+@@ -79,6 +79,10 @@ Written in American English, names, messages and comments alike: `canceled`, `be
+   a threshold; tables of cases may be longer, in files of their own.
+ - **Integration tests** in `tests/`, one file per area (`tests/wire.rs`, `tests/install.rs`, `tests/ssh.rs`).
+ - **Golden vectors** fix the wire's encoding; changing one is a wire version change.
++- **Property tests** with proptest where the code is algebraic: the wire's encoding and decoding, the preamble's
++  search, flow control. They sit in a `properties` module inside the unit tests they extend, run proptest's default
++  number of cases, and keep the regressions proptest finds in `proptest-regressions/`, committed. A strategy that is
++  slow to generate (megabytes byte by byte) is made cheaper, never the case count lowered.
+ - **No real network in the default test run.** Real SSH runs in CI's container job only (the design's §10).
+ - **Time is controlled:** backoff and keep-alive tests use tokio's paused clock, never real sleeps.
+ - **Benchmarks** use criterion, as a dev dependency with its default features trimmed, in `benches/`; they measure
+diff --git a/src/wire/flow.rs b/src/wire/flow.rs
+index 62038bb..d4eb07a 100644
+--- a/src/wire/flow.rs
++++ b/src/wire/flow.rs
+@@ -201,4 +201,60 @@ mod tests {
+             moved += n;
+         }
+     }
++
++    mod properties {
++        use proptest::prelude::*;
++
++        use super::super::*;
++
++        /// A step of a stream: the sender wants to send up to `.0` bytes, then the app reads up to `.1`.
++        fn steps() -> impl Strategy<Value = Vec<(usize, usize)>> {
++            prop::collection::vec((0..=64 * 1024_usize, 0..=64 * 1024_usize), 1..300)
++        }
++
++        proptest! {
++            #[test]
++            fn credit_is_never_lost_overspent_or_held_back(steps in steps()) {
++                let (mut send, mut recv) = (SendCredit::new(), RecvWindow::new());
++                for (wanted, read) in steps {
++                    let sent = send.take(wanted);
++                    prop_assert!(sent <= wanted);
++                    prop_assert_eq!(recv.receive(sent), Ok(()));
++                    if let Some(grant) = recv.consume(read) {
++                        prop_assert!(grant >= GRANT_AT);
++                        prop_assert_eq!(send.grant(grant), Ok(()));
++                    }
++                    // The window's parts add up, the sender sees exactly the receiver's credit, and less than half
++                    // a window read is ever held back.
++                    prop_assert_eq!(recv.credit + recv.unread + recv.to_grant, WINDOW);
++                    prop_assert_eq!(send.available, recv.credit);
++                    prop_assert!(recv.to_grant < GRANT_AT);
++                }
++            }
++
++            #[test]
++            fn a_reader_that_keeps_up_never_stalls_the_sender(
++                pieces in prop::collection::vec(1..=32 * 1024_usize, 1..500),
++            ) {
++                let (mut send, mut recv) = (SendCredit::new(), RecvWindow::new());
++                for wanted in pieces {
++                    let sent = send.take(wanted);
++                    prop_assert_eq!(sent, wanted);
++                    recv.receive(sent).unwrap();
++                    if let Some(grant) = recv.consume(sent) {
++                        send.grant(grant).unwrap();
++                    }
++                }
++            }
++
++            #[test]
++            fn more_data_than_the_credit_is_refused(credit_used in 0..=WINDOW, extra in 1..=u32::MAX) {
++                let mut recv = RecvWindow::new();
++                recv.receive(usize::try_from(credit_used).unwrap()).unwrap();
++                let left = WINDOW - credit_used;
++                let len = usize::try_from(u64::from(left) + u64::from(extra)).unwrap();
++                prop_assert_eq!(recv.receive(len), Err(FlowError::OverCredit { len, credit: left }));
++            }
++        }
++    }
+ }
+diff --git a/src/wire/frame.rs b/src/wire/frame.rs
+index 6c0abe0..0b32ac9 100644
+--- a/src/wire/frame.rs
++++ b/src/wire/frame.rs
+@@ -468,4 +468,122 @@ mod tests {
+         );
+         assert_eq!(frame.into_payload(), b"1");
+     }
++
++    mod properties {
++        use proptest::prelude::*;
++
++        use super::super::*;
++        use super::{encoded, header};
++
++        /// The largest payload generated for the JSON kinds: the 4 MiB limit itself is a unit test's.
++        const JSON_PAYLOAD: usize = 16 * 1024;
++
++        fn stream() -> impl Strategy<Value = StreamId> {
++            (1..=u32::MAX).prop_map(StreamId::from_wire)
++        }
++
++        fn payload(max: usize) -> impl Strategy<Value = Vec<u8>> {
++            prop::collection::vec(any::<u8>(), 0..=max)
++        }
++
++        /// Any valid frame, of every kind.
++        fn frame() -> impl Strategy<Value = Frame> {
++            prop_oneof![
++                payload(JSON_PAYLOAD).prop_map(|payload| Frame::new(
++                    Kind::Hello,
++                    StreamId::CONNECTION,
++                    payload
++                )
++                .unwrap()),
++                (
++                    prop::sample::select(vec![Kind::Open, Kind::Msg, Kind::End]),
++                    stream(),
++                    payload(JSON_PAYLOAD)
++                )
++                    .prop_map(|(kind, stream, payload)| Frame::new(kind, stream, payload).unwrap()),
++                (stream(), payload(MAX_DATA)).prop_map(|(stream, payload)| Frame::new(
++                    Kind::Data,
++                    stream,
++                    payload
++                )
++                .unwrap()),
++                (stream(), any::<u32>())
++                    .prop_map(|(stream, amount)| Frame::credit(stream, amount).unwrap()),
++                stream().prop_map(|stream| Frame::reset(stream).unwrap()),
++            ]
++        }
++
++        proptest! {
++            #[test]
++            fn any_frame_decodes_back_to_itself(frame in frame()) {
++                let bytes = encoded(&frame);
++                prop_assert_eq!(Frame::decode(&bytes), Ok(Some((frame, bytes.len()))));
++            }
++
++            #[test]
++            fn frames_decode_the_same_whatever_pieces_they_arrive_in(
++                frames in prop::collection::vec(frame(), 1..8),
++                pieces in prop::collection::vec(1_usize..4096, 1..64),
++            ) {
++                let all: Vec<u8> = frames.iter().flat_map(encoded).collect();
++                let mut buffer = Vec::new();
++                let mut decoded = Vec::new();
++                let mut at = 0;
++                for size in pieces.iter().cycle() {
++                    if at == all.len() {
++                        break;
++                    }
++                    let end = (at + size).min(all.len());
++                    buffer.extend_from_slice(&all[at..end]);
++                    at = end;
++                    while let Some((frame, used)) = Frame::decode(&buffer).unwrap() {
++                        decoded.push(frame);
++                        buffer.drain(..used);
++                    }
++                }
++                prop_assert_eq!(decoded, frames);
++                prop_assert!(buffer.is_empty());
++            }
++
++            #[test]
++            fn a_length_past_the_limit_is_refused_from_its_4_bytes(
++                len in u32::try_from(MAX_MSG + HEADER_LEN + 1).unwrap()..=u32::MAX,
++            ) {
++                prop_assert_eq!(
++                    Frame::decode(&len.to_le_bytes()),
++                    Err(FrameError::TooLarge {
++                        len: usize::try_from(len).unwrap() - HEADER_LEN,
++                        max: MAX_MSG,
++                    })
++                );
++            }
++
++            #[test]
++            fn a_payload_size_its_kind_refuses_is_refused_from_the_header(
++                (kind, byte, len) in prop_oneof![
++                    (MAX_DATA + 1..=MAX_MSG).prop_map(|len| (Kind::Data, 4, len)),
++                    (0..=MAX_MSG)
++                        .prop_filter("not a credit's 4 bytes", |len| *len != 4)
++                        .prop_map(|len| (Kind::Credit, 5, len)),
++                    (1..=MAX_MSG).prop_map(|len| (Kind::Reset, 7, len)),
++                ],
++                stream in 1..=u32::MAX,
++            ) {
++                let (min, max) = kind.payload_sizes();
++                prop_assert_eq!(
++                    Frame::decode(&header(len, byte, stream)),
++                    Err(FrameError::WrongSize { kind, len, min, max })
++                );
++            }
++
++            #[test]
++            fn any_bytes_decode_without_panicking_and_a_frame_found_encodes_to_them(
++                bytes in payload(64),
++            ) {
++                if let Ok(Some((frame, used))) = Frame::decode(&bytes) {
++                    prop_assert_eq!(encoded(&frame), &bytes[..used]);
++                }
++            }
++        }
++    }
+ }
+diff --git a/src/wire/preamble.rs b/src/wire/preamble.rs
+index 26bf596..60bd77b 100644
+--- a/src/wire/preamble.rs
++++ b/src/wire/preamble.rs
+@@ -100,4 +100,46 @@ mod tests {
+             Scan::TooMuchNoise
+         );
+     }
++
++    mod properties {
++        use proptest::prelude::*;
++
++        use super::super::*;
++
++        /// Noise of a length in `len` that can't hold a preamble, which starts with `0xFF`: a short random pattern,
++        /// repeated, since generating 64 KiB byte by byte is slow.
++        fn noise(len: std::ops::RangeInclusive<usize>) -> impl Strategy<Value = Vec<u8>> {
++            (len, prop::collection::vec(0_u8..0xFF, 1..64))
++                .prop_map(|(len, pattern)| pattern.into_iter().cycle().take(len).collect())
++        }
++
++        proptest! {
++            #[test]
++            fn the_preamble_is_found_behind_any_noise_up_to_the_limit(
++                noise in noise(0..=MAX_NOISE),
++                frames in prop::collection::vec(any::<u8>(), 0..64),
++            ) {
++                let buf = [&noise[..], PREAMBLE, &frames].concat();
++                prop_assert_eq!(scan(&buf), Scan::Found { end: noise.len() + PREAMBLE.len() });
++            }
++
++            #[test]
++            fn the_preamble_behind_more_noise_than_the_limit_is_refused(
++                noise in noise(MAX_NOISE + 1..=MAX_NOISE + 1024),
++            ) {
++                let buf = [&noise[..], PREAMBLE].concat();
++                prop_assert_eq!(scan(&buf), Scan::TooMuchNoise);
++            }
++
++            #[test]
++            fn any_cut_before_the_preamble_ends_waits_for_more(
++                noise in noise(0..=1024),
++                cut in any::<prop::sample::Index>(),
++            ) {
++                let buf = [&noise[..], PREAMBLE].concat();
++                let cut = cut.index(buf.len());
++                prop_assert_eq!(scan(&buf[..cut]), Scan::NeedMore);
++            }
++        }
++    }
+ }
