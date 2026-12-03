@@ -222,6 +222,26 @@ impl Fixture {
         panic!("the TCP endpoint didn't start listening");
     }
 
+    /// Writes an executable `script` at `name` in the remote's home.
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
+    pub fn write_program(&self, name: &str, script: &str) {
+        let program = self.home.path().join(name);
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// The remote's home.
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
+    pub fn home(&self) -> &Path {
+        self.home.path()
+    }
+
     /// The process ID of the bridge started last.
     pub fn bridge_pid(&self) -> String {
         fs::read_to_string(self.home.path().join("bridge.pid"))

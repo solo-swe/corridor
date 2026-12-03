@@ -24,7 +24,13 @@
 //!   back; failed, then retried once the user acted; closed for good.
 //! - **A TCP endpoint** on the loopback address: a call, a subscription and a bytes stream; a port nobody listens on
 //!   yet (`EndpointUnavailable`, retried).
+//! - **A command endpoint**, a shell script run once per stream: each stream kind; a failing command (its error from
+//!   stderr, or `command_failed`); output that isn't JSON (`bad_reply`, `bad_event`); a canceled stream sending the
+//!   command `SIGTERM`, the connection kept; a command nobody installed (`EndpointUnavailable`).
 
+#[cfg(unix)]
+#[path = "scenarios/command.rs"]
+mod command;
 #[cfg(unix)]
 #[path = "scenarios/failures.rs"]
 mod failures;
@@ -108,6 +114,11 @@ fn scenarios() -> Vec<runner::Scenario> {
         states::closed_is_offline_for_good,
         tcp::a_call_a_subscription_and_a_bytes_stream,
         tcp::a_port_nobody_listens_on_yet,
+        command::each_stream_kind,
+        command::a_failing_command,
+        command::output_that_isnt_json,
+        command::a_canceled_stream_terminates_the_command,
+        command::a_command_nobody_installed,
     ]
 }
 

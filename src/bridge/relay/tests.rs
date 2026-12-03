@@ -106,7 +106,7 @@ impl Relayed {
                     });
                 }
             }
-            Ok(bridge_side)
+            Ok(Reached::Socket(bridge_side))
         };
         let relay = tokio::spawn(relay(bridge_in, bridge_out, host(), connect));
         Self {

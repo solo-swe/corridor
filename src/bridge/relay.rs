@@ -1,15 +1,18 @@
 //! One connection, relayed: the client's HELLO names the endpoint; the bridge reaches it, passes the HELLOs between
 //! them, adding its machine's details to the endpoint's, and then copies bytes both ways until either side ends.
 //! Flow control, the limits and the streams are the client's and the endpoint's: the bridge looks at no frame after
-//! the HELLOs.
+//! the HELLOs. A command endpoint is the exception: it speaks no wire, so the bridge serves its streams itself.
 
 use std::future::Future;
 use std::io;
+use std::sync::Arc;
 
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
+use super::command::{Command, Commands};
 use crate::endpoint::EndpointSpec;
+use crate::remote::connection;
 use crate::wire::frame::{Frame, Kind};
 use crate::wire::io::{FrameReader, FrameWriter, ReadError};
 use crate::wire::messages::{
@@ -39,6 +42,17 @@ pub(crate) enum Failure {
     /// The endpoint couldn't be reached, or didn't greet; the client was told, in the bridge's HELLO.
     #[error("{0}")]
     Unavailable(String),
+    /// Serving a command endpoint's streams failed.
+    #[error("serving the command's streams: {0}")]
+    Commands(connection::Failure),
+}
+
+/// What `connect` reached at the endpoint.
+pub(crate) enum Reached<S> {
+    /// A socket, which speaks the wire: the bridge splices.
+    Socket(S),
+    /// A command, which the bridge runs once per stream, serving the streams itself.
+    Command(Command),
 }
 
 /// Relays one connection between the client on `input` and `output` and the endpoint `connect` reaches. Returns when
@@ -51,9 +65,9 @@ pub(crate) async fn relay<R, W, C, F, S>(
 ) -> Result<(), Failure>
 where
     R: AsyncRead + Unpin + Send + 'static,
-    W: AsyncWrite + Unpin,
+    W: AsyncWrite + Unpin + Send + 'static,
     C: FnOnce(EndpointSpec) -> F,
-    F: Future<Output = io::Result<S>>,
+    F: Future<Output = io::Result<Reached<S>>>,
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let mut client = FrameWriter::new(output);
@@ -86,7 +100,29 @@ where
 
     let described = endpoint.to_string();
     let stream = match connect(endpoint).await {
-        Ok(stream) => stream,
+        Ok(Reached::Socket(stream)) => stream,
+        Ok(Reached::Command(command)) => {
+            // A command has no HELLO of its own: the bridge answers with the client's app, so the app's version is
+            // its command's to check (an argument can carry it).
+            send_hello(
+                &mut client,
+                &Hello {
+                    corridor: WIRE_VERSION,
+                    app: hello.app.clone(),
+                    endpoint: None,
+                    host: Some(host),
+                    error: None,
+                },
+            )
+            .await?;
+            return connection::serve_streams::<Commands, Command, _, _>(
+                Arc::new(command),
+                from_client,
+                client,
+            )
+            .await
+            .map_err(Failure::Commands);
+        }
         Err(error) => {
             let message = format!("nothing answers at {described}: {error}");
             send_hello(&mut client, &refuse(ENDPOINT_UNAVAILABLE, message.clone())).await?;

@@ -59,6 +59,70 @@ impl Protocol for NotesTcp {
     type Event = u32;
 }
 
+/// The same app, its endpoint a command in the remote's home, [`COMMAND_SCRIPT`].
+pub struct NotesCommand;
+
+impl Protocol for NotesCommand {
+    const NAME: &'static str = "notes";
+    const VERSION: u32 = 1;
+    const ENDPOINT: Endpoint = Endpoint::command(&["~/notes-command", "--v1"]);
+    type Call = Call;
+    type Reply = String;
+    type Subscribe = Watch;
+    type Event = u32;
+}
+
+/// The same app, its endpoint a command nobody installed.
+pub struct NotesNoCommand;
+
+impl Protocol for NotesNoCommand {
+    const NAME: &'static str = "notes";
+    const VERSION: u32 = 1;
+    const ENDPOINT: Endpoint = Endpoint::command(&["~/no-such-command"]);
+    type Call = Call;
+    type Reply = String;
+    type Subscribe = Watch;
+    type Event = u32;
+}
+
+/// [`NotesCommand`]'s command, a shell script: its first argument is `--v1`, its last the stream's kind, and the request
+/// is on its standard input.
+pub const COMMAND_SCRIPT: &str = r#"#!/bin/sh
+kind="$2"
+request=$(cat)
+case "$kind:$request" in
+'call:{"Echo":'*)
+    printf '%s\n' "$request" | sed 's/^{"Echo":\(.*\)}$/\1/' ;;
+'call:"Fail"')
+    echo 'some noise' >&2
+    echo '{"code":"nope","message":"it failed","retryable":true}' >&2
+    exit 3 ;;
+'call:{"Big":'*)
+    echo 'plain words' >&2
+    exit 2 ;;
+'call:"Written"')
+    echo 'not json' ;;
+'call:"Hang"')
+    sleep 60 &
+    pid=$!
+    trap 'kill $pid; echo terminated > "$HOME/terminated"; exit 143' TERM
+    wait $pid ;;
+'subscribe:{"Count":'*)
+    n=$(printf '%s' "$request" | sed 's/[^0-9]//g')
+    i=0
+    while [ "$i" -lt "$n" ]; do echo "$i"; i=$((i + 1)); done ;;
+'subscribe:"Forever"')
+    echo 0
+    echo 'not json' ;;
+'bytes:{"Fill":'*)
+    n=$(printf '%s' "$request" | sed 's/[^0-9]//g')
+    head -c "$n" /dev/zero | tr '\0' '\7' ;;
+*)
+    echo "unknown request: $kind $request" >&2
+    exit 1 ;;
+esac
+"#;
+
 /// Another app, whose endpoint is where `notes` listens.
 pub struct Jots;
 

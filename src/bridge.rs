@@ -6,6 +6,7 @@
 //! The program itself is the `corridor-bridge` crate's `main`, which calls [`main`]; corridor's own tests reach it
 //! the same way, through `__private`.
 
+mod command;
 mod process;
 mod prune;
 mod relay;

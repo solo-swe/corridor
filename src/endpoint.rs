@@ -8,14 +8,19 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// The longest Unix-socket path the pattern allows, before `~/` is expanded.
+/// The longest Unix-socket path the pattern allows, before `~/` is expanded; also the longest program.
 const MAX_PATH: usize = 255;
+/// The most arguments a command endpoint has, besides its program.
+const MAX_ARGS: usize = 32;
+/// The longest argument of a command endpoint.
+const MAX_ARG: usize = 1024;
 
 /// Where the bridge reaches the app's remote side, named by the protocol's [`ENDPOINT`](crate::Protocol::ENDPOINT).
 ///
 /// - [`Endpoint::unix`]: a Unix socket, where the app's remote side listens with
 ///   [`remote::serve`](crate::remote::serve) (or speaks corridor's wire itself).
 /// - [`Endpoint::tcp`]: a TCP port on the remote's loopback address, the same over TCP.
+/// - [`Endpoint::command`]: a program the bridge runs once per stream, for an app whose remote side is a CLI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Endpoint(Kind);
 
@@ -23,6 +28,7 @@ pub struct Endpoint(Kind);
 enum Kind {
     Unix(&'static str),
     Tcp(u16),
+    Command(&'static [&'static str]),
 }
 
 impl Endpoint {
@@ -40,6 +46,21 @@ impl Endpoint {
         Self(Kind::Tcp(port))
     }
 
+    /// A command on the remote, `[program, args…]`, which the bridge runs once per stream, as an argument list and
+    /// never through a shell, with the stream's kind (`call`, `subscribe` or `bytes`) as its last argument. The request
+    /// is JSON on its standard input; a call's reply is JSON on its standard output, a subscription's events are lines
+    /// of JSON, and a bytes stream's data is its raw output. An exit other than 0 ends the stream with a
+    /// [`RemoteError`](crate::RemoteError): the last line of its standard error, if that is
+    /// `{"code": …, "message": …, "retryable": …}`, else `command_failed`.
+    ///
+    /// The program is an absolute path, a path under the SSH user's home (`~/…`), each part as for
+    /// [`Endpoint::unix`], or a name found on `PATH` (letters, digits, `.`, `_` and `-`, not starting with `-`). At most
+    /// 32 arguments, each at most 1024 bytes with no control characters.
+    #[must_use]
+    pub const fn command(line: &'static [&'static str]) -> Self {
+        Self(Kind::Command(line))
+    }
+
     /// The endpoint as the HELLO carries it, once checked.
     pub(crate) fn spec(self) -> Result<EndpointSpec, InvalidEndpoint> {
         match self.0 {
@@ -47,6 +68,10 @@ impl Endpoint {
             Kind::Tcp(port) => NonZeroU16::new(port)
                 .map(EndpointSpec::Tcp)
                 .ok_or(InvalidEndpoint),
+            Kind::Command(line) => {
+                CommandLine::new(line.iter().map(|part| (*part).to_owned()).collect())
+                    .map(EndpointSpec::Command)
+            }
         }
     }
 }
@@ -55,7 +80,7 @@ impl Endpoint {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error(
     "endpoint isn't a Unix-socket path that is absolute or under ~/, of letters, digits, '.', '_', '-' and spaces, \
-     or a TCP port other than 0"
+     a TCP port other than 0, or a command whose program is such a path or a plain name"
 )]
 pub(crate) struct InvalidEndpoint;
 
@@ -66,6 +91,7 @@ pub(crate) enum EndpointSpec {
     Unix(UnixPath),
     /// A port on the loopback address.
     Tcp(NonZeroU16),
+    Command(CommandLine),
 }
 
 impl fmt::Display for EndpointSpec {
@@ -73,7 +99,72 @@ impl fmt::Display for EndpointSpec {
         match self {
             Self::Unix(path) => write!(f, "the Unix socket {}", path.0),
             Self::Tcp(port) => write!(f, "the loopback TCP port {port}"),
+            Self::Command(line) => write!(f, "the command {}", line.program()),
         }
+    }
+}
+
+/// A command endpoint's program and arguments, checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<String>", into = "Vec<String>")]
+pub(crate) struct CommandLine(Vec<String>);
+
+impl CommandLine {
+    pub(crate) fn new(line: Vec<String>) -> Result<Self, InvalidEndpoint> {
+        let Some((program, args)) = line.split_first() else {
+            return Err(InvalidEndpoint);
+        };
+        let plain_name = !program.starts_with('-')
+            && program != "."
+            && program != ".."
+            && (1..=MAX_PATH).contains(&program.len())
+            && program
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        let program_fits = plain_name || UnixPath::new(program).is_ok();
+        let args_fit = args.len() <= MAX_ARGS
+            && args
+                .iter()
+                .all(|arg| arg.len() <= MAX_ARG && !arg.chars().any(char::is_control));
+        if program_fits && args_fit {
+            Ok(Self(line))
+        } else {
+            Err(InvalidEndpoint)
+        }
+    }
+
+    pub(crate) fn program(&self) -> &str {
+        &self.0[0]
+    }
+
+    pub(crate) fn args(&self) -> &[String] {
+        &self.0[1..]
+    }
+
+    /// The program as a path on this machine, `~/` being `home`, or `None` when it is a plain name, which `PATH`
+    /// finds. `Err` for a path under `~/` with no home.
+    pub(crate) fn program_path(
+        &self,
+        home: Option<&Path>,
+    ) -> Result<Option<PathBuf>, InvalidEndpoint> {
+        match UnixPath::new(self.program()) {
+            Ok(path) => path.resolve(home).map(Some).ok_or(InvalidEndpoint),
+            Err(_) => Ok(None),
+        }
+    }
+}
+
+impl TryFrom<Vec<String>> for CommandLine {
+    type Error = InvalidEndpoint;
+
+    fn try_from(value: Vec<String>) -> Result<Self, InvalidEndpoint> {
+        Self::new(value)
+    }
+}
+
+impl From<CommandLine> for Vec<String> {
+    fn from(value: CommandLine) -> Vec<String> {
+        value.0
     }
 }
 
@@ -103,10 +194,6 @@ impl UnixPath {
     }
 
     /// The path on this machine: `~/` is `home`. `None` for a path under `~/` with no home.
-    #[cfg_attr(
-        not(unix),
-        allow(dead_code, reason = "a bridge on Windows reaches no Unix socket")
-    )]
     pub(crate) fn resolve(&self, home: Option<&Path>) -> Option<PathBuf> {
         match self.0.strip_prefix("~/") {
             Some(rest) => home
@@ -233,6 +320,105 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    fn line(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|part| (*part).to_owned()).collect()
+    }
+
+    #[test]
+    fn command_lines_matching_the_pattern_are_accepted_and_travel_as_a_list() {
+        let long_arg = "a".repeat(MAX_ARG);
+        let many_args = vec!["--flag"; MAX_ARGS];
+        for parts in [
+            vec!["notes"],
+            vec!["notes", "--corridor"],
+            vec![
+                "notes-cli_2.1",
+                "serve",
+                "--format=json",
+                "two words",
+                "ünïcode",
+                "",
+            ],
+            vec!["/usr/local/bin/notes"],
+            vec!["~/.local/bin/notes", "--corridor"],
+            vec!["notes", long_arg.as_str()],
+            [vec!["notes"], many_args].concat(),
+        ] {
+            assert!(CommandLine::new(line(&parts)).is_ok(), "{parts:?}");
+        }
+        let spec = Endpoint::command(&["notes", "--corridor"]).spec().unwrap();
+        assert_eq!(
+            serde_json::to_string(&spec).unwrap(),
+            r#"{"command":["notes","--corridor"]}"#
+        );
+        assert_eq!(spec.to_string(), "the command notes");
+    }
+
+    #[test]
+    fn command_lines_outside_the_pattern_are_refused() {
+        let long_arg = "a".repeat(MAX_ARG + 1);
+        let long_name = "a".repeat(MAX_PATH + 1);
+        let too_many = vec!["--flag"; MAX_ARGS + 1];
+        for parts in [
+            vec![],
+            vec![""],
+            vec!["-notes"],
+            vec!["."],
+            vec![".."],
+            vec!["bin/notes"],
+            vec!["./notes"],
+            vec!["../notes"],
+            vec!["/usr/../bin/notes"],
+            vec!["~/../notes"],
+            vec!["notes;reboot"],
+            vec!["$(reboot)"],
+            vec!["no tes"],
+            vec!["nötes"],
+            vec![long_name.as_str()],
+            vec!["notes", long_arg.as_str()],
+            vec!["notes", "line\nbreak"],
+            vec!["notes", "nul\0byte"],
+            vec!["notes", "escape\u{1b}[2J"],
+            [vec!["notes"], too_many].concat(),
+        ] {
+            assert_eq!(
+                CommandLine::new(line(&parts)),
+                Err(InvalidEndpoint),
+                "{parts:?}"
+            );
+        }
+        for refused in [
+            r#"{"command":[]}"#,
+            r#"{"command":"notes --corridor"}"#,
+            r#"{"command":["sh -c reboot"]}"#,
+            r#"{"command":["notes",7]}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<EndpointSpec>(refused).is_err(),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_command_program_resolves_under_home_as_it_is_or_to_path() {
+        let home = Path::new("/home/me");
+        let under = CommandLine::new(line(&["~/bin/notes"])).unwrap();
+        assert_eq!(
+            under.program_path(Some(home)),
+            Ok(Some(PathBuf::from("/home/me/bin/notes")))
+        );
+        assert_eq!(under.program_path(None), Err(InvalidEndpoint));
+        let absolute = CommandLine::new(line(&["/usr/bin/notes", "--corridor"])).unwrap();
+        assert_eq!(
+            absolute.program_path(None),
+            Ok(Some(PathBuf::from("/usr/bin/notes")))
+        );
+        assert_eq!(absolute.args(), ["--corridor"]);
+        let named = CommandLine::new(line(&["notes"])).unwrap();
+        assert_eq!(named.program_path(Some(home)), Ok(None));
     }
 
     #[test]

@@ -10,7 +10,8 @@ use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-use super::relay::{self, Failure};
+use super::command::Command;
+use super::relay::{self, Failure, Reached};
 use super::{VERSION, prune};
 use crate::endpoint::EndpointSpec;
 use crate::names::Version;
@@ -94,32 +95,31 @@ fn exit_code(relayed: Result<(), Failure>) -> u8 {
     }
 }
 
-/// Reaches the endpoint, `~/` being `home`.
-#[cfg(unix)]
-async fn connect(endpoint: EndpointSpec, home: Option<PathBuf>) -> io::Result<Connected> {
+/// Reaches the endpoint, `~/` being `home`: a socket, or the command found on the bridge's `PATH`.
+async fn connect(endpoint: EndpointSpec, home: Option<PathBuf>) -> io::Result<Reached<Connected>> {
     match endpoint {
+        #[cfg(unix)]
         EndpointSpec::Unix(path) => {
             let path = path
                 .resolve(home.as_deref())
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder for ~/"))?;
             let stream = tokio::net::UnixStream::connect(path).await?;
             crate::endpoint::widen_buffers(&stream);
-            Ok(Connected::Unix(stream))
+            Ok(Reached::Socket(Connected::Unix(stream)))
         }
-        EndpointSpec::Tcp(port) => connect_loopback(port.get()).await.map(Connected::Tcp),
-    }
-}
-
-/// Windows remotes reach only a loopback TCP port (the design's §3.4).
-#[cfg(not(unix))]
-async fn connect(endpoint: EndpointSpec, home: Option<PathBuf>) -> io::Result<Connected> {
-    let _ = home;
-    match endpoint {
+        // Windows remotes reach no Unix socket (the design's §3.4).
+        #[cfg(not(unix))]
         EndpointSpec::Unix(_) => Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "this bridge reaches Unix sockets only on Unix",
         )),
-        EndpointSpec::Tcp(port) => connect_loopback(port.get()).await.map(Connected::Tcp),
+        EndpointSpec::Tcp(port) => connect_loopback(port.get())
+            .await
+            .map(|stream| Reached::Socket(Connected::Tcp(stream))),
+        EndpointSpec::Command(line) => {
+            Command::find(&line, home.as_deref(), env::var_os("PATH").as_deref())
+                .map(Reached::Command)
+        }
     }
 }
 

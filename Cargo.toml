@@ -57,4 +57,4 @@ name = "throughput"
 harness = false
 
 [target."cfg(unix)".dependencies]
-rustix = { version = "1.1.6", default-features = false, features = ["net", "std", "stdio", "system"] }
+rustix = { version = "1.1.6", default-features = false, features = ["net", "process", "std", "stdio", "system"] }

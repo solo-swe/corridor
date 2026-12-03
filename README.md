@@ -3,7 +3,7 @@
 A Rust library for an app to reach its remote side over SSH.
 
 The app declares the messages it exchanges with its remote side, and the endpoint where that side listens (a Unix
-socket, or a TCP port on the loopback address), and corridor takes care of the rest:
+socket, a TCP port on the loopback address, or a command run once per stream), and corridor takes care of the rest:
 
 - **connecting over SSH**, with the user's own SSH setup, or over **Tailscale**, where the tailnet already knows the
   machines and approves the login;

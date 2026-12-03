@@ -87,9 +87,29 @@ where
     );
     writer.flush().await?;
 
+    let mut reader = FrameReader::new(input);
+    if !read_hello(&mut reader, &app).await? {
+        return Ok(());
+    }
+    serve_streams::<P, H, R, W>(handler, reader, writer).await
+}
+
+/// Serves the streams of a connection whose HELLOs are done, `reader` holding whatever came behind the client's: each
+/// stream the client opens, in a task of its own, until the input ends. The bridge serves a command endpoint so.
+pub(crate) async fn serve_streams<P, H, R, W>(
+    handler: Arc<H>,
+    reader: FrameReader<R>,
+    writer: FrameWriter<W>,
+) -> Result<(), Failure>
+where
+    P: Protocol,
+    H: Handle<P>,
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
     let (out, frames) = mpsc::channel(OUT_CAPACITY);
     let writing = tokio::spawn(write_frames(writer, frames));
-    let reading = read_frames::<P, H, R>(handler, &app, input, out).await;
+    let reading = read_frames::<P, H, R>(handler, reader, out).await;
     let written = writing.await.map_err(Failure::Writer)?;
     reading?;
     Ok(written?)
@@ -121,15 +141,13 @@ async fn write_frames<W: AsyncWrite + Unpin>(
     writer.close().await
 }
 
-async fn read_frames<P: Protocol, H: Handle<P>, R: AsyncRead + Unpin>(
-    handler: Arc<H>,
+/// Reads the client's HELLO and checks it names this wire and `app`; false when the input ended first.
+async fn read_hello<R: AsyncRead + Unpin>(
+    reader: &mut FrameReader<R>,
     app: &App,
-    input: R,
-    out: Out,
-) -> Result<(), Failure> {
-    let mut reader = FrameReader::new(input);
+) -> Result<bool, Failure> {
     let Some(first) = reader.read().await? else {
-        return Ok(());
+        return Ok(false);
     };
     if first.kind() != Kind::Hello {
         return Err(Failure::NoHello(first.kind()));
@@ -143,6 +161,14 @@ async fn read_frames<P: Protocol, H: Handle<P>, R: AsyncRead + Unpin>(
             ours: format!("{} {}", app.name, app.version),
         });
     }
+    Ok(true)
+}
+
+async fn read_frames<P: Protocol, H: Handle<P>, R: AsyncRead + Unpin>(
+    handler: Arc<H>,
+    mut reader: FrameReader<R>,
+    out: Out,
+) -> Result<(), Failure> {
     tracing::debug!("connection open");
     let mut streams = Streams::<P, H>::new(handler, out);
     let result = loop {
