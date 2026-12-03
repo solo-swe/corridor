@@ -143,6 +143,8 @@ async fn show_states(client: &Client<FetchLink>) -> io::Error {
                 from: BuildSource::DownloadedByRemote,
                 ..
             } => eprintln!("the remote is downloading the bridge"),
+            // The client fetching a build, before it uploads it.
+            State::Installing { total: 0, .. } => eprintln!("downloading the bridge"),
             State::Installing { sent, total, .. } => {
                 let percent = sent.saturating_mul(100) / total.max(1);
                 if shown_percent != Some(percent) {

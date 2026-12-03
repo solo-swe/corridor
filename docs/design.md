@@ -542,7 +542,12 @@ the next, and so does one whose build fails a check (its reason is kept):
    builds, those whose sums are in the compiled-in `SHA256SUMS`, are fetched, so a build of corridor from the
    repository, which has none, never fetches anything. It sends nothing over the user's link, and needs the remote
    to reach the release's host.
-3. Downloaded by the client and uploaded: planned (ADR 0002).
+3. **Downloaded by the client, then uploaded:** the client fetches the same file with the system's `curl`, as it
+   uses the system's `ssh` (no HTTP or TLS dependency in corridor), checks it against the compiled-in sum, keeps it
+   in its cache, `<cache folder>/corridor/bridges/<version>/<target>` (`$XDG_CACHE_HOME` or `~/.cache` on Linux,
+   `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows), shared by every app on the machine, and uploads it as
+   an embedded build is. A cached build is checked against the sum each time, and fetched again if it doesn't match.
+   This is for a remote that can't reach the release's host when the client can.
 
 A build whose sum doesn't match the one the client carries, or that has none, is never uploaded, and a download is
 checked on the remote against the client's sum before it is run. The release's builds are checked against the
@@ -596,8 +601,14 @@ sum check, not the transport, is what makes the file the release's.
   code: the broken pipe the client then writes into is no lost connection, so it fails with `InstallFailed` instead
   of retrying.
 - **While installing**, the state is `Installing { from, sent, total }`: `from` is the source being tried
-  (`BuildSource::Embedded`, `BuildSource::DownloadedByRemote`), and an upload's progress is updated every 64 KiB; a
-  download on the remote, which the client can't follow, shows 0 of 0. Requests the app makes wait
+  (`BuildSource::Embedded`, `BuildSource::DownloadedByRemote`, `BuildSource::DownloadedByClient`), and an upload's
+  progress is updated every 64 KiB; a download on the remote, which the client can't follow, and the client's own
+  fetch before its upload, show 0 of 0.
+- **The client's fetch** runs `curl -fsSL --proto =https --proto-redir =https --connect-timeout 20 --max-filesize
+  67108864 -- <address>` as an argument list, never through a shell, and reads at most 64 MiB of it. It fails, giving
+  way to the next source, when there's no `curl`, when the fetch fails (`curl`'s message kept), or when the file
+  doesn't match the sum; a file that doesn't match is neither cached nor uploaded. When every source fails, the
+  result is `InstallFailed`, giving each source's reason. Requests the app makes wait
   for the connection, as they do while connecting: no bridge ran, so the first connection's pipelined requests
   were never seen, and they go again. A connection that breaks mid-install is retried after a backoff; a bridge
   still missing right after an install is `InstallFailed`.
@@ -683,7 +694,7 @@ further. Its answers are data.
 | The approval URL is only handed over | `https:` only; corridor never fetches it, and the app opens it on the user's click |
 | No command built from untrusted strings | the install and start commands are fixed; only corridor's version, which matches a strict pattern, goes in (§6.2). The endpoint travels in the HELLO, as data; a command endpoint is run as an argument list, never through a shell, its program and arguments checked against their pattern |
 | What's installed is what was released | every build, whatever its source, is checked against the SHA-256 sums the client carries: before it is uploaded and again on the remote, and a download on the remote before it is run: the release's against the compiled-in `SHA256SUMS`, and a repository build's own bridge, compiled into the same client, against its own sum; a build without a sum is never installed; `--version` run before the rename; a `.part` file until then (§6.1, §6.2) |
-| The remote downloads only corridor's release | from an address fixed in the client, with only corridor's version and a target from the client's table in it; `curl` held to HTTPS, redirects too; only builds whose sums the release compiled in, so a client built from the repository fetches nothing; the file checked against the compiled-in sum before it runs, and removed if it fails (§6.1, §6.2) |
+| The remote, or the client, downloads only corridor's release | from an address fixed in the client, with only corridor's version and a target from the client's table in it; `curl` held to HTTPS, redirects too; only builds whose sums the release compiled in, so a client built from the repository fetches nothing; on the remote, the file checked against the compiled-in sum before it runs, and removed if it fails; on the client, run as an argument list with no shell, at most 64 MiB read, checked before it is cached or uploaded, and a cached file checked again each time it is used (§6.1, §6.2) |
 | The bridge reaches only the endpoint the client's protocol names | the endpoint is checked against its pattern by the client and again by the bridge: a Unix socket's path starts with `/` or `~/` and has no empty, `.` or `..` part and nothing but letters, digits, `.`, `_`, `-` and spaces; a TCP endpoint is a port other than 0, which the bridge reaches on `127.0.0.1` or `::1` only, the HELLO carrying no address; a command's program is such a path or a plain name found on `PATH`, with at most 32 arguments of at most 1024 bytes and no control characters (§3.4). The bridge runs no program but the one a command endpoint names, which the SSH user could run anyway; it adds no file or network service on the remote |
 | The bridge runs as the SSH user, opens no port, stays only as long as its channel | §6.4. It can open only what the SSH user could: the app's socket is as private as the app makes it, and corridor's examples make it the user's alone |
 | The bridge treats the endpoint's HELLO as untrusted | it must decode as a HELLO within the frame limits, or the client is told `bad_endpoint`; after the HELLOs the bridge passes bytes and interprets none |
@@ -735,8 +746,12 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
   The download on the remote, with a fake `curl` or `wget` in a `PATH` of the install's tools alone, so no test
   reaches the network: a good download with `curl`, with `wget` when there's no `curl`, a wrong sum removed, neither
   tool present, a failed fetch leaving no `.part` (each giving way to the next source), and a platform the release
-  has no build for fetching nothing; the commands fixed but for the version and the target. The compiled-in sums
-  parse, every embedded build has one, and the remote downloads exactly the release's builds. The scenarios install the build embedded for the
+  has no build for fetching nothing; the commands fixed but for the version and the target. The download on the
+  client, with a fake `curl`: a build fetched (its arguments checked), cached and uploaded; a cached build uploaded
+  without fetching; a cached build that doesn't match fetched again; a fetched build that doesn't match neither
+  cached nor uploaded; no `curl`; and all three sources failing, each reason given. The cache folder on each
+  platform. The compiled-in sums parse, every embedded build has one, and both downloads offer exactly the release's
+  builds. The scenarios install the build embedded for the
   test machine end to end, through the public API alone.
 - **Real SSH:** an OpenSSH server in a container (a pinned image, by digest), on Linux CI only. Covered: an unknown
   key gives a fingerprint, a confirmed key connects, a changed key stops, a password-only account fails with
@@ -754,7 +769,8 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
 ## 11. Decisions
 
 1. **SSH:** the system's `ssh` first (§4); `russh` later, as a second transport, for mobile clients.
-2. **Installing:** uploaded by the client from its embedded builds first, then downloaded by the remote (§6.1, §6.2).
+2. **Installing:** uploaded by the client from its embedded builds first, then downloaded by the remote, then
+   downloaded by the client and uploaded (§6.1, §6.2).
 3. **Name and repository:** `corridor`, in its own repository (§9).
 4. **Password and 2FA hosts:** out of the first version: keys and the agent only (§4.1).
 5. **Windows remotes:** out of the first version (§3.4). Windows as the local machine works.

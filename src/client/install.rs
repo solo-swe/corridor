@@ -1,9 +1,11 @@
 //! Installing the bridge (the design's §6.1 and §6.2): on the start command's exit 65, the client finds the
-//! remote's platform with `uname -sm` and tries its sources of builds in order. A build the client carries, whose
-//! SHA-256 matches the sum compiled into the client, is uploaded with fixed commands; a build the remote downloads from
-//! corridor's release is fetched with fixed commands. Either way it lands in a `.part` file, which is checked against
-//! that sum on the remote, run once with `--version`, then renamed into place. A source that fails gives way to the
-//! next.
+//! remote's platform with `uname -sm` and tries its sources of builds in order. A build the client carries or fetches
+//! itself, whose SHA-256 matches the sum compiled into the client, is uploaded with fixed commands; a build the remote
+//! downloads from corridor's release is fetched with fixed commands. Either way it lands in a `.part` file, which is
+//! checked against that sum on the remote, run once with `--version`, then renamed into place. A source that fails
+//! gives way to the next.
+
+mod fetch;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +15,8 @@ use std::io;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
+
+pub(crate) use fetch::ClientFetch;
 
 use super::{BuildSource, Error, State, start};
 use crate::names::Version;
@@ -53,10 +57,10 @@ pub(crate) struct Builds {
 
 impl Builds {
     /// The client's own: the embedded builds, when the `embedded-bridges` feature is on, then the release's builds
-    /// downloaded by the remote. The release's are checked against the compiled-in sums; the one built for this
-    /// machine with this client, in a build from corridor's repository, against its own sum, taken when the client
-    /// starts, since it was compiled into the client as the sums are. Only the release's are downloaded: a build from
-    /// the repository has none, and never fetches anything.
+    /// downloaded by the remote, then the same downloaded by the client and uploaded. The release's are checked
+    /// against the compiled-in sums; the one built for this machine with this client, in a build from corridor's
+    /// repository, against its own sum, taken when the client starts, since it was compiled into the client as the
+    /// sums are. Only the release's are downloaded: a build from the repository has none, and never fetches anything.
     pub(crate) fn release() -> Self {
         #[cfg_attr(not(feature = "embedded-bridges"), allow(unused_mut))]
         let mut sums = Sums::parse(COMPILED_IN_SUMS).expect("the compiled-in sums parse");
@@ -70,6 +74,7 @@ impl Builds {
                     .map(|(target, build)| ((*target).to_owned(), Cow::Borrowed(*build))),
             ),
             Source::downloaded_by_remote(sums.0.keys().cloned()),
+            Source::downloaded_by_client(sums.0.keys().cloned(), ClientFetch::system()),
         ];
         #[cfg(feature = "embedded-bridges")]
         for (target, build) in corridor_bridges::BUILT_HERE {
@@ -106,6 +111,8 @@ enum Kind {
     Carried(BTreeMap<String, Cow<'static, [u8]>>),
     /// The release's builds for these targets, which the remote downloads.
     DownloadedByRemote(BTreeSet<String>),
+    /// The release's builds for these targets, which the client downloads, or takes from its cache, and uploads.
+    DownloadedByClient(BTreeSet<String>, ClientFetch),
 }
 
 impl Source {
@@ -128,10 +135,23 @@ impl Source {
         }
     }
 
+    /// The release's builds for `targets`, downloaded by the client from [`RELEASES`] as `fetch` says, and uploaded.
+    pub(crate) fn downloaded_by_client(
+        targets: impl IntoIterator<Item = String>,
+        fetch: ClientFetch,
+    ) -> Self {
+        Self {
+            name: "the download on this machine",
+            kind: Kind::DownloadedByClient(targets.into_iter().collect(), fetch),
+        }
+    }
+
     fn is_empty(&self) -> bool {
         match &self.kind {
             Kind::Carried(builds) => builds.is_empty(),
-            Kind::DownloadedByRemote(targets) => targets.is_empty(),
+            Kind::DownloadedByRemote(targets) | Kind::DownloadedByClient(targets, _) => {
+                targets.is_empty()
+            }
         }
     }
 
@@ -139,7 +159,9 @@ impl Source {
     fn find<'a>(&self, targets: &[&'a str]) -> Option<&'a str> {
         targets.iter().copied().find(|target| match &self.kind {
             Kind::Carried(builds) => builds.contains_key(*target),
-            Kind::DownloadedByRemote(released) => released.contains(*target),
+            Kind::DownloadedByRemote(released) | Kind::DownloadedByClient(released, _) => {
+                released.contains(*target)
+            }
         })
     }
 }
@@ -150,6 +172,9 @@ impl fmt::Debug for Source {
             Kind::Carried(builds) => ("carried", builds.keys().collect()),
             Kind::DownloadedByRemote(targets) => {
                 ("downloaded by the remote", targets.iter().collect())
+            }
+            Kind::DownloadedByClient(targets, _) => {
+                ("downloaded by the client", targets.iter().collect())
             }
         };
         f.debug_struct("Source")
@@ -274,7 +299,8 @@ async fn try_install<T: Transport>(
             (Some(sum), Kind::Carried(carried)) => {
                 let program = &carried[target];
                 if sha256(program) == sum {
-                    upload(transport, target, program, sum, version, state).await
+                    let from = BuildSource::Embedded;
+                    upload(transport, from, target, program, sum, version, state).await
                 } else {
                     Err(failed(format!(
                         "its build for {target} doesn't match the sum compiled into the client"
@@ -283,6 +309,20 @@ async fn try_install<T: Transport>(
             }
             (Some(sum), Kind::DownloadedByRemote(_)) => {
                 download(transport, target, sum, version, state).await
+            }
+            (Some(sum), Kind::DownloadedByClient(_, fetch)) => {
+                let from = BuildSource::DownloadedByClient;
+                state.send_replace(State::Installing {
+                    from,
+                    sent: 0,
+                    total: 0,
+                });
+                match fetch.build(version, target, sum).await {
+                    Ok(program) => {
+                        upload(transport, from, target, &program, sum, version, state).await
+                    }
+                    Err(reason) => Err(failed(reason)),
+                }
             }
         };
         match tried {
@@ -304,9 +344,11 @@ async fn try_install<T: Transport>(
     }
 }
 
-/// Uploads `program`, the build for `target` whose SHA-256 is `sum`, and checks and renames it on the remote.
+/// Uploads `program`, the build for `target` whose SHA-256 is `sum`, from the source `from`, and checks and renames it
+/// on the remote.
 async fn upload<T: Transport>(
     transport: &T,
+    from: BuildSource,
     target: &str,
     program: &[u8],
     sum: &str,
@@ -314,12 +356,8 @@ async fn upload<T: Transport>(
     state: &watch::Sender<State>,
 ) -> Result<(), Step> {
     let total = program.len() as u64;
-    tracing::info!(target, total, "uploading the bridge");
-    let installing = |sent| State::Installing {
-        from: BuildSource::Embedded,
-        sent,
-        total,
-    };
+    tracing::info!(target, total, ?from, "uploading the bridge");
+    let installing = |sent| State::Installing { from, sent, total };
     state.send_replace(installing(0));
     let upload = run(transport, &upload_command(version), program, |sent| {
         state.send_replace(installing(sent));

@@ -1874,7 +1874,7 @@
       "description": "The second source ([ADR 0002](docs/adr/0002-corridor-owned-bridge.md)). Fixed commands on the remote fetch the build for its platform from corridor's release, at a URL fixed in the client, with `curl` or else `wget`, into a `.part` file. The file is checked against the compiled-in sum, run once with `--version` and renamed. Without `curl`, `wget` or a network, the install goes on to the client's download. `Installing` says which source runs. The design's §6 and §8 change with it.\n\n## Tests\nOver `Local`, with a fake `curl` on `PATH` serving a file: a good download, a wrong sum, neither tool present, and a failed fetch.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9"
       ],
@@ -1884,7 +1884,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T10:51:12Z",
+      "updated_at": "2026-12-03T10:58:22Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1896,7 +1896,24 @@
       "sprint": "Corridor on SSH",
       "number": 29,
       "started_at": "2026-12-03T10:51:12Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "5e6d08b194173ee4c7e0a71cc7c21713850ad385",
+      "code_reviews": [
+        {
+          "id": "01a23b8e-289c-7205-8a6d-85c081306589",
+          "ref": "CR-21"
+        }
+      ],
+      "review_requested_at": "2026-12-03T10:58:22Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-03T10:58:22Z",
+          "kind": "review",
+          "text": "CR-21: Installing: downloaded on the remote",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a23b1f-1dc7-72c0-a6c6-7bfaf137ce49",
@@ -1909,7 +1926,7 @@
       "description": "The third source ([ADR 0002](docs/adr/0002-corridor-owned-bridge.md)). The client fetches the build with the system's `curl` from the fixed URL, checks it against the compiled-in sum, caches it in `<cache folder>/corridor/bridges/<version>/`, and uploads it as an embedded build is. When every source fails, the result is `InstallFailed`, giving each source's reason.\n\n## Tests\nWith a fake `curl`: a download, a cached build reused, a wrong sum refused, and all three sources failing.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9"
       ],
@@ -1919,7 +1936,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T08:57:04Z",
+      "updated_at": "2026-12-03T10:58:25Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1929,7 +1946,9 @@
         }
       ],
       "sprint": "Corridor on SSH",
-      "number": 30
+      "number": 30,
+      "started_at": "2026-12-03T10:58:25Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23b1f-1dc7-72c0-a6c6-7bfb0ee64fb1",
@@ -1950,7 +1969,7 @@
         ".github/workflows/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T08:57:04Z",
+      "updated_at": "2026-12-03T10:58:22Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1960,7 +1979,15 @@
         }
       ],
       "sprint": "Corridor on SSH",
-      "number": 31
+      "number": 31,
+      "notes": [
+        {
+          "at": "2026-12-03T10:58:22Z",
+          "kind": "note",
+          "text": "Asset names, fixed in the client by COR-29: each build is published to the v<version> release as corridor-bridge-<target> (x86_64-unknown-linux-musl, aarch64-unknown-linux-musl, aarch64-apple-darwin, x86_64-apple-darwin), and SHA256SUMS lists the same targets.",
+          "by": "claude:3d78b292"
+        }
+      ]
     }
   ]
 }

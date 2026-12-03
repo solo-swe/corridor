@@ -89,6 +89,8 @@ async fn show_states(client: &Client<ChatLink>) {
                 from: BuildSource::DownloadedByRemote,
                 ..
             } => "the remote is downloading the bridge".to_owned(),
+            // The client fetching a build, before it uploads it.
+            State::Installing { total: 0, .. } => "downloading the bridge".to_owned(),
             State::Installing { sent, total, .. } => {
                 // In tenths, so a large build doesn't print a line per piece.
                 let tenth = sent.saturating_mul(10) / (*total).max(1);

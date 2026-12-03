@@ -78,9 +78,19 @@ fn the_compiled_in_sums_parse() {
     let release = Builds::release();
     let names: Vec<_> = release.sources.iter().map(|source| source.name).collect();
     #[cfg(feature = "embedded-bridges")]
-    assert_eq!(names, ["the embedded builds", "the download on the remote"]);
+    assert_eq!(
+        names,
+        [
+            "the embedded builds",
+            "the download on the remote",
+            "the download on this machine"
+        ]
+    );
     #[cfg(not(feature = "embedded-bridges"))]
-    assert_eq!(names, ["the download on the remote"]);
+    assert_eq!(
+        names,
+        ["the download on the remote", "the download on this machine"]
+    );
     for source in &release.sources {
         match &source.kind {
             Kind::Carried(builds) => {
@@ -91,7 +101,7 @@ fn the_compiled_in_sums_parse() {
                     );
                 }
             }
-            Kind::DownloadedByRemote(targets) => {
+            Kind::DownloadedByRemote(targets) | Kind::DownloadedByClient(targets, _) => {
                 let released = Sums::parse(COMPILED_IN_SUMS).unwrap();
                 assert!(
                     targets.iter().all(|target| released.get(target).is_some())
@@ -714,5 +724,210 @@ mod over_local {
         );
         assert_eq!(state, State::Connecting);
         assert_eq!(fetches(&home), "", "nothing was fetched");
+    }
+
+    // The download on this machine, with a fake `curl` for the client in a folder of its own.
+
+    /// The client's side of a test: its fake `curl`, what that serves, and its cache.
+    struct ClientSide(TempDir);
+
+    impl ClientSide {
+        /// A `curl` that notes its arguments in `fetches` and prints `served`, or fails as `curl -f` does.
+        fn new(serving: Option<&str>, fails: bool) -> Self {
+            let side = Self(TempDir::new("fetch"));
+            let dir = side.0.path();
+            let script = if fails {
+                format!(
+                    "#!/bin/sh\necho \"$@\" >> '{}/fetches'\n\
+                     echo 'curl: (22) The requested URL returned error: 404' >&2\nexit 22\n",
+                    dir.display()
+                )
+            } else {
+                format!(
+                    "#!/bin/sh\necho \"$@\" >> '{0}/fetches'\ncat '{0}/served'\n",
+                    dir.display()
+                )
+            };
+            fs::write(dir.join("curl"), script).unwrap();
+            fs::set_permissions(dir.join("curl"), fs::Permissions::from_mode(0o700)).unwrap();
+            if let Some(served) = serving {
+                fs::write(dir.join("served"), served).unwrap();
+            }
+            side
+        }
+
+        fn source(&self) -> Source {
+            let dir = self.0.path();
+            Source::downloaded_by_client(
+                HERE.map(str::to_owned),
+                ClientFetch::new(dir.join("curl"), Some(dir.join("cache"))),
+            )
+        }
+
+        fn fetches(&self) -> String {
+            fs::read_to_string(self.0.path().join("fetches")).unwrap_or_default()
+        }
+
+        /// Where this machine's build is cached.
+        fn cached(&self) -> std::path::PathBuf {
+            self.0.path().join("cache/0.4.0").join(here())
+        }
+    }
+
+    /// The one of [`HERE`] this machine runs.
+    fn here() -> &'static str {
+        let uname = std::process::Command::new("uname")
+            .arg("-sm")
+            .output()
+            .unwrap();
+        let uname = String::from_utf8(uname.stdout).unwrap();
+        let mut words = uname.split_whitespace();
+        let targets = targets(words.next().unwrap(), words.next().unwrap());
+        targets
+            .iter()
+            .copied()
+            .find(|target| HERE.contains(target))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_build_the_client_downloads_is_checked_cached_and_uploaded() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let client = ClientSide::new(Some(&script), false);
+        let builds = Builds::new(vec![client.source()], sums_of(&script));
+        let total = script.len() as u64;
+        assert_eq!(
+            installing(&home, &builds).await,
+            (
+                Installed::Done,
+                State::Installing {
+                    from: BuildSource::DownloadedByClient,
+                    sent: total,
+                    total
+                }
+            )
+        );
+        assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
+        assert_eq!(fs::read_to_string(client.cached()).unwrap(), script);
+        let fetched = client.fetches();
+        assert_eq!(
+            fetched.trim_end(),
+            format!(
+                "-fsSL --proto =https --proto-redir =https --connect-timeout 20 --max-filesize 67108864 -- \
+                 https://github.com/solo-swe/corridor/releases/download/v0.4.0/corridor-bridge-{}",
+                here()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cached_build_is_uploaded_without_fetching() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let client = ClientSide::new(None, true);
+        fs::create_dir_all(client.cached().parent().unwrap()).unwrap();
+        fs::write(client.cached(), &script).unwrap();
+        let builds = Builds::new(vec![client.source()], sums_of(&script));
+        assert_eq!(installing(&home, &builds).await.0, Installed::Done);
+        assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
+        assert_eq!(client.fetches(), "", "nothing was fetched");
+    }
+
+    #[tokio::test]
+    async fn a_cached_build_that_doesnt_match_is_fetched_again() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let client = ClientSide::new(Some(&script), false);
+        fs::create_dir_all(client.cached().parent().unwrap()).unwrap();
+        fs::write(client.cached(), "tampered with in the cache").unwrap();
+        let builds = Builds::new(vec![client.source()], sums_of(&script));
+        assert_eq!(installing(&home, &builds).await.0, Installed::Done);
+        assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
+        assert_eq!(fs::read_to_string(client.cached()).unwrap(), script);
+        assert_ne!(client.fetches(), "");
+    }
+
+    #[tokio::test]
+    async fn a_fetched_build_whose_sum_doesnt_match_is_neither_cached_nor_uploaded() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let client = ClientSide::new(Some("#!/bin/sh\necho 0.4.0\n# not released\n"), false);
+        let builds = Builds::new(vec![client.source()], sums_of(&script));
+        let (installed, _) = installing(&home, &builds).await;
+        assert!(
+            failed_with(
+                &installed,
+                "the download on this machine: the build fetched from https://github.com/solo-swe/corridor/releases/download/v0.4.0/corridor-bridge-"
+            ) && failed_with(&installed, "doesn't match the sum compiled into the client"),
+            "{installed:?}"
+        );
+        assert!(!client.cached().exists(), "nothing is cached");
+        assert_eq!(files_in_install_folder(&home), 0, "nothing is uploaded");
+    }
+
+    #[tokio::test]
+    async fn a_machine_without_curl_says_so() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let cache = TempDir::new("fetch");
+        let builds = Builds::new(
+            vec![Source::downloaded_by_client(
+                HERE.map(str::to_owned),
+                ClientFetch::new(
+                    "/nonexistent/corridor-test/curl",
+                    Some(cache.path().to_owned()),
+                ),
+            )],
+            sums_of(&script),
+        );
+        let (installed, _) = installing(&home, &builds).await;
+        assert!(
+            failed_with(
+                &installed,
+                "the download on this machine: this machine has no curl"
+            ),
+            "{installed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn all_three_sources_failing_give_each_reason() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let client = ClientSide::new(None, true);
+        let builds = Builds::new(
+            vec![
+                source("the embedded builds", &HERE, "tampered"),
+                downloads(),
+                client.source(),
+            ],
+            sums_of(&script),
+        );
+        // A remote with neither `curl` nor `wget`.
+        let (installed, state) = installing_with(&home, &[], &script, &builds).await;
+        let Installed::Failed(Error::InstallFailed { reason }) = installed else {
+            panic!("{installed:?}");
+        };
+        let parts: Vec<_> = reason.split("; ").collect();
+        assert_eq!(parts.len(), 3, "{reason}");
+        assert!(
+            parts[0].starts_with("the embedded builds: its build for")
+                && parts[1] == "the download on the remote: the remote has neither curl nor wget"
+                && parts[2].starts_with("the download on this machine: fetching https://")
+                && parts[2].ends_with("failed: curl: (22) The requested URL returned error: 404"),
+            "{reason}"
+        );
+        assert!(
+            matches!(
+                state,
+                State::Installing {
+                    from: BuildSource::DownloadedByClient,
+                    ..
+                }
+            ),
+            "{state:?}"
+        );
+        assert_eq!(files_in_install_folder(&home), 0);
     }
 }

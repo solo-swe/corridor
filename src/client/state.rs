@@ -50,6 +50,9 @@ pub enum BuildSource {
     Embedded,
     /// Downloaded by the remote itself from corridor's release, with `curl` or `wget`.
     DownloadedByRemote,
+    /// Downloaded by the client from corridor's release, with the system's `curl`, or taken from its cache, then
+    /// uploaded.
+    DownloadedByClient,
 }
 
 /// The machine the bridge runs on, from its HELLO. Data from the remote, to show.
