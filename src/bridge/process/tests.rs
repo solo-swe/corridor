@@ -9,13 +9,13 @@ fn args(list: &[&str]) -> Vec<OsString> {
 #[test]
 fn bad_usage_exits_64() {
     for list in [&[][..], &["serve"], &["corridor", "extra"], &["--help"]] {
-        assert_eq!(main_with(&args(list)), USAGE, "{list:?}");
+        assert_eq!(main_with(&args(list), None), USAGE, "{list:?}");
     }
 }
 
 #[test]
 fn version_exits_0() {
-    assert_eq!(main_with(&args(&["--version"])), 0);
+    assert_eq!(main_with(&args(&["--version"]), None), 0);
 }
 
 #[test]
@@ -45,7 +45,7 @@ async fn a_tcp_endpoint_is_reached_on_the_loopback_address() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let endpoint = EndpointSpec::Tcp(std::num::NonZeroU16::new(port).unwrap());
-    let (connected, accepted) = tokio::join!(connect(endpoint, None), listener.accept());
+    let (connected, accepted) = tokio::join!(connect(endpoint, None, None), listener.accept());
     let Reached::Socket(Connected::Tcp(stream)) = connected.unwrap() else {
         panic!("not a TCP connection");
     };
@@ -67,7 +67,7 @@ async fn a_tcp_port_nobody_listens_on_fails_naming_both_loopback_addresses() {
         .unwrap()
         .port();
     let endpoint = EndpointSpec::Tcp(std::num::NonZeroU16::new(port).unwrap());
-    let Err(error) = connect(endpoint, None).await else {
+    let Err(error) = connect(endpoint, None, None).await else {
         panic!("connected to a port nobody listens on");
     };
     let message = error.to_string();
@@ -86,7 +86,7 @@ fn bridge() {
     let Ok(mode) = env::var("CORRIDOR_TEST_HOST") else {
         return;
     };
-    let code = main_with(&args(&[mode.as_str()]));
+    let code = main_with(&args(&[mode.as_str()]), None);
     std::process::exit(i32::from(code));
 }
 

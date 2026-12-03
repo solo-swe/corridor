@@ -1,7 +1,8 @@
 //! One connection, relayed: the client's HELLO names the endpoint; the bridge reaches it, passes the HELLOs between
 //! them, adding its machine's details to the endpoint's, and then copies bytes both ways until either side ends.
 //! Flow control, the limits and the streams are the client's and the endpoint's: the bridge looks at no frame after
-//! the HELLOs. A command endpoint is the exception: it speaks no wire, so the bridge serves its streams itself.
+//! the HELLOs. Command and library endpoints are the exception: they speak no wire, so the bridge serves their streams
+//! itself.
 
 use std::future::Future;
 use std::io;
@@ -10,13 +11,15 @@ use std::sync::Arc;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
-use super::command::{Command, Commands};
+use super::Untyped;
+use super::command::Command;
+use super::library::{self, Library};
 use crate::endpoint::EndpointSpec;
-use crate::remote::connection;
+use crate::remote::{Handle, connection};
 use crate::wire::frame::{Frame, Kind};
 use crate::wire::io::{FrameReader, FrameWriter, ReadError};
 use crate::wire::messages::{
-    BAD_ENDPOINT, ENDPOINT_UNAVAILABLE, EndError, Hello, Host, WIRE_VERSION, from_payload,
+    App, BAD_ENDPOINT, ENDPOINT_UNAVAILABLE, EndError, Hello, Host, WIRE_VERSION, from_payload,
     to_payload,
 };
 use crate::wire::streams::StreamId;
@@ -42,17 +45,20 @@ pub(crate) enum Failure {
     /// The endpoint couldn't be reached, or didn't greet; the client was told, in the bridge's HELLO.
     #[error("{0}")]
     Unavailable(String),
-    /// Serving a command endpoint's streams failed.
-    #[error("serving the command's streams: {0}")]
-    Commands(connection::Failure),
+    /// Serving a command's or a library's streams failed.
+    #[error("serving the endpoint's streams: {0}")]
+    Served(connection::Failure),
 }
 
-/// What `connect` reached at the endpoint.
+/// What `connect` reached at the endpoint. An error of the kind [`io::ErrorKind::InvalidData`] is an endpoint that is
+/// there but that corridor can't use (`bad_endpoint`); any other, one that isn't there (`endpoint_unavailable`).
 pub(crate) enum Reached<S> {
     /// A socket, which speaks the wire: the bridge splices.
     Socket(S),
     /// A command, which the bridge runs once per stream, serving the streams itself.
     Command(Command),
+    /// A library, loaded, which the bridge calls for each stream, serving the streams itself.
+    Library(Arc<dyn Library>),
 }
 
 /// Relays one connection between the client on `input` and `output` and the endpoint `connect` reaches. Returns when
@@ -104,24 +110,26 @@ where
         Ok(Reached::Command(command)) => {
             // A command has no HELLO of its own: the bridge answers with the client's app, so the app's version is
             // its command's to check (an argument can carry it).
-            send_hello(
-                &mut client,
-                &Hello {
-                    corridor: WIRE_VERSION,
-                    app: hello.app.clone(),
-                    endpoint: None,
-                    host: Some(host),
-                    error: None,
-                },
-            )
-            .await?;
-            return connection::serve_streams::<Commands, Command, _, _>(
-                Arc::new(command),
-                from_client,
-                client,
-            )
-            .await
-            .map_err(Failure::Commands);
+            let app = hello.app.clone();
+            return serve_here(client, from_client, app, host, command).await;
+        }
+        Ok(Reached::Library(loaded)) => {
+            // The library names its app, which the client checks, as an endpoint's HELLO would.
+            return match serde_json::from_slice::<App>(&loaded.app()) {
+                Ok(app) => {
+                    serve_here(client, from_client, app, host, library::Endpoint(loaded)).await
+                }
+                Err(error) => {
+                    let message = format!("{described} names its app wrongly: {error}");
+                    send_hello(&mut client, &refuse(BAD_ENDPOINT, message.clone())).await?;
+                    Err(Failure::Unavailable(message))
+                }
+            };
+        }
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            let message = format!("{described} can't be used: {error}");
+            send_hello(&mut client, &refuse(BAD_ENDPOINT, message.clone())).await?;
+            return Err(Failure::Unavailable(message));
         }
         Err(error) => {
             let message = format!("nothing answers at {described}: {error}");
@@ -167,6 +175,36 @@ where
     output.flush().await?;
     splice(input, to_endpoint, endpoint_in, output).await;
     Ok(())
+}
+
+/// Serves the streams of an endpoint that speaks no wire (a command, a library) in the bridge itself, with `handler`,
+/// once the client is told the endpoint's `app` and the machine's details.
+async fn serve_here<R, W, H>(
+    mut client: FrameWriter<W>,
+    from_client: FrameReader<R>,
+    app: App,
+    host: Host,
+    handler: H,
+) -> Result<(), Failure>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin + Send + 'static,
+    H: Handle<Untyped>,
+{
+    send_hello(
+        &mut client,
+        &Hello {
+            corridor: WIRE_VERSION,
+            app,
+            endpoint: None,
+            host: Some(host),
+            error: None,
+        },
+    )
+    .await?;
+    connection::serve_streams::<Untyped, H, _, _>(Arc::new(handler), from_client, client)
+        .await
+        .map_err(Failure::Served)
 }
 
 /// The endpoint's HELLO, or the error code and why for the client.

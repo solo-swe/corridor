@@ -8,6 +8,7 @@
 //! An app writes its [`Protocol`], with the [`Endpoint`] where its remote side listens; its remote side, with
 //! [`remote::serve`]; and its client, with [`Client`]. The bridge between them is corridor's.
 
+mod abi;
 mod bridge;
 mod client;
 mod endpoint;
@@ -27,16 +28,43 @@ pub use endpoint::Endpoint;
 pub use protocol::Protocol;
 pub use remote_error::RemoteError;
 
-/// Not part of corridor's API: the `corridor-bridge` program's `main`, and what corridor's own tests use to run the
-/// bridge from their build. They may change in any release.
+/// Not part of corridor's API: the `corridor-bridge` program's `main` and its library loader's interface, what
+/// `remote::export!` expands to, and what corridor's own tests use to run the bridge from their build. They may change
+/// in any release.
 #[doc(hidden)]
 pub mod __private {
+    use std::path::PathBuf;
     use std::process::ExitCode;
 
-    /// The bridge's `main`.
+    /// corridor's C ABI, between the bridge and a library endpoint.
+    pub mod abi {
+        pub use crate::abi::*;
+    }
+    pub use crate::bridge::library::{Item, Library, LibraryStream, Opener, StreamKind};
+
+    /// What `remote::export!` expands to.
+    pub mod export {
+        pub use crate::abi::VERSION as ABI_VERSION;
+        pub use crate::remote::export::{Serve, Stream, exported, into_raw};
+    }
+
+    /// The bridge's `main`, which reaches no library endpoint.
     #[must_use]
     pub fn bridge_main() -> ExitCode {
-        crate::bridge::main()
+        crate::bridge::main(None)
+    }
+
+    /// The bridge's `main`, which loads library endpoints with `opener`: the `corridor-bridge` program's.
+    #[must_use]
+    pub fn bridge_main_with(opener: Opener) -> ExitCode {
+        crate::bridge::main(Some(opener))
+    }
+
+    /// This machine through a bridge that runs in this process, with no SSH and no program: its home is `home`, and
+    /// it loads library endpoints with `opener`. For the bridge program's tests.
+    #[must_use]
+    pub fn in_memory_target(home: impl Into<PathBuf>, opener: Option<Opener>) -> crate::Target {
+        crate::client::in_memory_target(home.into(), opener)
     }
 
     /// corridor's version, which names the installed bridge.

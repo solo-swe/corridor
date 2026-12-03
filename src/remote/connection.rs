@@ -361,7 +361,8 @@ impl<P: Protocol, H: Handle<P>> Streams<P, H> {
     }
 }
 
-fn end(id: StreamId, error: Option<RemoteError>) -> Frame {
+/// A stream's END, with the handler's error if it failed.
+pub(crate) fn end(id: StreamId, error: Option<RemoteError>) -> Frame {
     let end = End {
         error: error.map(|error| EndError {
             code: error.code().to_owned(),
@@ -387,7 +388,8 @@ fn end(id: StreamId, error: Option<RemoteError>) -> Frame {
     })
 }
 
-fn reply<T: serde::Serialize>(id: StreamId, value: &T) -> Result<Frame, RemoteError> {
+/// A call's reply as a frame: `bad_reply` when it doesn't serialize, `too_large` over the limit.
+pub(crate) fn reply<T: serde::Serialize>(id: StreamId, value: &T) -> Result<Frame, RemoteError> {
     let payload = to_payload(value).map_err(|error| {
         RemoteError::new("bad_reply", format!("the answer didn't serialize: {error}"))
     })?;

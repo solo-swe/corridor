@@ -1,7 +1,9 @@
 //! The transport (the design's §4): one duplex byte stream to a command on the remote. The system's `ssh`
-//! ([`ssh::SystemSsh`]) is one transport; [`local::Local`], with no SSH, is another.
+//! ([`ssh::SystemSsh`]) is one transport; [`local::Local`], with no SSH, is another; [`memory::InMemory`], with the
+//! bridge in this process, a third, for the bridge program's tests.
 
 pub(crate) mod local;
+pub(crate) mod memory;
 pub(crate) mod ssh;
 
 use std::future::Future;

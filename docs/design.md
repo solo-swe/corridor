@@ -61,7 +61,8 @@ connection, it connects to the endpoint, passes the HELLOs, and then copies byte
   app's `NAME`, `VERSION` and `ENDPOINT`, and its request, reply and event types (§3.1).
 - **Endpoint:** where the app's remote side listens on the remote machine, named by the protocol: a Unix socket
   (`Endpoint::unix`) or a TCP port on the loopback address (`Endpoint::tcp`), which speak corridor's wire; or a
-  command the bridge runs once per stream (`Endpoint::command`); later a library (§3.4).
+  command the bridge runs once per stream (`Endpoint::command`); or a shared library the bridge loads and calls
+  through corridor's C ABI (`Endpoint::library`) (§3.4).
 - **Version** is the protocol's `VERSION`, which both sides check in the HELLO; the **wire version** is corridor's
   own, in the preamble and the HELLO (§5). The bridge's version is corridor's: a client starts the bridge of its own
   corridor version (§6.3).
@@ -70,7 +71,8 @@ connection, it connects to the endpoint, passes the HELLOs, and then copies byte
 - **Route:** how a machine is reached over SSH: `OpenSsh` (the user's own setup) or `Tailscale` (§4.4). A route
   finds the machine, says which host keys to trust, and builds the `ssh` command.
 - **Transport:** what carries the bytes: one duplex byte stream to a command on the remote. `SystemSsh` runs a route's
-  `ssh`; `Local` runs the bridge as a child process, for tests and this machine (§4).
+  `ssh`; `Local` runs the bridge as a child process, for tests and this machine (§4); `InMemory`, not public, runs the
+  bridge's relay in the client's own process, for the bridge program's tests (§10).
 - **Connection:** one transport's stream from a client through one bridge process to the endpoint, carrying every
   stream to that machine. A dropped connection is reconnected (§7).
 - **Stream:** one request and what answers it, on a connection. Its **kind** is a **call** (one reply), a
@@ -242,6 +244,19 @@ Unlike a Unix socket, a loopback port is open to every local user, so an app tha
 - **`EventSink::send`** waits while the connection's outgoing queue is full; **`ByteSink::write`** waits for the
   client's credit (§5).
 
+**A library endpoint** is the same handler in a crate built as a `cdylib`, exported instead of served:
+
+```rust
+corridor::remote::export!(NotesLink, Handler::new());   // the C functions of corridor's ABI (§3.4)
+```
+
+The handler expression is evaluated once, when the bridge opens the first stream. The library runs it on a Tokio
+runtime of its own, on a thread of its own, in the bridge's process; each stream is a task there, and its sinks feed a
+short queue that the bridge's `corridor_next` drains, so `EventSink::send` and `ByteSink::write` wait as they do over
+a socket. A handler that panics ends its stream with `library_failed`; the library goes on serving others. The
+generated functions are `unsafe` code in the app's crate, which the macro allows, so that crate may deny
+`unsafe_code` but not forbid it.
+
 ### 3.4 The bridge and the endpoint
 
 **The bridge's transport is the SSH channel's standard input and output.** `sshd` starts the bridge for the
@@ -281,11 +296,42 @@ on its standard input:
 - **A canceled stream** (`RESET`, `END` on a subscription, or the connection gone) sends the command `SIGTERM`; the
   bridge reaps it. The 64-stream limit bounds the processes.
 
+**A library endpoint** speaks no wire either: the bridge loads the shared library once per connection and serves the
+streams itself, as for a command, calling the library for each. It is the one endpoint whose code runs in the
+bridge's process. The bridge answers the client's HELLO with the app the library names (`corridor_app`), which the
+client checks as it checks a socket endpoint's.
+
+- **corridor's C ABI** is versioned and small, one set of functions per stream ([`corridor.h`](corridor.h)):
+
+  | Function | Does |
+  |---|---|
+  | `uint32_t corridor_abi_version(void)` | the ABI's version, now 1; the bridge calls it first, and nothing else if it isn't its own |
+  | `const uint8_t *corridor_app(size_t *len)` | the app, `{"name", "version"}`, in a buffer the library keeps |
+  | `corridor_stream *corridor_open(uint32_t kind, const uint8_t *request, size_t len)` | opens a call (1), subscription (2) or bytes stream (3) with its request as JSON; returns at once |
+  | `int32_t corridor_next(corridor_stream *, uint8_t **data, size_t *len)` | blocks until the stream's next item: `END` (0), `REPLY` (1), `EVENT` (2), `DATA` (3) or `ERROR` (4, `{"code", "message", "retryable"}`), its buffer the bridge's |
+  | `void corridor_cancel(corridor_stream *)` | cancels it, from any thread, also while `corridor_next` blocks, which then returns `END` soon |
+  | `void corridor_close(corridor_stream *)` | frees it, once no `corridor_next` runs |
+  | `void corridor_free(uint8_t *data, size_t len)` | frees a buffer `corridor_next` gave |
+
+  Cancel and close are two calls so that a stream is never freed while another thread blocks in it.
+- **Blocking calls run on threads of their own** (the runtime's blocking pool), one `corridor_next` at a time per
+  stream. A bytes stream asks for its next piece only when the client has credit, so a library that produces faster
+  waits in `corridor_next`, which is its flow control.
+- **Safe on the bridge's side:** the `corridor` crate has no `unsafe`; it serves the streams through two traits
+  (a loaded library, and one of its streams) with byte slices in and owned buffers out. The `corridor-bridge` program
+  implements them in one module, its only `unsafe` code, with `libloading`: it checks the file is there, loads it,
+  checks the version, copies each buffer and gives it back to `corridor_free` at once, so no pointer or lifetime
+  leaves that module. A library is never unloaded: its threads may outlive any stream, and the process ends with the
+  connection anyway.
+- **What goes wrong:** a reply or an event that isn't JSON ends the stream with `bad_reply` or `bad_event`; one over
+  4 MiB with `too_large`; an item the ABI doesn't have, or of the wrong kind, with `library_failed`; the library's
+  `ERROR` with its own code.
+
 | What goes wrong | What the bridge does | What the client sees |
 |---|---|---|
 | The client's HELLO is missing, malformed, of another wire, or names no endpoint or an endpoint outside its pattern | exits 70, the reason on stderr, before any HELLO | `ProtocolMismatch` with that reason |
-| Nothing answers at the endpoint, or it closes before its HELLO; or a command's program isn't there | sends a HELLO with `error.code = "endpoint_unavailable"`, then exits 69 | `EndpointUnavailable`, retryable: open streams fail with it, and the client reconnects after a backoff |
-| The endpoint doesn't speak the wire (its first frame isn't a HELLO, or doesn't decode) | sends a HELLO with `error.code = "bad_endpoint"`, then exits 69 | `ProtocolMismatch` |
+| Nothing answers at the endpoint, or it closes before its HELLO; or a command's program or a library's file isn't there | sends a HELLO with `error.code = "endpoint_unavailable"`, then exits 69 | `EndpointUnavailable`, retryable: open streams fail with it, and the client reconnects after a backoff |
+| The endpoint doesn't speak the wire (its first frame isn't a HELLO, or doesn't decode); or a library's file doesn't load as one, lacks one of the ABI's functions, is of another ABI version or names no app | sends a HELLO with `error.code = "bad_endpoint"`, then exits 69 | `ProtocolMismatch` |
 | The endpoint is another app or version | passes its HELLO on | `ProtocolMismatch`, the client's own check |
 
 **The endpoint, named by the protocol, is where the app's remote side listens:**
@@ -295,11 +341,11 @@ on its standard input:
 | **Unix socket**, `Endpoint::unix(path)` | starts with `/` or `~/` (the SSH user's home); at most 255 bytes; parts of letters, digits, `.`, `_`, `-` and spaces, none empty, `.` or `..` | connects once per connection | listens and speaks the wire: a Rust app calls `corridor::remote::serve(listener, handler)` |
 | **TCP port**, on the loopback address only, `Endpoint::tcp(port)` | a port, 1 to 65535 | connects once per connection to `127.0.0.1:<port>`, else `[::1]:<port>`, and never to another address | listens on a loopback address and speaks the wire: `corridor::remote::serve(listener, handler)` with a `TcpListener`, refused on any other address |
 | **Command**, `Endpoint::command(&[program, args…])` | the program a path as for a Unix socket, or a name of letters, digits, `.`, `_` and `-` not starting with `-`; at most 32 arguments of at most 1024 bytes each, no control characters | runs it once per stream, as an argument list: the request as JSON on stdin, the answer on stdout (above) | is a CLI |
-| **Library** (planned) | a shared library's path | loads it and calls it through corridor's C ABI | exports that ABI |
+| **Library**, `Endpoint::library(path)` | a path as for a Unix socket | loads it once per connection and calls it through corridor's C ABI (above) | exports that ABI: a Rust app with `corridor::remote::export!` (§3.3) |
 
-The HELLO carries the endpoint as data (`{"unix": "~/…"}`, `{"tcp": 7340}`, a number and never an address, or
-`{"command": ["notes", "--corridor"]}`); the bridge checks it against its pattern again, and nothing in it goes
-through a shell.
+The HELLO carries the endpoint as data (`{"unix": "~/…"}`, `{"tcp": 7340}`, a number and never an address,
+`{"command": ["notes", "--corridor"]}`, or `{"library": "~/…"}`); the bridge checks it against its pattern again, and
+nothing in it goes through a shell.
 
 Rejected for corridor itself: the bridge as a network server (a TCP port on the remote, its own authentication,
 a firewall's say), and one SSH command per request (a process per call, no subscriptions, sshd's `MaxSessions`, the
@@ -707,7 +753,8 @@ further. Its answers are data.
 | No command built from untrusted strings | the install and start commands are fixed; only corridor's version, which matches a strict pattern, goes in (§6.2). The endpoint travels in the HELLO, as data; a command endpoint is run as an argument list, never through a shell, its program and arguments checked against their pattern |
 | What's installed is what was released | every build, whatever its source, is checked against the SHA-256 sums the client carries: before it is uploaded and again on the remote, and a download on the remote before it is run: the release's against the compiled-in `SHA256SUMS`, and a repository build's own bridge, compiled into the same client, against its own sum; a build without a sum is never installed; `--version` run before the rename; a `.part` file until then (§6.1, §6.2) |
 | The remote, or the client, downloads only corridor's release | from an address fixed in the client, with only corridor's version and a target from the client's table in it; `curl` held to HTTPS, redirects too; only builds whose sums the release compiled in, so a client built from the repository fetches nothing; on the remote, the file checked against the compiled-in sum before it runs, and removed if it fails; on the client, run as an argument list with no shell, at most 64 MiB read, checked before it is cached or uploaded, and a cached file checked again each time it is used (§6.1, §6.2) |
-| The bridge reaches only the endpoint the client's protocol names | the endpoint is checked against its pattern by the client and again by the bridge: a Unix socket's path starts with `/` or `~/` and has no empty, `.` or `..` part and nothing but letters, digits, `.`, `_`, `-` and spaces; a TCP endpoint is a port other than 0, which the bridge reaches on `127.0.0.1` or `::1` only, the HELLO carrying no address; a command's program is such a path or a plain name found on `PATH`, with at most 32 arguments of at most 1024 bytes and no control characters (§3.4). The bridge runs no program but the one a command endpoint names, which the SSH user could run anyway; it adds no file or network service on the remote |
+| The bridge reaches only the endpoint the client's protocol names | the endpoint is checked against its pattern by the client and again by the bridge: a Unix socket's path starts with `/` or `~/` and has no empty, `.` or `..` part and nothing but letters, digits, `.`, `_`, `-` and spaces; a TCP endpoint is a port other than 0, which the bridge reaches on `127.0.0.1` or `::1` only, the HELLO carrying no address; a command's program is such a path or a plain name found on `PATH`, with at most 32 arguments of at most 1024 bytes and no control characters; a library's file is such a path (§3.4). The bridge runs no program but the one a command endpoint names, and no code in its own process but the library a library endpoint names, both of which the SSH user could run anyway; it adds no file or network service on the remote |
+| A library endpoint is called only through the checked ABI | the bridge calls `corridor_abi_version` first and nothing else unless it is its own version; all its `unsafe` is one module of the `corridor-bridge` program, which copies every buffer and frees it through the library, so no pointer leaves it; the `corridor` crate itself has none. What can't be checked (each function's signature, what the library's initializers do) is the app's library, which runs as the SSH user with no more rights than the user's login (§3.4) |
 | The bridge runs as the SSH user, opens no port, stays only as long as its channel | §6.4. It can open only what the SSH user could: the app's socket is as private as the app makes it, and corridor's examples make it the user's alone |
 | The bridge treats the endpoint's HELLO as untrusted | it must decode as a HELLO within the frame limits, or the client is told `bad_endpoint`; after the HELLOs the bridge passes bytes and interprets none |
 | The client treats every frame as untrusted | typed decoding, the size and stream limits (§5), errors from a closed set |
@@ -733,11 +780,23 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
 - **The endpoint's patterns:** paths in and out of the Unix pattern, a TCP port as the HELLO carries it, and 0, out of
   range, a string or an address refused; command lines in and out of the pattern (relative, `..`, shell characters,
   control characters, too many or too long arguments), and the program found on `PATH` in order, under `~/`, or not
-  at all. A failed command's error from its last stderr line, typed or `command_failed`.
+  at all. A failed command's error from its last stderr line, typed or `command_failed`. A library's path as the
+  HELLO carries it, and one outside the pattern refused.
 - **The bridge's relay**, in memory with fake endpoints: a pipelined start, a bytes stream of several windows, an
   endpoint that refuses, closes before its HELLO, speaks garbage or is of another version, and every bad client
   HELLO; and as a process, its exit codes, and a TCP endpoint reached on the loopback address (`TCP_NODELAY` set) or
   failing with both loopback addresses named.
+- **The library endpoint**, in three layers. An exported handler, driven from plain threads as the C functions drive
+  it: each stream kind, a bytes stream past the window as its data is taken, a handler error, a bad request and an
+  unknown kind, a cancel while `corridor_next` blocks (the handler's future dropped), a panic (`library_failed`), and
+  a protocol whose name breaks the pattern naming no app. A client through the bridge's relay to an exported handler
+  over the `InMemory` transport: each stream kind, a reply over 4 MiB, a canceled subscription with the connection
+  kept, a library that isn't there (`EndpointUnavailable`), a bridge with no loader, a library of another ABI version
+  or naming no app (`ProtocolMismatch`, `bad_endpoint`), one of another app (the client's own check), and each wrong
+  item a library may give. And in the bridge program, a real `cdylib` exported with `export!` (`bridge/test-library`,
+  built by the tests with a nested `cargo build`), loaded by the program's loader over `InMemory`: each stream kind,
+  a handler error and a panic with the connection kept, canceled subscriptions, a build exporting another ABI
+  version, a file that isn't a library and a library that isn't there.
 - **The remote side's listener:** a TCP listener on a loopback address served; one on any other address (`0.0.0.0`,
   `::`, a LAN address, a link-local one, an IPv4-mapped one) refused.
 - **Client, bridge and endpoint together** over the `Local` transport (no SSH), with a test protocol: calls,

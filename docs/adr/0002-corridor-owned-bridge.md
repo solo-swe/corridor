@@ -142,12 +142,21 @@ source's reason, or `UnsupportedPlatform` when corridor has no build for the pla
    initializers run and a symbol's type can't be checked; `abi_stable` checks layouts at load, but only between Rust
    libraries built with it, which would shut out C and other languages. The proposal:
    - **`libloading`**, as a dependency of the bridge program only, never of the `corridor` library;
-   - **all `unsafe` in one module**, `bridge/library/ffi.rs`, under `#![allow(unsafe_code)]` with its reason, while
+   - **all `unsafe` in one module**, the program's `src/library.rs`, under `#![allow(unsafe_code)]` with its reason, while
      every other module keeps `forbid`;
    - **a safe interface out of it:** `Library::open(path)`, and `call`, `subscribe` and `read` taking byte slices and
      returning owned buffers. The module does the ABI-version check, the null checks and the freeing through the
      library's own `corridor_free`, so no pointer or lifetime crosses its boundary;
    - **`corridor::remote::export!`** generates the app's side of the ABI, so its `unsafe` is in code corridor writes
      and tests.
+
+   **Decided** as proposed (the design's §3.3 and §3.4, and `docs/corridor.h`), with these details:
+   - the ABI has one set of functions per stream (open, next, cancel, close), with the requests, replies and events as
+     JSON, so a library in C needs no knowledge of corridor's wire;
+   - the program's crate denies `unsafe_code` rather than forbidding it, since a crate-wide `forbid` can't be lifted
+     for one module;
+   - the `corridor` crate passes the program's loader into its relay, so it has no `unsafe` and no `libloading`;
+   - the tests reach a real exported library through the bridge's relay running in the test's own process, a
+     transport that isn't public.
 2. **The embedded builds' size:** about 2 MiB each after stripping, so about 4 MiB in the companion crate, under
    crates.io's 10 MiB. A feature turns them off for apps that don't want the weight.

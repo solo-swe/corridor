@@ -11,6 +11,7 @@ use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::command::Command;
+use super::library::Opener;
 use super::relay::{self, Failure, Reached};
 use super::{VERSION, prune};
 use crate::endpoint::EndpointSpec;
@@ -24,10 +25,10 @@ pub(crate) const UNAVAILABLE: u8 = 69;
 /// A protocol failure.
 pub(crate) const PROTOCOL: u8 = 70;
 
-/// The program's exit code for `args` (without the program's name).
-pub(crate) fn main_with(args: &[OsString]) -> u8 {
+/// The program's exit code for `args` (without the program's name), loading library endpoints with `opener`.
+pub(crate) fn main_with(args: &[OsString], opener: Option<Opener>) -> u8 {
     match args {
-        [mode] if mode == "corridor" => serve_stdio(),
+        [mode] if mode == "corridor" => serve_stdio(opener),
         [flag] if flag == "--version" => {
             println!("{VERSION}");
             0
@@ -39,7 +40,7 @@ pub(crate) fn main_with(args: &[OsString]) -> u8 {
     }
 }
 
-fn serve_stdio() -> u8 {
+fn serve_stdio(opener: Option<Opener>) -> u8 {
     let wire_out = match take_stdout() {
         Ok(output) => output,
         Err(error) => {
@@ -74,7 +75,7 @@ fn serve_stdio() -> u8 {
             ))
         })?;
         relay::relay(input, output, host_info(), |endpoint| {
-            connect(endpoint, home)
+            connect(endpoint, home, opener)
         })
         .await
     });
@@ -82,7 +83,8 @@ fn serve_stdio() -> u8 {
     exit_code(relayed)
 }
 
-fn exit_code(relayed: Result<(), Failure>) -> u8 {
+/// The exit code for how relaying ended; a failure's reason goes to standard error.
+pub(crate) fn exit_code(relayed: Result<(), Failure>) -> u8 {
     match relayed {
         Ok(()) => 0,
         Err(failure) => {
@@ -95,8 +97,13 @@ fn exit_code(relayed: Result<(), Failure>) -> u8 {
     }
 }
 
-/// Reaches the endpoint, `~/` being `home`: a socket, or the command found on the bridge's `PATH`.
-async fn connect(endpoint: EndpointSpec, home: Option<PathBuf>) -> io::Result<Reached<Connected>> {
+/// Reaches the endpoint, `~/` being `home`: a socket, the command found on the bridge's `PATH`, or the library
+/// `opener` loads.
+pub(crate) async fn connect(
+    endpoint: EndpointSpec,
+    home: Option<PathBuf>,
+    opener: Option<Opener>,
+) -> io::Result<Reached<Connected>> {
     match endpoint {
         #[cfg(unix)]
         EndpointSpec::Unix(path) => {
@@ -119,6 +126,19 @@ async fn connect(endpoint: EndpointSpec, home: Option<PathBuf>) -> io::Result<Re
         EndpointSpec::Command(line) => {
             Command::find(&line, home.as_deref(), env::var_os("PATH").as_deref())
                 .map(Reached::Command)
+        }
+        EndpointSpec::Library(path) => {
+            let path = path
+                .resolve(home.as_deref())
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder for ~/"))?;
+            let opener = opener.ok_or_else(|| {
+                io::Error::new(io::ErrorKind::Unsupported, "this bridge loads no library")
+            })?;
+            // Loading runs the library's initializers, which may block.
+            let loaded = tokio::task::spawn_blocking(move || opener(&path))
+                .await
+                .map_err(io::Error::other)??;
+            Ok(Reached::Library(loaded.into()))
         }
     }
 }
@@ -150,7 +170,7 @@ async fn connect_loopback(port: u16) -> io::Result<tokio::net::TcpStream> {
 }
 
 /// The endpoint's connection, a Unix socket's or a TCP one's.
-enum Connected {
+pub(crate) enum Connected {
     #[cfg(unix)]
     Unix(tokio::net::UnixStream),
     Tcp(tokio::net::TcpStream),
@@ -268,7 +288,7 @@ fn streams(wire_out: Writer) -> io::Result<(Reader, Writer)> {
 }
 
 /// What the HELLO says about this machine.
-fn host_info() -> Host {
+pub(crate) fn host_info() -> Host {
     Host {
         version: Version::new(VERSION).expect("corridor's version matches the name pattern"),
         os: env::consts::OS.to_owned(),

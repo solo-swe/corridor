@@ -12,28 +12,15 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufRead
 use tokio::process::{Child, ChildStdout};
 use tokio::task::JoinHandle;
 
-use crate::endpoint::{CommandLine, Endpoint};
+use super::Untyped;
+use crate::RemoteError;
+use crate::endpoint::CommandLine;
 use crate::remote::{ByteSink, Ctx, EventSink, Handle};
 use crate::wire::frame::{MAX_DATA, MAX_MSG};
 use crate::wire::messages::EndError;
-use crate::{Protocol, RemoteError};
 
 /// The last part of a command's standard error kept, for its error.
 const STDERR_TAIL: usize = 4 * 1024;
-
-/// A command endpoint's protocol: the bridge knows no app's types, so every message is JSON as it came.
-pub(crate) struct Commands;
-
-impl Protocol for Commands {
-    // Never checked: the bridge answers the client's HELLO with the client's own app.
-    const NAME: &'static str = "command";
-    const VERSION: u32 = 0;
-    const ENDPOINT: Endpoint = Endpoint::command(&["command"]);
-    type Call = Value;
-    type Reply = Value;
-    type Subscribe = Value;
-    type Event = Value;
-}
 
 /// The command, found: the program to run and its arguments.
 #[derive(Debug, Clone)]
@@ -112,7 +99,7 @@ impl Command {
     }
 }
 
-impl Handle<Commands> for Command {
+impl Handle<Untyped> for Command {
     async fn call(&self, request: Value, _ctx: &Ctx) -> Result<Value, RemoteError> {
         let mut running = self.start("call", &request)?;
         let mut reply = Vec::new();

@@ -21,6 +21,7 @@ const MAX_ARG: usize = 1024;
 ///   [`remote::serve`](crate::remote::serve) (or speaks corridor's wire itself).
 /// - [`Endpoint::tcp`]: a TCP port on the remote's loopback address, the same over TCP.
 /// - [`Endpoint::command`]: a program the bridge runs once per stream, for an app whose remote side is a CLI.
+/// - [`Endpoint::library`]: a shared library the bridge loads, exported with [`export!`](crate::remote::export).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Endpoint(Kind);
 
@@ -29,6 +30,7 @@ enum Kind {
     Unix(&'static str),
     Tcp(u16),
     Command(&'static [&'static str]),
+    Library(&'static str),
 }
 
 impl Endpoint {
@@ -61,6 +63,16 @@ impl Endpoint {
         Self(Kind::Command(line))
     }
 
+    /// A shared library on the remote, which the bridge loads once per connection and calls through corridor's C ABI
+    /// (the design's §3.4): a Rust app exports it with [`export!`](crate::remote::export). The path is as for
+    /// [`Endpoint::unix`]: absolute, or under the SSH user's home (`~/…`).
+    ///
+    /// It is the one endpoint whose code runs in the bridge's process, as the SSH user.
+    #[must_use]
+    pub const fn library(path: &'static str) -> Self {
+        Self(Kind::Library(path))
+    }
+
     /// The endpoint as the HELLO carries it, once checked.
     pub(crate) fn spec(self) -> Result<EndpointSpec, InvalidEndpoint> {
         match self.0 {
@@ -72,6 +84,7 @@ impl Endpoint {
                 CommandLine::new(line.iter().map(|part| (*part).to_owned()).collect())
                     .map(EndpointSpec::Command)
             }
+            Kind::Library(path) => UnixPath::new(path).map(EndpointSpec::Library),
         }
     }
 }
@@ -80,7 +93,7 @@ impl Endpoint {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error(
     "endpoint isn't a Unix-socket path that is absolute or under ~/, of letters, digits, '.', '_', '-' and spaces, \
-     a TCP port other than 0, or a command whose program is such a path or a plain name"
+     a TCP port other than 0, a command whose program is such a path or a plain name, or a library at such a path"
 )]
 pub(crate) struct InvalidEndpoint;
 
@@ -92,6 +105,8 @@ pub(crate) enum EndpointSpec {
     /// A port on the loopback address.
     Tcp(NonZeroU16),
     Command(CommandLine),
+    /// A shared library's path.
+    Library(UnixPath),
 }
 
 impl fmt::Display for EndpointSpec {
@@ -100,6 +115,7 @@ impl fmt::Display for EndpointSpec {
             Self::Unix(path) => write!(f, "the Unix socket {}", path.0),
             Self::Tcp(port) => write!(f, "the loopback TCP port {port}"),
             Self::Command(line) => write!(f, "the command {}", line.program()),
+            Self::Library(path) => write!(f, "the library {}", path.0),
         }
     }
 }
@@ -419,6 +435,35 @@ mod tests {
         assert_eq!(absolute.args(), ["--corridor"]);
         let named = CommandLine::new(line(&["notes"])).unwrap();
         assert_eq!(named.program_path(Some(home)), Ok(None));
+    }
+
+    #[test]
+    fn a_library_travels_as_a_tagged_path_checked_as_a_sockets_is() {
+        let spec = Endpoint::library("~/.local/lib/libnotes.so")
+            .spec()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_string(&spec).unwrap(),
+            r#"{"library":"~/.local/lib/libnotes.so"}"#
+        );
+        assert_eq!(spec.to_string(), "the library ~/.local/lib/libnotes.so");
+        for refused in ["libnotes.so", "~/../libnotes.so", "/lib/$(reboot).so", ""] {
+            assert_eq!(
+                Endpoint::library(refused).spec(),
+                Err(InvalidEndpoint),
+                "{refused:?}"
+            );
+        }
+        for refused in [
+            r#"{"library":"libnotes.so"}"#,
+            r#"{"library":"/usr/lib/../lib/libnotes.so"}"#,
+            r#"{"library":["/usr/lib/libnotes.so"]}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<EndpointSpec>(refused).is_err(),
+                "{refused}"
+            );
+        }
     }
 
     #[test]

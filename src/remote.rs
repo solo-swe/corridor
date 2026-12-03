@@ -7,6 +7,7 @@
 //! is a local process with access to the socket.
 
 pub(crate) mod connection;
+pub(crate) mod export;
 mod sinks;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -154,6 +155,156 @@ pub async fn serve<P: Protocol, H: Handle<P>>(
         ));
     }
 }
+
+/// Exports a protocol's handler as a library endpoint ([`Endpoint::library`](crate::Endpoint::library)): the C
+/// functions of corridor's ABI, which the bridge loads the library to call. Put it once in a crate built as a
+/// `cdylib`, with the protocol's type and an expression for the handler, which is evaluated once, when the bridge
+/// opens the first stream.
+///
+/// The library runs the handler on a runtime of its own, on a thread of its own, in the bridge's process: one
+/// process per connection, as the SSH user. It is never unloaded.
+///
+/// The functions it generates are `unsafe` code in the crate that uses it, which the macro allows: a crate that
+/// denies `unsafe_code` can use it, one that forbids it can't. Their contract is the design's §3.4 and
+/// `docs/corridor.h`, which a library in another language implements instead.
+///
+/// # Examples
+///
+/// The remote side of an imaginary notes app, in a crate of its own with `crate-type = ["cdylib"]`:
+///
+/// ```rust
+/// # use serde::{Deserialize, Serialize};
+/// use corridor::RemoteError;
+/// use corridor::remote::{Ctx, Handle};
+///
+/// pub struct NotesLink;
+///
+/// impl corridor::Protocol for NotesLink {
+///     const NAME: &'static str = "notes";
+///     const VERSION: u32 = 1;
+///     const ENDPOINT: corridor::Endpoint = corridor::Endpoint::library("~/.local/lib/libnotes.so");
+///     type Call = Call;
+///     type Reply = Vec<String>;
+///     type Subscribe = ();
+///     type Event = ();
+/// }
+///
+/// #[derive(Serialize, Deserialize)]
+/// pub enum Call { Notebooks }
+///
+/// struct Handler;
+///
+/// impl Handle<NotesLink> for Handler {
+///     async fn call(&self, call: Call, _ctx: &Ctx) -> Result<Vec<String>, RemoteError> {
+///         match call {
+///             // A library reads its state from where the app keeps it: files, a database.
+///             Call::Notebooks => Ok(vec!["work".into(), "home".into()]),
+///         }
+///     }
+/// }
+///
+/// corridor::remote::export!(NotesLink, Handler);
+/// # fn main() {}
+/// ```
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __corridor_export {
+    ($protocol:ty, $handler:expr) => {
+        #[allow(unsafe_code)]
+        const _: () = {
+            use ::std::ffi::c_void;
+            use ::std::sync::OnceLock;
+
+            use $crate::__private::export as exported;
+
+            static SERVED: OnceLock<::std::boxed::Box<dyn exported::Serve>> = OnceLock::new();
+
+            fn served() -> &'static dyn exported::Serve {
+                SERVED
+                    .get_or_init(|| exported::exported::<$protocol, _>($handler))
+                    .as_ref()
+            }
+
+            /// The ABI's version.
+            #[unsafe(no_mangle)]
+            extern "C" fn corridor_abi_version() -> u32 {
+                exported::ABI_VERSION
+            }
+
+            /// The app, as JSON in a buffer the library keeps: its pointer, and its length in `len`.
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn corridor_app(len: *mut usize) -> *const u8 {
+                let app = served().app();
+                // SAFETY: the bridge passes a valid pointer to a `size_t`.
+                unsafe { len.write(app.len()) };
+                app.as_ptr()
+            }
+
+            /// Opens a stream of `kind`, with `len` bytes of JSON at `request`.
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn corridor_open(
+                kind: u32,
+                request: *const u8,
+                len: usize,
+            ) -> *mut c_void {
+                let request: &[u8] = if request.is_null() || len == 0 {
+                    &[]
+                } else {
+                    // SAFETY: the bridge passes `len` readable bytes at `request`, kept until this returns.
+                    unsafe { ::std::slice::from_raw_parts(request, len) }
+                };
+                ::std::boxed::Box::into_raw(served().open(kind, request)).cast()
+            }
+
+            /// Blocks until the stream's next item: returns its kind, its buffer in `data` and `len`.
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn corridor_next(
+                stream: *mut c_void,
+                data: *mut *mut u8,
+                len: *mut usize,
+            ) -> i32 {
+                // SAFETY: `stream` came from `corridor_open` and isn't closed yet.
+                let stream = unsafe { &*stream.cast::<exported::Stream>() };
+                let (kind, bytes) = stream.next();
+                let (pointer, length) = exported::into_raw(bytes);
+                // SAFETY: the bridge passes valid pointers to a pointer and a `size_t`.
+                unsafe {
+                    data.write(pointer);
+                    len.write(length);
+                }
+                kind
+            }
+
+            /// Cancels a stream, also while `corridor_next` blocks on it.
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn corridor_cancel(stream: *mut c_void) {
+                // SAFETY: `stream` came from `corridor_open` and isn't closed yet.
+                unsafe { &*stream.cast::<exported::Stream>() }.cancel();
+            }
+
+            /// Frees a stream, once no `corridor_next` runs on it.
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn corridor_close(stream: *mut c_void) {
+                // SAFETY: `stream` came from `corridor_open`, and is closed once.
+                drop(unsafe { ::std::boxed::Box::from_raw(stream.cast::<exported::Stream>()) });
+            }
+
+            /// Frees a buffer `corridor_next` gave.
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn corridor_free(data: *mut u8, len: usize) {
+                if !data.is_null() {
+                    // SAFETY: `data` and `len` came from `corridor_next`, and are freed once.
+                    drop(unsafe {
+                        ::std::boxed::Box::from_raw(::std::ptr::slice_from_raw_parts_mut(data, len))
+                    });
+                }
+            }
+        };
+    };
+}
+
+#[doc(inline)]
+pub use crate::__corridor_export as export;
 
 /// A listener [`serve`] takes: a [`UnixListener`](tokio::net::UnixListener) or a
 /// [`TcpListener`](tokio::net::TcpListener). Implemented by corridor only.

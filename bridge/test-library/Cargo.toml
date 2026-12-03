@@ -1,0 +1,28 @@
+[package]
+name = "corridor-test-library"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "A library endpoint exported with corridor::remote::export!, for the bridge program's tests"
+license = "Apache-2.0"
+repository = "https://github.com/solo-swe/corridor"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+## Exports only `corridor_abi_version`, answering another version, as a library built for another ABI would.
+wrong-abi = []
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+[dependencies]
+corridor = { path = "../..", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }

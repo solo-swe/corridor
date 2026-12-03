@@ -26,6 +26,7 @@ pub(crate) use backoff::random;
 pub use error::Error;
 pub use state::{BuildSource, HostInfo, State};
 pub use target::Target;
+pub(crate) use target::in_memory_target;
 
 #[cfg(test)]
 use std::path::PathBuf;
@@ -38,6 +39,7 @@ use crate::bridge::VERSION as BRIDGE_VERSION;
 use crate::names::{AppName, Version};
 use crate::transport::Transport;
 use crate::transport::local::Local;
+use crate::transport::memory::InMemory;
 use crate::transport::ssh::SystemSsh;
 use crate::transport::ssh::open_ssh::{self, OpenSsh};
 use crate::wire::frame::MAX_MSG;
@@ -305,6 +307,9 @@ impl<P: Protocol> Builder<P> {
     pub(crate) fn connect(self) -> Result<Client<P>, Error> {
         match self.target.0.clone() {
             Reach::Local { home } => self.connect_with(Local::new(home)),
+            Reach::InMemory { home, opener } => {
+                self.connect_with(InMemory::new(home, opener.map(|opener| opener.0)))
+            }
             Reach::Ssh { destination } => {
                 open_ssh::check_destination(&destination)
                     .map_err(|reason| Error::AuthFailed { reason })?;
