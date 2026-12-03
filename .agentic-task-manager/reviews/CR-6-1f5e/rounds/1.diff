@@ -1,0 +1,1506 @@
+diff --git a/docs/design.md b/docs/design.md
+index cc0c4a3..9e7c32c 100644
+--- a/docs/design.md
++++ b/docs/design.md
+@@ -135,7 +135,9 @@ remote.close().await;
+ - **Dropping a request ends it:** a call's future, a subscription or a bytes stream. Its stream is reset, and the
+   connection stays.
+ - **The app steers the connection** with `retry()` (from `Offline` or `Failed`, or now rather than after the
+-  backoff) and `go_offline()`.
++  backoff) and `go_offline()`. After `Failed(HostKeyUnknown { fingerprint })`, once the user has confirmed the
++  fingerprint, `trust_host_key(&fingerprint).await?` pins the key and connects again (§4.2). The builder's
++  `.known_hosts(path)` moves corridor's known-hosts file from its default.
+ - **Errors** form a closed set: `LinkLost` (retryable), `HostKeyUnknown { fingerprint }`, `HostKeyChanged`,
+   `AuthFailed { reason }`, `TailscaleUnavailable`, `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
+   `ProtocolMismatch { reason }` (another wire, `NAME` or `VERSION`, or a value that doesn't fit the protocol's
+@@ -212,9 +214,18 @@ three, since each ships `ssh`.
+ 
+ ```text
+ ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes \
+-    <target> '<the fixed start command>'
++    -o UpdateHostKeys=no -o ClearAllForwardings=yes -o ForwardAgent=no \
++    -o UserKnownHostsFile='"<the user's files>" "<corridor's file>"' \
++    -- <target> "exec sh -c '<the fixed start command>'"
+ ```
+ 
++- `<target>` is the user's destination or `~/.ssh/config` alias, as one argument after `--`. corridor refuses one that
++  is empty, starts with `-`, or has spaces or control characters.
++- The user's known-hosts files are those `ssh -G <target>` reports, with OpenSSH's default when it can't say. Each
++  path is quoted, since corridor's own may have spaces (`Application Support`).
++- `UpdateHostKeys=no` keeps `ssh` from editing the user's files. No forwarding of ports, the agent or X11 (§8).
++- The start command goes through `sh -c`, so a login shell other than a POSIX one (fish, csh) still runs it.
++
+ The start command runs the host program from its install folder (§6.2), or exits 65 when it isn't there:
+ 
+ ```sh
+@@ -250,16 +261,29 @@ implementations:
+ - **Keys and the agent only in the first version** (`BatchMode=yes`, so `ssh` never waits on a prompt the app can't
+   show). A host that asks for a password fails with `AuthFailed`, and the app can say to set up a key and show the
+   public key to copy.
++- **What `ssh`'s errors mean.** Only an `ssh` that fails itself (exit 255) before the HELLO is read, from the end of
++  its stderr: a changed key (`REMOTE HOST IDENTIFICATION HAS CHANGED`, `Host key for … has changed`, `POSSIBLE DNS
++  SPOOFING`) is `HostKeyChanged`; `No … host key is known for` is `HostKeyUnknown`; `Permission denied` or `Too many
++  authentication failures` is `AuthFailed`, with that line as the reason. Anything else (refused, not resolved, cut)
++  is a network error, and is retried.
+ - **corridor stores no credentials.** Keys stay in `~/.ssh` and the agent, passphrases in the agent or the OS keychain
+   through `ssh-agent`. corridor holds no secret in memory, on disk, or in a log.
+ 
+ ### 4.2 Known hosts: pinned on first use, a changed key is a hard stop
+ 
+ - `StrictHostKeyChecking=yes` always, so `ssh` never adds a key by itself.
+-- **An unknown host** fails with `HostKeyUnknown`. corridor then reads the key with `ssh-keyscan` and gives the app its
+-  SHA256 fingerprint to show. Once the user confirms, it writes the key to corridor's own known-hosts file (passed as
+-  a second `UserKnownHostsFile`), so the user's `~/.ssh/known_hosts` is never edited. A host already in the user's own
+-  file connects with no question.
++- **An unknown host** fails with `HostKeyUnknown`. corridor then reads the key and gives the app its SHA256
++  fingerprint to show. Once the user confirms (`trust_host_key`), it writes the key to corridor's own known-hosts file
++  (passed after the user's in `UserKnownHostsFile`), so the user's `~/.ssh/known_hosts` is never edited. A host
++  already in the user's own files connects with no question.
++- **Reading the key** goes through `ssh` itself rather than `ssh-keyscan`, so the user's configuration applies
++  (aliases, ports, `ProxyJump`, `HostKeyAlias`). It runs with `StrictHostKeyChecking=accept-new` into a scratch file
++  of corridor's and `PreferredAuthentications=none`, so it offers no credential and the login fails: nothing runs on
++  the host. `ssh-keygen -l` gives the fingerprint, the scratch file is deleted, and the line `ssh` wrote waits in
++  memory for the user's confirmation of that exact fingerprint. A key that can't be read leaves the error to retry.
++- **corridor's file** is the app's own: `<config folder>/<app>/corridor/known_hosts`, the config folder being
++  `$XDG_CONFIG_HOME` or `~/.config` on Linux, `~/Library/Application Support` on macOS and `%APPDATA%` on Windows. It is
++  written with mode 0600, and only added to.
+ - **A changed key** fails with `HostKeyChanged`. No reconnect, and no "accept anyway" in corridor. The app tells the
+   user what to check, and the user removes the old key themselves.
+ 
+diff --git a/src/client.rs b/src/client.rs
+index aa7f304..2c635a9 100644
+--- a/src/client.rs
++++ b/src/client.rs
+@@ -20,16 +20,21 @@ use serde::de::DeserializeOwned;
+ use tokio::io::{AsyncRead, ReadBuf};
+ use tokio::sync::{mpsc, oneshot, watch};
+ 
++pub(crate) use backoff::random;
+ pub use error::Error;
+ pub use state::{HostInfo, State};
+ pub use target::Target;
+ 
++use std::path::PathBuf;
++
+ use self::supervisor::{Command, Incoming, Request, Supervisor, Ticket, Timing};
+ use self::target::Reach;
+ use crate::Protocol;
+ use crate::names::{AppName, Version};
+ use crate::transport::Transport;
+ use crate::transport::local::Local;
++use crate::transport::ssh::SystemSsh;
++use crate::transport::ssh::open_ssh::{self, OpenSsh};
+ use crate::wire::frame::MAX_MSG;
+ use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
+ 
+@@ -122,7 +127,10 @@ impl<P: Protocol> Client<P> {
+     pub fn builder(target: Target) -> Builder<P> {
+         Builder {
+             target,
++            known_hosts: None,
+             timing: Timing::default(),
++            #[cfg(test)]
++            programs: None,
+             protocol: PhantomData,
+         }
+     }
+@@ -201,6 +209,25 @@ impl<P: Protocol> Client<P> {
+         let _ = self.shared.commands.send(Command::GoOffline);
+     }
+ 
++    /// Trusts the host key the client [`Failed`](State::Failed) on, [`Error::HostKeyUnknown`] with `fingerprint`, once
++    /// the user has confirmed that fingerprint, and connects again. The key goes in corridor's own known-hosts file
++    /// ([`Builder::known_hosts`]), never the user's `~/.ssh/known_hosts`.
++    ///
++    /// # Errors
++    ///
++    /// [`io::ErrorKind::InvalidInput`] when no host key with that fingerprint waits for the user (the client isn't
++    /// failed on one, or on another key); the error writing the file.
++    pub async fn trust_host_key(&self, fingerprint: &str) -> io::Result<()> {
++        let (reply, trusted) = oneshot::channel();
++        self.shared
++            .commands
++            .send(Command::Trust(fingerprint.to_owned(), reply))
++            .map_err(|_| crate::transport::no_key_waiting())?;
++        trusted
++            .await
++            .unwrap_or_else(|_| Err(crate::transport::no_key_waiting()))
++    }
++
+     /// Ends the connection: the host program's input closes and it exits. Requests in flight, and any made after,
+     /// fail with [`Error::Canceled`].
+     pub async fn close(&self) {
+@@ -242,16 +269,31 @@ impl<P: Protocol> Client<P> {
+ #[derive(Debug)]
+ pub struct Builder<P> {
+     target: Target,
++    known_hosts: Option<PathBuf>,
+     timing: Timing,
++    /// The `ssh` and `ssh-keygen` to run, in place of those on `PATH`.
++    #[cfg(test)]
++    programs: Option<(PathBuf, PathBuf)>,
+     protocol: PhantomData<fn() -> P>,
+ }
+ 
+ impl<P: Protocol> Builder<P> {
++    /// Where corridor keeps the host keys the user confirmed, for [`Target::ssh`]. By default, a file of the app's
++    /// own: `<config folder>/<NAME>/corridor/known_hosts`, the config folder being `$XDG_CONFIG_HOME` or `~/.config`
++    /// on Linux, `~/Library/Application Support` on macOS and `%APPDATA%` on Windows.
++    #[must_use]
++    pub fn known_hosts(mut self, path: impl Into<PathBuf>) -> Self {
++        self.known_hosts = Some(path.into());
++        self
++    }
++
+     /// Starts connecting, in the background, and returns the client at once.
+     ///
+     /// # Errors
+     ///
+-    /// [`Error::ProtocolMismatch`] when the protocol's `NAME` or `RELEASE` don't match `^[a-z0-9][a-z0-9.-]{0,63}$`.
++    /// [`Error::ProtocolMismatch`] when the protocol's `NAME` or `RELEASE` don't match `^[a-z0-9][a-z0-9.-]{0,63}$`;
++    /// [`Error::AuthFailed`] for an ssh destination that is empty, starts with `-` or has spaces or control
++    /// characters, or when there is no home folder for the known-hosts file and none was given.
+     ///
+     /// # Panics
+     ///
+@@ -259,6 +301,23 @@ impl<P: Protocol> Builder<P> {
+     pub fn connect(self) -> Result<Client<P>, Error> {
+         match self.target.0.clone() {
+             Reach::Local { home } => self.connect_with(Local::new(home)),
++            Reach::Ssh { destination } => {
++                open_ssh::check_destination(&destination)
++                    .map_err(|reason| Error::AuthFailed { reason })?;
++                let known_hosts = self
++                    .known_hosts
++                    .clone()
++                    .or_else(|| open_ssh::default_known_hosts(P::NAME))
++                    .ok_or_else(|| Error::AuthFailed {
++                        reason: "no home folder for corridor's known-hosts file".into(),
++                    })?;
++                #[cfg(test)]
++                if let Some((ssh, keygen)) = self.programs.clone() {
++                    let route = OpenSsh::with_keygen(destination, known_hosts, keygen);
++                    return self.connect_with(SystemSsh::with_program(ssh, route));
++                }
++                self.connect_with(SystemSsh::new(OpenSsh::new(destination, known_hosts)))
++            }
+         }
+     }
+ 
+@@ -268,6 +327,12 @@ impl<P: Protocol> Builder<P> {
+         self
+     }
+ 
++    #[cfg(test)]
++    pub(crate) fn programs(mut self, ssh: impl Into<PathBuf>, keygen: impl Into<PathBuf>) -> Self {
++        self.programs = Some((ssh.into(), keygen.into()));
++        self
++    }
++
+     pub(crate) fn connect_with<T: Transport + 'static>(
+         self,
+         transport: T,
+diff --git a/src/client/backoff.rs b/src/client/backoff.rs
+index e6b12cc..45275d0 100644
+--- a/src/client/backoff.rs
++++ b/src/client/backoff.rs
+@@ -15,7 +15,7 @@ pub(super) fn delay(attempt: u32, first: Duration, max: Duration, random: u64) -
+ }
+ 
+ /// A random number, from the standard library's randomly keyed hasher.
+-pub(super) fn random() -> u64 {
++pub(crate) fn random() -> u64 {
+     RandomState::new().hash_one(std::time::SystemTime::now())
+ }
+ 
+diff --git a/src/client/supervisor.rs b/src/client/supervisor.rs
+index 4e95210..1913d4d 100644
+--- a/src/client/supervisor.rs
++++ b/src/client/supervisor.rs
+@@ -4,13 +4,14 @@
+ mod link;
+ 
+ use std::collections::BTreeMap;
++use std::io;
+ use std::time::Duration;
+ 
+ use tokio::sync::{mpsc, oneshot, watch};
+ use tokio::time::Instant;
+ 
+ use super::{Error, State, backoff};
+-use crate::transport::Transport;
++use crate::transport::{Transport, no_key_waiting};
+ use crate::wire::messages::{App, StreamKind};
+ 
+ /// An app's stream for the life of the client. A subscription keeps its ticket across reconnects, under a new stream
+@@ -28,6 +29,8 @@ pub(crate) enum Command {
+     Consumed(Ticket, usize),
+     Retry,
+     GoOffline,
++    /// The user confirmed the unknown host key with this fingerprint.
++    Trust(String, oneshot::Sender<io::Result<()>>),
+     Close(oneshot::Sender<()>),
+ }
+ 
+@@ -202,6 +205,9 @@ impl<T: Transport> Supervisor<T> {
+                         self.wanted.remove(&ticket);
+                     }
+                     Some(Command::Consumed(..)) => {}
++                    Some(Command::Trust(_, reply)) => {
++                        let _ = reply.send(Err(no_key_waiting()));
++                    }
+                 },
+             }
+         }
+@@ -238,6 +244,22 @@ impl<T: Transport> Supervisor<T> {
+                     self.wanted.remove(&ticket);
+                 }
+                 Some(Command::GoOffline | Command::Consumed(..)) => {}
++                Some(Command::Trust(fingerprint, reply)) => {
++                    let waiting = matches!(
++                        error,
++                        Error::HostKeyUnknown { fingerprint: waiting } if *waiting == fingerprint
++                    );
++                    let trusted = if waiting {
++                        self.transport.trust(&fingerprint).await
++                    } else {
++                        Err(no_key_waiting())
++                    };
++                    let connect = trusted.is_ok();
++                    let _ = reply.send(trusted);
++                    if connect {
++                        return Next::Connect;
++                    }
++                }
+             }
+         }
+     }
+diff --git a/src/client/supervisor/link.rs b/src/client/supervisor/link.rs
+index 5cd79fc..81a6065 100644
+--- a/src/client/supervisor/link.rs
++++ b/src/client/supervisor/link.rs
+@@ -265,10 +265,14 @@ impl<T: Transport> Supervisor<T> {
+                     .flatten()
+                     .unwrap_or_default();
+                 tracing::debug!(?code, stderr = %tail.escape_ascii(), "the host program ended");
+-                if !link.hello && code == Some(MISSING) {
++                if link.hello {
++                    Outcome::Lost
++                } else if code == Some(MISSING) {
+                     Outcome::Failed(Error::InstallFailed {
+                         reason: "the host program isn't installed on the remote".into(),
+                     })
++                } else if let Some(error) = self.transport.explain(code, &tail).await {
++                    Outcome::Failed(error)
+                 } else {
+                     Outcome::Lost
+                 }
+@@ -318,6 +322,9 @@ impl<T: Transport> Supervisor<T> {
+             Some(Command::Close(reply)) => return Some(Stop::Closed(Some(reply))),
+             Some(Command::GoOffline) => return Some(Stop::Offline),
+             Some(Command::Retry) => {}
++            Some(Command::Trust(_, reply)) => {
++                let _ = reply.send(Err(crate::transport::no_key_waiting()));
++            }
+             Some(Command::Open(request)) => {
+                 self.want(request);
+                 self.open_waiting(link);
+diff --git a/src/client/target.rs b/src/client/target.rs
+index 55ad102..a8e6033 100644
+--- a/src/client/target.rs
++++ b/src/client/target.rs
+@@ -9,9 +9,19 @@ pub struct Target(pub(super) Reach);
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub(super) enum Reach {
+     Local { home: PathBuf },
++    Ssh { destination: String },
+ }
+ 
+ impl Target {
++    /// A machine over plain SSH, through the system's `ssh`: `destination` as `ssh` takes it (`build-box`,
++    /// `me@build-box`, or an alias from `~/.ssh/config`, with all its settings). Logging in is the user's keys and
++    /// agent; an unknown host key needs the user's confirmation ([`Error::HostKeyUnknown`](crate::Error)).
++    pub fn ssh(destination: impl Into<String>) -> Self {
++        Self(Reach::Ssh {
++            destination: destination.into(),
++        })
++    }
++
+     /// This machine, with no SSH: the host program runs as a child process, through `sh -c` as `sshd` would run it,
+     /// with `home` as its home folder and no environment but `PATH`. For tests, and for an app's own machine.
+     pub fn local(home: impl Into<PathBuf>) -> Self {
+diff --git a/src/client/tests.rs b/src/client/tests.rs
+index 7f3bc57..d9c5be2 100644
+--- a/src/client/tests.rs
++++ b/src/client/tests.rs
+@@ -20,6 +20,8 @@ use crate::wire::streams::{MAX_OPEN, StreamId};
+ 
+ #[cfg(unix)]
+ mod over_local;
++#[cfg(unix)]
++mod over_ssh;
+ 
+ /// A transport whose every open hands the test the remote's end, as a [`Remote`].
+ struct Fake {
+diff --git a/src/client/tests/over_local.rs b/src/client/tests/over_local.rs
+index ae761ac..ceb5e06 100644
+--- a/src/client/tests/over_local.rs
++++ b/src/client/tests/over_local.rs
+@@ -8,7 +8,7 @@ use super::*;
+ use crate::testing::TempDir;
+ 
+ /// A home folder with the test host program installed in it.
+-fn home_with_host_program() -> TempDir {
++pub(super) fn home_with_host_program() -> TempDir {
+     let home = TempDir::new("client");
+     let folder = home.path().join(".local/share/notes/corridor");
+     fs::create_dir_all(&folder).unwrap();
+@@ -27,7 +27,7 @@ fn home_with_host_program() -> TempDir {
+     home
+ }
+ 
+-fn quick() -> Timing {
++pub(super) fn quick() -> Timing {
+     Timing {
+         first_backoff: Duration::from_millis(20),
+         max_backoff: Duration::from_millis(100),
+@@ -42,7 +42,10 @@ fn connect<P: Protocol>(home: &TempDir) -> Client<P> {
+         .unwrap()
+ }
+ 
+-async fn wait_for<P: Protocol>(client: &Client<P>, wanted: impl Fn(&State) -> bool) -> State {
++pub(super) async fn wait_for<P: Protocol>(
++    client: &Client<P>,
++    wanted: impl Fn(&State) -> bool,
++) -> State {
+     let waiting = async { client.state().wait_for(wanted).await.unwrap().clone() };
+     timeout(Duration::from_secs(20), waiting)
+         .await
+diff --git a/src/client/tests/over_ssh.rs b/src/client/tests/over_ssh.rs
+new file mode 100644
+index 0000000..060c7e7
+--- /dev/null
++++ b/src/client/tests/over_ssh.rs
+@@ -0,0 +1,248 @@
++//! The client over `SystemSsh` and the `OpenSsh` route, with a fake `ssh` in place of the system's: it plays a
++//! server as the test's `mode` file says (an unknown or changed key, a refused login, a host that is down), and
++//! otherwise runs the command in a home with the real host program installed. Real SSH is CI's SSH test job.
++
++use std::fs;
++use std::os::unix::fs::PermissionsExt;
++use std::path::{Path, PathBuf};
++
++use super::over_local::{home_with_host_program, quick, wait_for};
++use super::*;
++use crate::testing::TempDir;
++
++/// The fake programs, the remote's home, and corridor's known-hosts file.
++struct Setup {
++    folder: TempDir,
++    _home: TempDir,
++    ssh: PathBuf,
++    keygen: PathBuf,
++    known_hosts: PathBuf,
++}
++
++fn executable(path: &Path, script: &str) {
++    fs::write(path, script).unwrap();
++    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
++}
++
++fn setup(mode: &str) -> Setup {
++    let folder = TempDir::new("ssh");
++    let home = home_with_host_program();
++    let dir = folder.path().to_str().unwrap().to_owned();
++    let known_hosts = folder.path().join("keys/known_hosts");
++    let ours = known_hosts.to_str().unwrap().to_owned();
++    let home_path = home.path().to_str().unwrap().to_owned();
++    for path in [&dir, &ours, &home_path] {
++        assert!(!path.contains('\''), "a temporary path has a quote");
++    }
++    fs::write(folder.path().join("mode"), mode).unwrap();
++    let ssh = folder.path().join("ssh");
++    executable(
++        &ssh,
++        &format!(
++            r#"#!/bin/sh
++dir='{dir}'
++if [ "$1" = -G ]; then
++  printf 'hostname build-box\nuserknownhostsfile ~/.ssh/known_hosts ~/.ssh/known_hosts2\n'
++  exit 0
++fi
++printf '%s\n' "$*" >> "$dir/calls"
++scan= files= command=
++for a; do
++  case $a in
++    StrictHostKeyChecking=accept-new) scan=1 ;;
++    UserKnownHostsFile=*) files=${{a#UserKnownHostsFile=}} ;;
++  esac
++  command=$a
++done
++if [ -n "$scan" ]; then
++  f=${{files#\"}}; f=${{f%\"}}
++  echo 'build-box ssh-ed25519 AAAAfakekey' > "$f"
++  echo 'me@build-box: Permission denied (publickey).' >&2
++  exit 255
++fi
++case $(cat "$dir/mode") in
++  auth) echo 'me@build-box: Permission denied (publickey,password).' >&2; exit 255 ;;
++  changed) echo 'Host key for build-box has changed and you have requested strict checking.' >&2
++    echo 'Host key verification failed.' >&2; exit 255 ;;
++  down) echo 'ssh: connect to host build-box port 22: Connection refused' >&2; exit 255 ;;
++esac
++if ! grep -q AAAAfakekey '{ours}' 2>/dev/null; then
++  echo 'No ED25519 host key is known for build-box and you have requested strict checking.' >&2
++  echo 'Host key verification failed.' >&2
++  exit 255
++fi
++exec env -i HOME='{home_path}' PATH="$PATH" sh -c "$command"
++"#
++        ),
++    );
++    let keygen = folder.path().join("ssh-keygen");
++    executable(
++        &keygen,
++        "#!/bin/sh\n[ \"$1 $2\" = '-l -f' ] && grep -q AAAAfakekey \"$3\" && \
++         echo '256 SHA256:fakeprint build-box (ED25519)'\n",
++    );
++    Setup {
++        folder,
++        _home: home,
++        ssh,
++        keygen,
++        known_hosts,
++    }
++}
++
++impl Setup {
++    fn connect(&self) -> Client<Notes> {
++        Client::<Notes>::builder(Target::ssh("me@build-box"))
++            .known_hosts(&self.known_hosts)
++            .programs(&self.ssh, &self.keygen)
++            .timing(quick())
++            .connect()
++            .unwrap()
++    }
++
++    fn set_mode(&self, mode: &str) {
++        fs::write(self.folder.path().join("mode"), mode).unwrap();
++    }
++
++    fn calls(&self) -> Vec<String> {
++        fs::read_to_string(self.folder.path().join("calls"))
++            .unwrap_or_default()
++            .lines()
++            .map(str::to_owned)
++            .collect()
++    }
++
++    fn files_beside_known_hosts(&self) -> Vec<String> {
++        let mut names: Vec<String> = fs::read_dir(self.known_hosts.parent().unwrap())
++            .map(|entries| {
++                entries
++                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
++                    .collect()
++            })
++            .unwrap_or_default();
++        names.sort();
++        names
++    }
++}
++
++async fn failed(client: &Client<Notes>) -> Error {
++    match wait_for(client, |s| matches!(s, State::Failed(_))).await {
++        State::Failed(error) => error,
++        _ => unreachable!(),
++    }
++}
++
++#[tokio::test]
++async fn an_unknown_host_waits_for_the_user_to_confirm_its_fingerprint() {
++    let setup = setup("ok");
++    let client = setup.connect();
++    assert_eq!(
++        failed(&client).await,
++        Error::HostKeyUnknown {
++            fingerprint: "SHA256:fakeprint".into()
++        }
++    );
++    assert_eq!(
++        setup.files_beside_known_hosts(),
++        Vec::<String>::new(),
++        "nothing is written before the user confirms, and the scratch file is gone"
++    );
++    assert_eq!(
++        client.call(Call::Echo("hi".into())).await,
++        Err(Error::HostKeyUnknown {
++            fingerprint: "SHA256:fakeprint".into()
++        })
++    );
++
++    assert_eq!(
++        client
++            .trust_host_key("SHA256:another")
++            .await
++            .unwrap_err()
++            .kind(),
++        io::ErrorKind::InvalidInput
++    );
++    assert!(!setup.known_hosts.exists());
++
++    client.trust_host_key("SHA256:fakeprint").await.unwrap();
++    assert_eq!(
++        fs::read_to_string(&setup.known_hosts).unwrap(),
++        "build-box ssh-ed25519 AAAAfakekey\n"
++    );
++    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
++    assert!(matches!(*client.state().borrow(), State::Connected(_)));
++    client.close().await;
++}
++
++#[tokio::test]
++async fn a_known_host_connects_with_the_users_files_first_and_corridors_last() {
++    let setup = setup("ok");
++    fs::create_dir_all(setup.known_hosts.parent().unwrap()).unwrap();
++    fs::write(&setup.known_hosts, "build-box ssh-ed25519 AAAAfakekey\n").unwrap();
++    let client = setup.connect();
++    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
++    let calls = setup.calls();
++    assert_eq!(calls.len(), 1, "{calls:?}");
++    assert!(
++        calls[0].contains(&format!(
++            "-o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ClearAllForwardings=yes -o ForwardAgent=no \
++             -o UserKnownHostsFile=\"~/.ssh/known_hosts\" \"~/.ssh/known_hosts2\" \"{}\" -- me@build-box exec sh -c '",
++            setup.known_hosts.display()
++        )),
++        "{calls:?}"
++    );
++    client.close().await;
++}
++
++#[tokio::test]
++async fn a_refused_login_fails_with_ssh_s_reason() {
++    let setup = setup("auth");
++    let client = setup.connect();
++    assert_eq!(
++        failed(&client).await,
++        Error::AuthFailed {
++            reason: "me@build-box: Permission denied (publickey,password).".into()
++        }
++    );
++}
++
++#[tokio::test]
++async fn a_changed_key_is_a_hard_stop_and_cant_be_trusted() {
++    let setup = setup("changed");
++    let client = setup.connect();
++    assert_eq!(failed(&client).await, Error::HostKeyChanged);
++    assert_eq!(
++        client
++            .trust_host_key("SHA256:fakeprint")
++            .await
++            .unwrap_err()
++            .kind(),
++        io::ErrorKind::InvalidInput
++    );
++    assert!(!setup.known_hosts.exists());
++    assert_eq!(setup.calls().len(), 1, "it isn't retried by itself");
++}
++
++#[tokio::test]
++async fn a_host_that_is_down_is_retried_until_it_is_up() {
++    let setup = setup("down");
++    fs::create_dir_all(setup.known_hosts.parent().unwrap()).unwrap();
++    fs::write(&setup.known_hosts, "build-box ssh-ed25519 AAAAfakekey\n").unwrap();
++    let client = setup.connect();
++    wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await;
++    setup.set_mode("ok");
++    assert_eq!(
++        client.call(Call::Echo("back".into())).await,
++        Ok("back".into())
++    );
++    assert!(setup.calls().len() >= 2);
++    client.close().await;
++}
++
++#[tokio::test]
++async fn an_ssh_destination_that_could_be_an_option_is_refused() {
++    let error = Client::<Notes>::builder(Target::ssh("-oProxyCommand=touch /tmp/x"))
++        .connect()
++        .unwrap_err();
++    assert!(matches!(error, Error::AuthFailed { .. }), "{error:?}");
++}
+diff --git a/src/transport.rs b/src/transport.rs
+index b5c2b52..f17af63 100644
+--- a/src/transport.rs
++++ b/src/transport.rs
+@@ -1,7 +1,8 @@
+-//! The transport (the design's §4): one duplex byte stream to a command on the remote. The system's `ssh` is one
+-//! transport; [`local::Local`], with no SSH, is another.
++//! The transport (the design's §4): one duplex byte stream to a command on the remote. The system's `ssh`
++//! ([`ssh::SystemSsh`]) is one transport; [`local::Local`], with no SSH, is another.
+ 
+ pub(crate) mod local;
++pub(crate) mod ssh;
+ 
+ use std::future::Future;
+ use std::io;
+@@ -9,6 +10,8 @@ use std::pin::Pin;
+ 
+ use tokio::io::{AsyncRead, AsyncWrite};
+ 
++use crate::client::Error;
++
+ /// How a command on the remote exited: its code, or `None` when a signal ended it.
+ pub(crate) type Exit = Pin<Box<dyn Future<Output = io::Result<Option<i32>>> + Send>>;
+ 
+@@ -25,4 +28,29 @@ pub(crate) struct Channel {
+ /// runs, as `sshd` does.
+ pub(crate) trait Transport: Send + Sync {
+     fn open(&self, command: &str) -> impl Future<Output = io::Result<Channel>> + Send;
++
++    /// What a command that ended before the host's HELLO, with `code` and `stderr` (its last bytes), says about the
++    /// connection: an error the user has to act on, or `None` for one to retry.
++    fn explain(
++        &self,
++        code: Option<i32>,
++        stderr: &[u8],
++    ) -> impl Future<Output = Option<Error>> + Send {
++        let _ = (code, stderr);
++        std::future::ready(None)
++    }
++
++    /// Trusts the host key that [`Error::HostKeyUnknown`] gave with `fingerprint`, once the user confirmed it.
++    fn trust(&self, fingerprint: &str) -> impl Future<Output = io::Result<()>> + Send {
++        let _ = fingerprint;
++        std::future::ready(Err(no_key_waiting()))
++    }
++}
++
++/// The error for trusting a key when none waits for the user, or another one does.
++pub(crate) fn no_key_waiting() -> io::Error {
++    io::Error::new(
++        io::ErrorKind::InvalidInput,
++        "no host key with that fingerprint waits for the user",
++    )
+ }
+diff --git a/src/transport/ssh.rs b/src/transport/ssh.rs
+new file mode 100644
+index 0000000..9d72d79
+--- /dev/null
++++ b/src/transport/ssh.rs
+@@ -0,0 +1,129 @@
++//! `SystemSsh`: the system's `ssh` as a child process (the design's §4). A [`Route`] says how the machine is reached:
++//! the destination, the host keys it trusts, how it logs in, and what `ssh`'s errors mean.
++
++pub(crate) mod open_ssh;
++
++use std::ffi::OsString;
++use std::future::Future;
++use std::io;
++use std::path::{Path, PathBuf};
++use std::process::Stdio;
++
++use tokio::process::Command;
++
++use super::{Channel, Transport};
++use crate::client::Error;
++
++/// How a machine is reached over `ssh`: plain SSH ([`open_ssh::OpenSsh`]), or a network that vouches for its machines.
++pub(crate) trait Route: Send + Sync {
++    /// The arguments that find the machine, trust its host key and log in: `-o` options, then `--` and the
++    /// destination. `ssh` is the program to ask about the user's configuration.
++    fn dial(&self, ssh: &Path) -> impl Future<Output = io::Result<Vec<OsString>>> + Send;
++
++    /// What an `ssh` that failed (exit 255) before the HELLO means, from the end of its `stderr`: an error the user
++    /// has to act on, or `None` for a network error, to retry.
++    fn explain(&self, ssh: &Path, stderr: &str) -> impl Future<Output = Option<Error>> + Send;
++
++    /// Trusts the host key that [`Error::HostKeyUnknown`] gave with `fingerprint`, once the user confirmed it.
++    fn trust(&self, fingerprint: &str) -> impl Future<Output = io::Result<()>> + Send;
++}
++
++/// The exit code of `ssh` itself failing, rather than the remote command's.
++const SSH_FAILED: i32 = 255;
++
++/// The options every connection runs with, before the route's: no terminal, never a prompt, keep-alives, a host
++/// key checked and never added by `ssh` itself, and no forwarding of ports, the agent or X11.
++const OPTIONS: [&str; 15] = [
++    "-T",
++    "-o",
++    "BatchMode=yes",
++    "-o",
++    "ServerAliveInterval=15",
++    "-o",
++    "ServerAliveCountMax=3",
++    "-o",
++    "StrictHostKeyChecking=yes",
++    "-o",
++    "UpdateHostKeys=no",
++    "-o",
++    "ClearAllForwardings=yes",
++    "-o",
++    "ForwardAgent=no",
++];
++
++/// Runs commands on a machine through the system's `ssh`, reached by `route`.
++#[derive(Debug)]
++pub(crate) struct SystemSsh<R> {
++    ssh: PathBuf,
++    route: R,
++}
++
++impl<R: Route> SystemSsh<R> {
++    /// The `ssh` on `PATH`.
++    pub(crate) fn new(route: R) -> Self {
++        Self::with_program("ssh", route)
++    }
++
++    pub(crate) fn with_program(ssh: impl Into<PathBuf>, route: R) -> Self {
++        Self {
++            ssh: ssh.into(),
++            route,
++        }
++    }
++
++    async fn spawn(&self, command: &str) -> io::Result<Channel> {
++        let dial = self.route.dial(&self.ssh).await?;
++        let mut child = Command::new(&self.ssh)
++            .args(arguments(dial, command))
++            .stdin(Stdio::piped())
++            .stdout(Stdio::piped())
++            .stderr(Stdio::piped())
++            .kill_on_drop(true)
++            .spawn()?;
++        let piped = |what| io::Error::other(format!("ssh's {what} wasn't piped"));
++        let input = child.stdin.take().ok_or_else(|| piped("stdin"))?;
++        let output = child.stdout.take().ok_or_else(|| piped("stdout"))?;
++        let errors = child.stderr.take().ok_or_else(|| piped("stderr"))?;
++        tracing::debug!(pid = child.id(), "ssh started");
++        Ok(Channel {
++            input: Box::new(input),
++            output: Box::new(output),
++            errors: Box::new(errors),
++            exit: Box::pin(async move { Ok(child.wait().await?.code()) }),
++        })
++    }
++}
++
++impl<R: Route> Transport for SystemSsh<R> {
++    fn open(&self, command: &str) -> impl Future<Output = io::Result<Channel>> + Send {
++        self.spawn(command)
++    }
++
++    async fn explain(&self, code: Option<i32>, stderr: &[u8]) -> Option<Error> {
++        if code != Some(SSH_FAILED) {
++            return None;
++        }
++        self.route
++            .explain(&self.ssh, &String::from_utf8_lossy(stderr))
++            .await
++    }
++
++    fn trust(&self, fingerprint: &str) -> impl Future<Output = io::Result<()>> + Send {
++        self.route.trust(fingerprint)
++    }
++}
++
++/// The whole argument list: corridor's options, the route's, and `command` run by the remote's `sh`, whatever the
++/// user's login shell is.
++fn arguments(dial: Vec<OsString>, command: &str) -> Vec<OsString> {
++    debug_assert!(!command.contains('\''), "a fixed command has no quote");
++    OPTIONS
++        .iter()
++        .map(OsString::from)
++        .chain(dial)
++        .chain([OsString::from(format!("exec sh -c '{command}'"))])
++        .collect()
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/src/transport/ssh/open_ssh.rs b/src/transport/ssh/open_ssh.rs
+new file mode 100644
+index 0000000..f3b693d
+--- /dev/null
++++ b/src/transport/ssh/open_ssh.rs
+@@ -0,0 +1,343 @@
++//! `OpenSsh`: the plain SSH route (the design's §4.1 and §4.2). The machine is the user's own destination or
++//! `~/.ssh/config` alias; logging in is the user's keys and agent; a host key is pinned on first use, once the user
++//! confirms its fingerprint, in corridor's own known-hosts file, and a changed one is a hard stop.
++
++use std::ffi::OsString;
++use std::io;
++use std::path::{Path, PathBuf};
++use std::process::Stdio;
++use std::sync::Mutex;
++use std::time::Duration;
++
++use tokio::io::AsyncWriteExt;
++use tokio::process::Command;
++use tokio::time::timeout;
++
++use super::Route;
++use crate::client::Error;
++use crate::transport::no_key_waiting;
++
++/// The user's own known-hosts files when `ssh -G` can't say: OpenSSH's default.
++const DEFAULT_USER_FILES: [&str; 2] = ["~/.ssh/known_hosts", "~/.ssh/known_hosts2"];
++
++/// How long reading an unknown host's key may take.
++const SCAN_TIME: Duration = Duration::from_secs(30);
++
++/// The plain SSH route to `destination`, pinning host keys in `known_hosts`.
++#[derive(Debug)]
++pub(crate) struct OpenSsh {
++    destination: String,
++    known_hosts: PathBuf,
++    keygen: PathBuf,
++    /// The key of an unknown host, read when `ssh` refused it, waiting for the user to confirm its fingerprint.
++    waiting: Mutex<Option<Waiting>>,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++struct Waiting {
++    fingerprint: String,
++    /// The known-hosts lines `ssh` wrote for it.
++    lines: String,
++}
++
++/// What an `ssh` that failed says.
++#[derive(Debug, PartialEq, Eq)]
++enum Refusal {
++    HostKeyUnknown,
++    HostKeyChanged,
++    AuthFailed(String),
++    /// Anything else: the network, the name not resolving, the server down.
++    Other,
++}
++
++impl OpenSsh {
++    /// The route to `destination` (checked with [`check_destination`]), with corridor's known-hosts file at
++    /// `known_hosts`.
++    pub(crate) fn new(destination: String, known_hosts: PathBuf) -> Self {
++        Self::with_keygen(destination, known_hosts, "ssh-keygen")
++    }
++
++    pub(crate) fn with_keygen(
++        destination: String,
++        known_hosts: PathBuf,
++        keygen: impl Into<PathBuf>,
++    ) -> Self {
++        Self {
++            destination,
++            known_hosts,
++            keygen: keygen.into(),
++            waiting: Mutex::new(None),
++        }
++    }
++
++    fn waiting(&self) -> std::sync::MutexGuard<'_, Option<Waiting>> {
++        self.waiting
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner)
++    }
++
++    /// Reads the host's key as `ssh` sees it, through the user's configuration (aliases, ports, jump hosts, a
++    /// `HostKeyAlias`): `ssh` accepts it into a scratch file of corridor's, then fails to log in, since it offers no
++    /// credential, so nothing runs on the host. The fingerprint is `ssh-keygen`'s.
++    async fn scan(&self, ssh: &Path) -> io::Result<Waiting> {
++        let folder = self.known_hosts.parent().unwrap_or(Path::new("."));
++        tokio::fs::create_dir_all(folder).await?;
++        let scratch = folder.join(format!(".scan-{:016x}", crate::client::random()));
++        let scanned = timeout(SCAN_TIME, self.scan_into(ssh, &scratch)).await;
++        let _ = tokio::fs::remove_file(&scratch).await;
++        scanned.map_err(|_| {
++            io::Error::new(
++                io::ErrorKind::TimedOut,
++                "reading the host key took too long",
++            )
++        })?
++    }
++
++    async fn scan_into(&self, ssh: &Path, scratch: &Path) -> io::Result<Waiting> {
++        let quoted = quote(scratch)?;
++        let status = Command::new(ssh)
++            .args(scan_arguments(&quoted, &self.destination))
++            .stdin(Stdio::null())
++            .stdout(Stdio::null())
++            .stderr(Stdio::null())
++            .kill_on_drop(true)
++            .status()
++            .await?;
++        tracing::debug!(?status, "ssh read the host key");
++        let lines = tokio::fs::read_to_string(scratch).await.unwrap_or_default();
++        if lines.trim().is_empty() {
++            return Err(io::Error::other("ssh wrote no host key"));
++        }
++        let listed = Command::new(&self.keygen)
++            .arg("-l")
++            .arg("-f")
++            .arg(scratch)
++            .stdin(Stdio::null())
++            .kill_on_drop(true)
++            .output()
++            .await?;
++        let fingerprint = fingerprint(&String::from_utf8_lossy(&listed.stdout))
++            .ok_or_else(|| io::Error::other("ssh-keygen gave no fingerprint"))?;
++        Ok(Waiting { fingerprint, lines })
++    }
++
++    async fn append(&self, lines: &str) -> io::Result<()> {
++        if let Some(folder) = self.known_hosts.parent() {
++            tokio::fs::create_dir_all(folder).await?;
++        }
++        let mut options = tokio::fs::OpenOptions::new();
++        options.create(true).append(true);
++        #[cfg(unix)]
++        options.mode(0o600);
++        let mut file = options.open(&self.known_hosts).await?;
++        let mut lines = lines.to_owned();
++        if !lines.ends_with('\n') {
++            lines.push('\n');
++        }
++        file.write_all(lines.as_bytes()).await?;
++        file.sync_all().await
++    }
++}
++
++impl Route for OpenSsh {
++    async fn dial(&self, ssh: &Path) -> io::Result<Vec<OsString>> {
++        let config = Command::new(ssh)
++            .arg("-G")
++            .arg("--")
++            .arg(&self.destination)
++            .stdin(Stdio::null())
++            .stderr(Stdio::null())
++            .kill_on_drop(true)
++            .output()
++            .await;
++        let user_files = match &config {
++            Ok(output) if output.status.success() => {
++                user_known_hosts(&String::from_utf8_lossy(&output.stdout))
++            }
++            _ => None,
++        };
++        let user_files = user_files.unwrap_or_else(|| {
++            DEFAULT_USER_FILES
++                .iter()
++                .map(|&file| file.to_owned())
++                .collect()
++        });
++        Ok(dial_arguments(
++            &user_files,
++            &quote(&self.known_hosts)?,
++            &self.destination,
++        ))
++    }
++
++    async fn explain(&self, ssh: &Path, stderr: &str) -> Option<Error> {
++        match refusal(stderr) {
++            Refusal::HostKeyChanged => Some(Error::HostKeyChanged),
++            Refusal::AuthFailed(reason) => Some(Error::AuthFailed { reason }),
++            Refusal::Other => None,
++            Refusal::HostKeyUnknown => match self.scan(ssh).await {
++                Ok(waiting) => {
++                    let fingerprint = waiting.fingerprint.clone();
++                    *self.waiting() = Some(waiting);
++                    Some(Error::HostKeyUnknown { fingerprint })
++                }
++                Err(error) => {
++                    tracing::warn!(%error, "the unknown host's key couldn't be read");
++                    None
++                }
++            },
++        }
++    }
++
++    async fn trust(&self, fingerprint: &str) -> io::Result<()> {
++        let waiting = {
++            let mut waiting = self.waiting();
++            match waiting.take() {
++                Some(key) if key.fingerprint == fingerprint => key,
++                other => {
++                    *waiting = other;
++                    return Err(no_key_waiting());
++                }
++            }
++        };
++        if let Err(error) = self.append(&waiting.lines).await {
++            *self.waiting() = Some(waiting);
++            return Err(error);
++        }
++        tracing::info!(fingerprint, "host key trusted");
++        Ok(())
++    }
++}
++
++/// Whether `destination` can go to `ssh` as its destination argument: not empty, not an option, and no spaces or
++/// control characters.
++pub(crate) fn check_destination(destination: &str) -> Result<(), String> {
++    if destination.is_empty()
++        || destination.starts_with('-')
++        || destination
++            .chars()
++            .any(|c| c.is_whitespace() || c.is_control())
++    {
++        return Err(format!("{destination:?} isn't an ssh destination"));
++    }
++    Ok(())
++}
++
++/// Where corridor keeps the app's pinned host keys by default: the app's configuration folder, in a `corridor`
++/// folder of its own (`~/.config/<app>/corridor/known_hosts` on Linux, `~/Library/Application Support/...` on
++/// macOS, `%APPDATA%\...` on Windows).
++pub(crate) fn default_known_hosts(app: &str) -> Option<PathBuf> {
++    let env = |name| {
++        std::env::var_os(name)
++            .map(PathBuf::from)
++            .filter(|p| p.is_absolute())
++    };
++    let base = if cfg!(windows) {
++        env("APPDATA")?
++    } else if cfg!(target_os = "macos") {
++        env("HOME")?.join("Library/Application Support")
++    } else {
++        env("XDG_CONFIG_HOME").or_else(|| Some(env("HOME")?.join(".config")))?
++    };
++    Some(base.join(app).join("corridor").join("known_hosts"))
++}
++
++/// The route's arguments: the user's known-hosts files and corridor's, then the destination.
++fn dial_arguments(user_files: &[String], ours: &str, destination: &str) -> Vec<OsString> {
++    let files: Vec<String> = user_files
++        .iter()
++        .map(|file| format!("\"{file}\""))
++        .chain([ours.to_owned()])
++        .collect();
++    vec![
++        "-o".into(),
++        format!("UserKnownHostsFile={}", files.join(" ")).into(),
++        "--".into(),
++        destination.into(),
++    ]
++}
++
++/// The arguments that read a host's key into `scratch` (quoted): accepted into that file alone, and logging in
++/// with no credential at all, so the login fails.
++fn scan_arguments(scratch: &str, destination: &str) -> Vec<OsString> {
++    [
++        "-T",
++        "-o",
++        "BatchMode=yes",
++        "-o",
++        "StrictHostKeyChecking=accept-new",
++        "-o",
++        &format!("UserKnownHostsFile={scratch}"),
++        "-o",
++        &format!("GlobalKnownHostsFile={scratch}"),
++        "-o",
++        "UpdateHostKeys=no",
++        "-o",
++        "PreferredAuthentications=none",
++        "-o",
++        "ClearAllForwardings=yes",
++        "-o",
++        "ControlPath=none",
++        "-o",
++        "ConnectTimeout=15",
++        "--",
++        destination,
++        "exit 0",
++    ]
++    .into_iter()
++    .map(OsString::from)
++    .collect()
++}
++
++/// A path for an `ssh` option, in double quotes, which `ssh` takes for paths with spaces.
++fn quote(path: &Path) -> io::Result<String> {
++    match path.to_str() {
++        Some(path) if !path.contains('"') => Ok(format!("\"{path}\"")),
++        _ => Err(io::Error::new(
++            io::ErrorKind::InvalidInput,
++            format!("{} can't go in an ssh option", path.display()),
++        )),
++    }
++}
++
++/// The user's known-hosts files from `ssh -G`'s output: `userknownhostsfile <file> <file>...`.
++fn user_known_hosts(config: &str) -> Option<Vec<String>> {
++    let line = config
++        .lines()
++        .find_map(|line| line.strip_prefix("userknownhostsfile "))?;
++    let files: Vec<String> = line
++        .split_whitespace()
++        .filter(|file| !file.contains('"'))
++        .map(str::to_owned)
++        .collect();
++    (!files.is_empty()).then_some(files)
++}
++
++/// The first fingerprint in `ssh-keygen -l`'s output: `256 SHA256:<base64> <host> (ED25519)`.
++fn fingerprint(listed: &str) -> Option<String> {
++    listed
++        .lines()
++        .find_map(|line| line.split_whitespace().nth(1))
++        .filter(|fingerprint| fingerprint.starts_with("SHA256:"))
++        .map(str::to_owned)
++}
++
++/// What OpenSSH's messages on `stderr` say about a failed connection.
++fn refusal(stderr: &str) -> Refusal {
++    if stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
++        || stderr.contains("POSSIBLE DNS SPOOFING DETECTED")
++        || (stderr.contains("Host key for") && stderr.contains("has changed"))
++    {
++        Refusal::HostKeyChanged
++    } else if stderr.contains("host key is known for") {
++        Refusal::HostKeyUnknown
++    } else if let Some(line) = stderr.lines().find(|line| {
++        line.contains("Permission denied") || line.contains("Too many authentication failures")
++    }) {
++        Refusal::AuthFailed(line.trim().to_owned())
++    } else {
++        Refusal::Other
++    }
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/src/transport/ssh/open_ssh/tests.rs b/src/transport/ssh/open_ssh/tests.rs
+new file mode 100644
+index 0000000..8cb8a1c
+--- /dev/null
++++ b/src/transport/ssh/open_ssh/tests.rs
+@@ -0,0 +1,247 @@
++use super::*;
++
++const UNKNOWN: &str = "No ED25519 host key is known for build-box and you have requested strict checking.\r\n\
++                       Host key verification failed.\r\n";
++
++const CHANGED: &str = "\
++@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
++@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
++@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
++IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!
++Someone could be eavesdropping on you right now (man-in-the-middle attack)!
++It is also possible that a host key has just been changed.
++The fingerprint for the ED25519 key sent by the remote host is
++SHA256:mYw3G0fZ5vYxQkR6l0yJ2r9m1JcXk8b5nq2Q4uV7aBc.
++Please contact your system administrator.
++Add correct host key in /home/me/.ssh/known_hosts to get rid of this message.
++Offending ED25519 key in /home/me/.ssh/known_hosts:3
++Host key for build-box has changed and you have requested strict checking.
++Host key verification failed.
++";
++
++#[test]
++fn ssh_errors_map_to_corridors() {
++    assert_eq!(refusal(UNKNOWN), Refusal::HostKeyUnknown);
++    assert_eq!(refusal(CHANGED), Refusal::HostKeyChanged);
++    assert_eq!(
++        refusal("Host key for build-box has changed and you have requested strict checking.\n"),
++        Refusal::HostKeyChanged
++    );
++    assert_eq!(
++        refusal(
++            "@    WARNING: POSSIBLE DNS SPOOFING DETECTED!          @\nHost key verification failed.\n"
++        ),
++        Refusal::HostKeyChanged
++    );
++    assert_eq!(
++        refusal(
++            "Warning: Permanently added 'jump' (ED25519) to the list of known hosts.\r\nme@build-box: Permission denied (publickey,password).\r\n"
++        ),
++        Refusal::AuthFailed("me@build-box: Permission denied (publickey,password).".into())
++    );
++    assert_eq!(
++        refusal("Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures\n"),
++        Refusal::AuthFailed(
++            "Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures".into()
++        )
++    );
++}
++
++#[test]
++fn network_errors_are_left_to_retry() {
++    for stderr in [
++        "ssh: connect to host build-box port 22: Connection refused\n",
++        "ssh: Could not resolve hostname nowhere: nodename nor servname provided, or not known\n",
++        "kex_exchange_identification: read: Connection reset by peer\n",
++        "Connection closed by 10.0.0.2 port 22\n",
++        "Host key verification failed.\n",
++        "",
++    ] {
++        assert_eq!(refusal(stderr), Refusal::Other, "{stderr}");
++    }
++}
++
++#[test]
++fn the_route_adds_corridors_known_hosts_after_the_users_own() {
++    let config = "user me\nhostname 10.0.0.2\nport 22\n\
++                  userknownhostsfile ~/.ssh/known_hosts ~/.ssh/known_hosts2 /etc/extra_hosts\nbatchmode no\n";
++    let files = user_known_hosts(config).unwrap();
++    assert_eq!(
++        files,
++        [
++            "~/.ssh/known_hosts",
++            "~/.ssh/known_hosts2",
++            "/etc/extra_hosts"
++        ]
++    );
++    let ours = quote(Path::new(
++        "/Users/me/Library/Application Support/notes/corridor/known_hosts",
++    ))
++    .unwrap();
++    assert_eq!(
++        dial_arguments(&files, &ours, "me@build-box"),
++        [
++            "-o",
++            "UserKnownHostsFile=\"~/.ssh/known_hosts\" \"~/.ssh/known_hosts2\" \"/etc/extra_hosts\" \
++             \"/Users/me/Library/Application Support/notes/corridor/known_hosts\"",
++            "--",
++            "me@build-box",
++        ]
++    );
++}
++
++#[test]
++fn without_userknownhostsfile_from_ssh_the_default_is_used() {
++    assert_eq!(user_known_hosts("user me\nport 22\n"), None);
++    assert_eq!(user_known_hosts("userknownhostsfile \n"), None);
++}
++
++#[test]
++fn a_path_with_a_double_quote_cant_go_in_an_option() {
++    assert_eq!(
++        quote(Path::new("/tmp/a\"b")).unwrap_err().kind(),
++        io::ErrorKind::InvalidInput
++    );
++}
++
++#[test]
++fn reading_a_key_accepts_it_into_the_scratch_file_alone_and_offers_no_credential() {
++    let arguments: Vec<String> = scan_arguments("\"/k/.scan-1\"", "build-box")
++        .into_iter()
++        .map(|argument| argument.into_string().unwrap())
++        .collect();
++    assert_eq!(
++        arguments,
++        [
++            "-T",
++            "-o",
++            "BatchMode=yes",
++            "-o",
++            "StrictHostKeyChecking=accept-new",
++            "-o",
++            "UserKnownHostsFile=\"/k/.scan-1\"",
++            "-o",
++            "GlobalKnownHostsFile=\"/k/.scan-1\"",
++            "-o",
++            "UpdateHostKeys=no",
++            "-o",
++            "PreferredAuthentications=none",
++            "-o",
++            "ClearAllForwardings=yes",
++            "-o",
++            "ControlPath=none",
++            "-o",
++            "ConnectTimeout=15",
++            "--",
++            "build-box",
++            "exit 0",
++        ]
++    );
++}
++
++#[test]
++fn the_fingerprint_is_ssh_keygens_sha256() {
++    assert_eq!(
++        fingerprint("256 SHA256:mYw3G0fZ5vYxQkR6l0yJ2r9m1JcXk8b5nq2Q4uV7aBc build-box (ED25519)\n"),
++        Some("SHA256:mYw3G0fZ5vYxQkR6l0yJ2r9m1JcXk8b5nq2Q4uV7aBc".into())
++    );
++    assert_eq!(fingerprint("256 MD5:aa:bb build-box (ED25519)\n"), None);
++    assert_eq!(fingerprint(""), None);
++}
++
++#[test]
++fn a_destination_is_never_an_option_or_more_than_one_argument() {
++    for good in [
++        "build-box",
++        "me@build-box",
++        "me@10.0.0.2",
++        "my-alias",
++        "[::1]",
++    ] {
++        assert_eq!(check_destination(good), Ok(()), "{good}");
++    }
++    for bad in ["", "-oProxyCommand=x", "a b", "box\n", "box\t", "box\u{7}"] {
++        assert!(check_destination(bad).is_err(), "{bad:?}");
++    }
++}
++
++#[test]
++fn the_default_known_hosts_file_is_the_apps_own() {
++    if let Some(path) = default_known_hosts("notes") {
++        assert!(
++            path.ends_with("notes/corridor/known_hosts"),
++            "{}",
++            path.display()
++        );
++        assert!(path.is_absolute());
++    }
++}
++
++#[cfg(unix)]
++mod trusting {
++    use std::os::unix::fs::PermissionsExt;
++
++    use super::*;
++    use crate::testing::TempDir;
++
++    fn route(folder: &TempDir) -> OpenSsh {
++        let route = OpenSsh::new("build-box".into(), folder.path().join("keys/known_hosts"));
++        *route.waiting() = Some(Waiting {
++            fingerprint: "SHA256:right".into(),
++            lines: "build-box ssh-ed25519 AAAAC3".into(),
++        });
++        route
++    }
++
++    #[tokio::test]
++    async fn the_key_is_written_only_for_the_fingerprint_the_user_confirmed() {
++        let folder = TempDir::new("trust");
++        let route = route(&folder);
++        let file = folder.path().join("keys/known_hosts");
++        assert_eq!(
++            route.trust("SHA256:wrong").await.unwrap_err().kind(),
++            io::ErrorKind::InvalidInput
++        );
++        assert!(!file.exists());
++
++        route.trust("SHA256:right").await.unwrap();
++        assert_eq!(
++            std::fs::read_to_string(&file).unwrap(),
++            "build-box ssh-ed25519 AAAAC3\n"
++        );
++        assert_eq!(
++            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
++            0o600
++        );
++
++        assert_eq!(
++            route.trust("SHA256:right").await.unwrap_err().kind(),
++            io::ErrorKind::InvalidInput,
++            "a key is trusted once"
++        );
++    }
++
++    #[tokio::test]
++    async fn keys_are_added_to_the_file_and_never_replace_it() {
++        let folder = TempDir::new("trust");
++        let file = folder.path().join("keys/known_hosts");
++        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
++        std::fs::write(&file, "other-box ssh-ed25519 AAAAC4\n").unwrap();
++        route(&folder).trust("SHA256:right").await.unwrap();
++        assert_eq!(
++            std::fs::read_to_string(&file).unwrap(),
++            "other-box ssh-ed25519 AAAAC4\nbuild-box ssh-ed25519 AAAAC3\n"
++        );
++    }
++
++    #[tokio::test]
++    async fn with_no_key_waiting_nothing_is_trusted() {
++        let folder = TempDir::new("trust");
++        let route = OpenSsh::new("build-box".into(), folder.path().join("known_hosts"));
++        assert_eq!(
++            route.trust("SHA256:right").await.unwrap_err().kind(),
++            io::ErrorKind::InvalidInput
++        );
++        assert!(!folder.path().join("known_hosts").exists());
++    }
++}
+diff --git a/src/transport/ssh/tests.rs b/src/transport/ssh/tests.rs
+new file mode 100644
+index 0000000..d3a283d
+--- /dev/null
++++ b/src/transport/ssh/tests.rs
+@@ -0,0 +1,77 @@
++use super::*;
++
++fn strings(arguments: Vec<OsString>) -> Vec<String> {
++    arguments
++        .into_iter()
++        .map(|argument| argument.into_string().unwrap())
++        .collect()
++}
++
++#[test]
++fn the_command_line_is_corridors_options_then_the_routes_then_the_command_through_sh() {
++    let dial = vec![
++        "-o".into(),
++        "UserKnownHostsFile=\"k\"".into(),
++        "--".into(),
++        "box".into(),
++    ];
++    assert_eq!(
++        strings(arguments(dial, "exec \"$p\" corridor")),
++        [
++            "-T",
++            "-o",
++            "BatchMode=yes",
++            "-o",
++            "ServerAliveInterval=15",
++            "-o",
++            "ServerAliveCountMax=3",
++            "-o",
++            "StrictHostKeyChecking=yes",
++            "-o",
++            "UpdateHostKeys=no",
++            "-o",
++            "ClearAllForwardings=yes",
++            "-o",
++            "ForwardAgent=no",
++            "-o",
++            "UserKnownHostsFile=\"k\"",
++            "--",
++            "box",
++            "exec sh -c 'exec \"$p\" corridor'",
++        ]
++    );
++}
++
++/// A route that only explains, counting how often it is asked.
++struct Explaining(std::sync::atomic::AtomicUsize);
++
++impl Route for Explaining {
++    fn dial(&self, _: &Path) -> impl Future<Output = io::Result<Vec<OsString>>> {
++        std::future::ready(Ok(Vec::new()))
++    }
++
++    fn explain(&self, _: &Path, stderr: &str) -> impl Future<Output = Option<Error>> {
++        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        std::future::ready(Some(Error::AuthFailed {
++            reason: stderr.to_owned(),
++        }))
++    }
++
++    fn trust(&self, _: &str) -> impl Future<Output = io::Result<()>> {
++        std::future::ready(Ok(()))
++    }
++}
++
++#[tokio::test]
++async fn only_ssh_failing_itself_is_explained_by_the_route() {
++    let ssh = SystemSsh::new(Explaining(0.into()));
++    assert_eq!(ssh.explain(Some(1), b"x").await, None);
++    assert_eq!(ssh.explain(None, b"x").await, None);
++    assert_eq!(
++        ssh.explain(Some(255), b"denied").await,
++        Some(Error::AuthFailed {
++            reason: "denied".into()
++        })
++    );
++    assert_eq!(ssh.route.0.into_inner(), 1);
++}

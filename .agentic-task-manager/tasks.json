@@ -397,7 +397,7 @@
       "description": "From [the design](docs/design.md) §4.1–§4.4.\n\n## Change\n- `SystemSsh`: the system's `ssh` as a child process with `-T`, `BatchMode=yes`, keep-alives and `StrictHostKeyChecking=yes`; the fixed start command.\n- The `Route` trait (finding machines, trusting host keys, logging in, reading stderr) and `OpenSsh`: errors mapped from `ssh`'s exit and stderr to `AuthFailed`, `HostKeyUnknown { fingerprint }` (read with `ssh-keyscan`), `HostKeyChanged`; corridor's own known-hosts file as a second `UserKnownHostsFile`, written only after the app confirms; the user's `~/.ssh/known_hosts` never edited.\n\n## Tests\nThe built command for each option; the error mapping from recorded stderr; the known-hosts file written only on confirmation. Real SSH is the SSH test job's task.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9ca920b0d4"
       ],
@@ -405,7 +405,7 @@
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-03T02:35:18Z",
+      "updated_at": "2026-12-03T05:07:17Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -429,6 +429,18 @@
           "kind": "review",
           "text": "CR-6: SystemSsh and the OpenSsh route",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T05:07:10Z",
+          "kind": "note",
+          "text": "Approved: in CR-6 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T05:07:17Z",
+          "kind": "outcome",
+          "text": "Approved in CR-6: SystemSsh, the Route trait and OpenSsh, Target::ssh, trust_host_key; the key read through ssh with accept-new into a scratch file.",
+          "by": "claude:3d78b292"
         }
       ],
       "started_at": "2026-12-03T02:15:39Z",
@@ -441,7 +453,15 @@
         }
       ],
       "review_requested_at": "2026-12-03T02:35:18Z",
-      "review_state": "waiting"
+      "reviews": [
+        {
+          "from": "2026-12-03T02:35:18Z",
+          "to": "2026-12-03T05:07:10Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-03T05:07:17Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9e2961d990",
@@ -688,7 +708,7 @@
       "description": "Integration tests of a client and a host together, written once and run for every transport. Agreed in CR-2.\n\n## Change\n- `tests/scenarios/` (with `tests/scenarios.rs` as the entry): a `Fixture` that starts a host program built from a test protocol and gives a connected `Client`, plus the means to hurt the link (kill the host, cut its stdin, delay it). The first fixture is `Local`; the SSH test job (COR-9) adds `SystemSsh` against its container, and later transports add theirs, with no change to the scenarios.\n- Every scenario runs against every available fixture.\n- The scenario list first, at the top of the suite, then the tests:\n  - happy paths: a call, many concurrent calls, a subscription with events, a bytes stream of several windows, a pipelined first call, `close`;\n  - failures: a handler error (`Remote`), a host killed mid-call (`LinkLost`) and mid-subscription (`Resubscribed`), a version or name mismatch (`ProtocolMismatch`), a missing host program (exit 65), the preamble behind noise and missing, a call cancelled by dropping it (the stream reset, the connection kept);\n  - limits: a 4 MiB message and one byte more (`TooLarge`), 64 open streams and the 65th, a slow reader holding back a bytes stream, a call answered while a download runs;\n  - connection states: each transition the fixture can drive, and backoff with a paused clock.\n\n## Done when\nAll scenarios pass on `Local` on the three CI platforms, or are marked `cfg(unix)` with the reason where `Local` needs `sh`.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9ca920b0d4"
       ],
@@ -697,7 +717,7 @@
         "tests/scenarios/"
       ],
       "created_at": "2026-12-02T16:43:13Z",
-      "updated_at": "2026-12-03T05:00:17Z",
+      "updated_at": "2026-12-03T05:04:37Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -709,7 +729,24 @@
       "sprint": "Corridor on SSH",
       "number": 12,
       "started_at": "2026-12-03T05:00:17Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "e3fc8a2face9feb618619280f27cbb42688cc352",
+      "code_reviews": [
+        {
+          "id": "01a23a4a-4b07-71ce-b73c-93187c4622f7",
+          "ref": "CR-8"
+        }
+      ],
+      "review_requested_at": "2026-12-03T05:04:37Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-03T05:04:37Z",
+          "kind": "review",
+          "text": "CR-8: Client-host scenario suite",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a237a3-87a0-7533-8ac9-bb2fc96e4a1e",

@@ -1,0 +1,82 @@
+{
+  "number": 1,
+  "kind": {
+    "kind": "range",
+    "base": "8511184755ec690a2d8b1bd24b36515a69f43d05",
+    "head": "7f6e968e8b54c30a0d6fb53e8caed5c5531d1678"
+  },
+  "files": [
+    {
+      "path": "docs/design.md",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/backoff.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/supervisor.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/supervisor/link.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/target.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/tests.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/tests/over_local.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/tests/over_ssh.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/transport.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/transport/ssh.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/transport/ssh/open_ssh.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/transport/ssh/open_ssh/tests.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "src/transport/ssh/tests.rs",
+      "status": "added",
+      "binary": false
+    }
+  ],
+  "by": "claude:3d78b292",
+  "at": "2026-12-03T02:35:18Z"
+}
