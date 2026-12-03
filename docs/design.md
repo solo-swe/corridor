@@ -135,7 +135,9 @@ remote.close().await;
 - **Dropping a request ends it:** a call's future, a subscription or a bytes stream. Its stream is reset, and the
   connection stays.
 - **The app steers the connection** with `retry()` (from `Offline` or `Failed`, or now rather than after the
-  backoff) and `go_offline()`.
+  backoff) and `go_offline()`. After `Failed(HostKeyUnknown { fingerprint })`, once the user has confirmed the
+  fingerprint, `trust_host_key(&fingerprint).await?` pins the key and connects again (§4.2). The builder's
+  `.known_hosts(path)` moves corridor's known-hosts file from its default.
 - **Errors** form a closed set: `LinkLost` (retryable), `HostKeyUnknown { fingerprint }`, `HostKeyChanged`,
   `AuthFailed { reason }`, `TailscaleUnavailable`, `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
   `ProtocolMismatch { reason }` (another wire, `NAME` or `VERSION`, or a value that doesn't fit the protocol's
@@ -212,8 +214,17 @@ three, since each ships `ssh`.
 
 ```text
 ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes \
-    <target> '<the fixed start command>'
+    -o UpdateHostKeys=no -o ClearAllForwardings=yes -o ForwardAgent=no \
+    -o UserKnownHostsFile='"<the user's files>" "<corridor's file>"' \
+    -- <target> "exec sh -c '<the fixed start command>'"
 ```
+
+- `<target>` is the user's destination or `~/.ssh/config` alias, as one argument after `--`. corridor refuses one that
+  is empty, starts with `-`, or has spaces or control characters.
+- The user's known-hosts files are those `ssh -G <target>` reports, with OpenSSH's default when it can't say. Each
+  path is quoted, since corridor's own may have spaces (`Application Support`).
+- `UpdateHostKeys=no` keeps `ssh` from editing the user's files. No forwarding of ports, the agent or X11 (§8).
+- The start command goes through `sh -c`, so a login shell other than a POSIX one (fish, csh) still runs it.
 
 The start command runs the host program from its install folder (§6.2), or exits 65 when it isn't there:
 
@@ -250,16 +261,29 @@ implementations:
 - **Keys and the agent only in the first version** (`BatchMode=yes`, so `ssh` never waits on a prompt the app can't
   show). A host that asks for a password fails with `AuthFailed`, and the app can say to set up a key and show the
   public key to copy.
+- **What `ssh`'s errors mean.** Only an `ssh` that fails itself (exit 255) before the HELLO is read, from the end of
+  its stderr: a changed key (`REMOTE HOST IDENTIFICATION HAS CHANGED`, `Host key for … has changed`, `POSSIBLE DNS
+  SPOOFING`) is `HostKeyChanged`; `No … host key is known for` is `HostKeyUnknown`; `Permission denied` or `Too many
+  authentication failures` is `AuthFailed`, with that line as the reason. Anything else (refused, not resolved, cut)
+  is a network error, and is retried.
 - **corridor stores no credentials.** Keys stay in `~/.ssh` and the agent, passphrases in the agent or the OS keychain
   through `ssh-agent`. corridor holds no secret in memory, on disk, or in a log.
 
 ### 4.2 Known hosts: pinned on first use, a changed key is a hard stop
 
 - `StrictHostKeyChecking=yes` always, so `ssh` never adds a key by itself.
-- **An unknown host** fails with `HostKeyUnknown`. corridor then reads the key with `ssh-keyscan` and gives the app its
-  SHA256 fingerprint to show. Once the user confirms, it writes the key to corridor's own known-hosts file (passed as
-  a second `UserKnownHostsFile`), so the user's `~/.ssh/known_hosts` is never edited. A host already in the user's own
-  file connects with no question.
+- **An unknown host** fails with `HostKeyUnknown`. corridor then reads the key and gives the app its SHA256
+  fingerprint to show. Once the user confirms (`trust_host_key`), it writes the key to corridor's own known-hosts file
+  (passed after the user's in `UserKnownHostsFile`), so the user's `~/.ssh/known_hosts` is never edited. A host
+  already in the user's own files connects with no question.
+- **Reading the key** goes through `ssh` itself rather than `ssh-keyscan`, so the user's configuration applies
+  (aliases, ports, `ProxyJump`, `HostKeyAlias`). It runs with `StrictHostKeyChecking=accept-new` into a scratch file
+  of corridor's and `PreferredAuthentications=none`, so it offers no credential and the login fails: nothing runs on
+  the host. `ssh-keygen -l` gives the fingerprint, the scratch file is deleted, and the line `ssh` wrote waits in
+  memory for the user's confirmation of that exact fingerprint. A key that can't be read leaves the error to retry.
+- **corridor's file** is the app's own: `<config folder>/<app>/corridor/known_hosts`, the config folder being
+  `$XDG_CONFIG_HOME` or `~/.config` on Linux, `~/Library/Application Support` on macOS and `%APPDATA%` on Windows. It is
+  written with mode 0600, and only added to.
 - **A changed key** fails with `HostKeyChanged`. No reconnect, and no "accept anyway" in corridor. The app tells the
   user what to check, and the user removes the old key themselves.
 

@@ -15,7 +15,7 @@ pub(super) fn delay(attempt: u32, first: Duration, max: Duration, random: u64) -
 }
 
 /// A random number, from the standard library's randomly keyed hasher.
-pub(super) fn random() -> u64 {
+pub(crate) fn random() -> u64 {
     RandomState::new().hash_one(std::time::SystemTime::now())
 }
 

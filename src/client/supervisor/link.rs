@@ -265,10 +265,14 @@ impl<T: Transport> Supervisor<T> {
                     .flatten()
                     .unwrap_or_default();
                 tracing::debug!(?code, stderr = %tail.escape_ascii(), "the host program ended");
-                if !link.hello && code == Some(MISSING) {
+                if link.hello {
+                    Outcome::Lost
+                } else if code == Some(MISSING) {
                     Outcome::Failed(Error::InstallFailed {
                         reason: "the host program isn't installed on the remote".into(),
                     })
+                } else if let Some(error) = self.transport.explain(code, &tail).await {
+                    Outcome::Failed(error)
                 } else {
                     Outcome::Lost
                 }
@@ -318,6 +322,9 @@ impl<T: Transport> Supervisor<T> {
             Some(Command::Close(reply)) => return Some(Stop::Closed(Some(reply))),
             Some(Command::GoOffline) => return Some(Stop::Offline),
             Some(Command::Retry) => {}
+            Some(Command::Trust(_, reply)) => {
+                let _ = reply.send(Err(crate::transport::no_key_waiting()));
+            }
             Some(Command::Open(request)) => {
                 self.want(request);
                 self.open_waiting(link);

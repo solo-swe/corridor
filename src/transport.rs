@@ -1,13 +1,16 @@
-//! The transport (the design's §4): one duplex byte stream to a command on the remote. The system's `ssh` is one
-//! transport; [`local::Local`], with no SSH, is another.
+//! The transport (the design's §4): one duplex byte stream to a command on the remote. The system's `ssh`
+//! ([`ssh::SystemSsh`]) is one transport; [`local::Local`], with no SSH, is another.
 
 pub(crate) mod local;
+pub(crate) mod ssh;
 
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
 
 use tokio::io::{AsyncRead, AsyncWrite};
+
+use crate::client::Error;
 
 /// How a command on the remote exited: its code, or `None` when a signal ended it.
 pub(crate) type Exit = Pin<Box<dyn Future<Output = io::Result<Option<i32>>> + Send>>;
@@ -25,4 +28,29 @@ pub(crate) struct Channel {
 /// runs, as `sshd` does.
 pub(crate) trait Transport: Send + Sync {
     fn open(&self, command: &str) -> impl Future<Output = io::Result<Channel>> + Send;
+
+    /// What a command that ended before the host's HELLO, with `code` and `stderr` (its last bytes), says about the
+    /// connection: an error the user has to act on, or `None` for one to retry.
+    fn explain(
+        &self,
+        code: Option<i32>,
+        stderr: &[u8],
+    ) -> impl Future<Output = Option<Error>> + Send {
+        let _ = (code, stderr);
+        std::future::ready(None)
+    }
+
+    /// Trusts the host key that [`Error::HostKeyUnknown`] gave with `fingerprint`, once the user confirmed it.
+    fn trust(&self, fingerprint: &str) -> impl Future<Output = io::Result<()>> + Send {
+        let _ = fingerprint;
+        std::future::ready(Err(no_key_waiting()))
+    }
+}
+
+/// The error for trusting a key when none waits for the user, or another one does.
+pub(crate) fn no_key_waiting() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "no host key with that fingerprint waits for the user",
+    )
 }

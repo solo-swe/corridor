@@ -1,0 +1,77 @@
+use super::*;
+
+fn strings(arguments: Vec<OsString>) -> Vec<String> {
+    arguments
+        .into_iter()
+        .map(|argument| argument.into_string().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_command_line_is_corridors_options_then_the_routes_then_the_command_through_sh() {
+    let dial = vec![
+        "-o".into(),
+        "UserKnownHostsFile=\"k\"".into(),
+        "--".into(),
+        "box".into(),
+    ];
+    assert_eq!(
+        strings(arguments(dial, "exec \"$p\" corridor")),
+        [
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "UpdateHostKeys=no",
+            "-o",
+            "ClearAllForwardings=yes",
+            "-o",
+            "ForwardAgent=no",
+            "-o",
+            "UserKnownHostsFile=\"k\"",
+            "--",
+            "box",
+            "exec sh -c 'exec \"$p\" corridor'",
+        ]
+    );
+}
+
+/// A route that only explains, counting how often it is asked.
+struct Explaining(std::sync::atomic::AtomicUsize);
+
+impl Route for Explaining {
+    fn dial(&self, _: &Path) -> impl Future<Output = io::Result<Vec<OsString>>> {
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    fn explain(&self, _: &Path, stderr: &str) -> impl Future<Output = Option<Error>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::future::ready(Some(Error::AuthFailed {
+            reason: stderr.to_owned(),
+        }))
+    }
+
+    fn trust(&self, _: &str) -> impl Future<Output = io::Result<()>> {
+        std::future::ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn only_ssh_failing_itself_is_explained_by_the_route() {
+    let ssh = SystemSsh::new(Explaining(0.into()));
+    assert_eq!(ssh.explain(Some(1), b"x").await, None);
+    assert_eq!(ssh.explain(None, b"x").await, None);
+    assert_eq!(
+        ssh.explain(Some(255), b"denied").await,
+        Some(Error::AuthFailed {
+            reason: "denied".into()
+        })
+    );
+    assert_eq!(ssh.route.0.into_inner(), 1);
+}

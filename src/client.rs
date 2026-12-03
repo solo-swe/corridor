@@ -20,9 +20,12 @@ use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::sync::{mpsc, oneshot, watch};
 
+pub(crate) use backoff::random;
 pub use error::Error;
 pub use state::{HostInfo, State};
 pub use target::Target;
+
+use std::path::PathBuf;
 
 use self::supervisor::{Command, Incoming, Request, Supervisor, Ticket, Timing};
 use self::target::Reach;
@@ -30,6 +33,8 @@ use crate::Protocol;
 use crate::names::{AppName, Version};
 use crate::transport::Transport;
 use crate::transport::local::Local;
+use crate::transport::ssh::SystemSsh;
+use crate::transport::ssh::open_ssh::{self, OpenSsh};
 use crate::wire::frame::MAX_MSG;
 use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
 
@@ -122,7 +127,10 @@ impl<P: Protocol> Client<P> {
     pub fn builder(target: Target) -> Builder<P> {
         Builder {
             target,
+            known_hosts: None,
             timing: Timing::default(),
+            #[cfg(test)]
+            programs: None,
             protocol: PhantomData,
         }
     }
@@ -201,6 +209,25 @@ impl<P: Protocol> Client<P> {
         let _ = self.shared.commands.send(Command::GoOffline);
     }
 
+    /// Trusts the host key the client [`Failed`](State::Failed) on, [`Error::HostKeyUnknown`] with `fingerprint`, once
+    /// the user has confirmed that fingerprint, and connects again. The key goes in corridor's own known-hosts file
+    /// ([`Builder::known_hosts`]), never the user's `~/.ssh/known_hosts`.
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::InvalidInput`] when no host key with that fingerprint waits for the user (the client isn't
+    /// failed on one, or on another key); the error writing the file.
+    pub async fn trust_host_key(&self, fingerprint: &str) -> io::Result<()> {
+        let (reply, trusted) = oneshot::channel();
+        self.shared
+            .commands
+            .send(Command::Trust(fingerprint.to_owned(), reply))
+            .map_err(|_| crate::transport::no_key_waiting())?;
+        trusted
+            .await
+            .unwrap_or_else(|_| Err(crate::transport::no_key_waiting()))
+    }
+
     /// Ends the connection: the host program's input closes and it exits. Requests in flight, and any made after,
     /// fail with [`Error::Canceled`].
     pub async fn close(&self) {
@@ -242,16 +269,31 @@ impl<P: Protocol> Client<P> {
 #[derive(Debug)]
 pub struct Builder<P> {
     target: Target,
+    known_hosts: Option<PathBuf>,
     timing: Timing,
+    /// The `ssh` and `ssh-keygen` to run, in place of those on `PATH`.
+    #[cfg(test)]
+    programs: Option<(PathBuf, PathBuf)>,
     protocol: PhantomData<fn() -> P>,
 }
 
 impl<P: Protocol> Builder<P> {
+    /// Where corridor keeps the host keys the user confirmed, for [`Target::ssh`]. By default, a file of the app's
+    /// own: `<config folder>/<NAME>/corridor/known_hosts`, the config folder being `$XDG_CONFIG_HOME` or `~/.config`
+    /// on Linux, `~/Library/Application Support` on macOS and `%APPDATA%` on Windows.
+    #[must_use]
+    pub fn known_hosts(mut self, path: impl Into<PathBuf>) -> Self {
+        self.known_hosts = Some(path.into());
+        self
+    }
+
     /// Starts connecting, in the background, and returns the client at once.
     ///
     /// # Errors
     ///
-    /// [`Error::ProtocolMismatch`] when the protocol's `NAME` or `RELEASE` don't match `^[a-z0-9][a-z0-9.-]{0,63}$`.
+    /// [`Error::ProtocolMismatch`] when the protocol's `NAME` or `RELEASE` don't match `^[a-z0-9][a-z0-9.-]{0,63}$`;
+    /// [`Error::AuthFailed`] for an ssh destination that is empty, starts with `-` or has spaces or control
+    /// characters, or when there is no home folder for the known-hosts file and none was given.
     ///
     /// # Panics
     ///
@@ -259,12 +301,35 @@ impl<P: Protocol> Builder<P> {
     pub fn connect(self) -> Result<Client<P>, Error> {
         match self.target.0.clone() {
             Reach::Local { home } => self.connect_with(Local::new(home)),
+            Reach::Ssh { destination } => {
+                open_ssh::check_destination(&destination)
+                    .map_err(|reason| Error::AuthFailed { reason })?;
+                let known_hosts = self
+                    .known_hosts
+                    .clone()
+                    .or_else(|| open_ssh::default_known_hosts(P::NAME))
+                    .ok_or_else(|| Error::AuthFailed {
+                        reason: "no home folder for corridor's known-hosts file".into(),
+                    })?;
+                #[cfg(test)]
+                if let Some((ssh, keygen)) = self.programs.clone() {
+                    let route = OpenSsh::with_keygen(destination, known_hosts, keygen);
+                    return self.connect_with(SystemSsh::with_program(ssh, route));
+                }
+                self.connect_with(SystemSsh::new(OpenSsh::new(destination, known_hosts)))
+            }
         }
     }
 
     #[cfg(test)]
     pub(crate) fn timing(mut self, timing: Timing) -> Self {
         self.timing = timing;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn programs(mut self, ssh: impl Into<PathBuf>, keygen: impl Into<PathBuf>) -> Self {
+        self.programs = Some((ssh.into(), keygen.into()));
         self
     }
 

@@ -20,6 +20,8 @@ use crate::wire::streams::{MAX_OPEN, StreamId};
 
 #[cfg(unix)]
 mod over_local;
+#[cfg(unix)]
+mod over_ssh;
 
 /// A transport whose every open hands the test the remote's end, as a [`Remote`].
 struct Fake {

@@ -4,13 +4,14 @@
 mod link;
 
 use std::collections::BTreeMap;
+use std::io;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use super::{Error, State, backoff};
-use crate::transport::Transport;
+use crate::transport::{Transport, no_key_waiting};
 use crate::wire::messages::{App, StreamKind};
 
 /// An app's stream for the life of the client. A subscription keeps its ticket across reconnects, under a new stream
@@ -28,6 +29,8 @@ pub(crate) enum Command {
     Consumed(Ticket, usize),
     Retry,
     GoOffline,
+    /// The user confirmed the unknown host key with this fingerprint.
+    Trust(String, oneshot::Sender<io::Result<()>>),
     Close(oneshot::Sender<()>),
 }
 
@@ -202,6 +205,9 @@ impl<T: Transport> Supervisor<T> {
                         self.wanted.remove(&ticket);
                     }
                     Some(Command::Consumed(..)) => {}
+                    Some(Command::Trust(_, reply)) => {
+                        let _ = reply.send(Err(no_key_waiting()));
+                    }
                 },
             }
         }
@@ -238,6 +244,22 @@ impl<T: Transport> Supervisor<T> {
                     self.wanted.remove(&ticket);
                 }
                 Some(Command::GoOffline | Command::Consumed(..)) => {}
+                Some(Command::Trust(fingerprint, reply)) => {
+                    let waiting = matches!(
+                        error,
+                        Error::HostKeyUnknown { fingerprint: waiting } if *waiting == fingerprint
+                    );
+                    let trusted = if waiting {
+                        self.transport.trust(&fingerprint).await
+                    } else {
+                        Err(no_key_waiting())
+                    };
+                    let connect = trusted.is_ok();
+                    let _ = reply.send(trusted);
+                    if connect {
+                        return Next::Connect;
+                    }
+                }
             }
         }
     }

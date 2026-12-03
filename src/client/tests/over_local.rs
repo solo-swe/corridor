@@ -8,7 +8,7 @@ use super::*;
 use crate::testing::TempDir;
 
 /// A home folder with the test host program installed in it.
-fn home_with_host_program() -> TempDir {
+pub(super) fn home_with_host_program() -> TempDir {
     let home = TempDir::new("client");
     let folder = home.path().join(".local/share/notes/corridor");
     fs::create_dir_all(&folder).unwrap();
@@ -27,7 +27,7 @@ fn home_with_host_program() -> TempDir {
     home
 }
 
-fn quick() -> Timing {
+pub(super) fn quick() -> Timing {
     Timing {
         first_backoff: Duration::from_millis(20),
         max_backoff: Duration::from_millis(100),
@@ -42,7 +42,10 @@ fn connect<P: Protocol>(home: &TempDir) -> Client<P> {
         .unwrap()
 }
 
-async fn wait_for<P: Protocol>(client: &Client<P>, wanted: impl Fn(&State) -> bool) -> State {
+pub(super) async fn wait_for<P: Protocol>(
+    client: &Client<P>,
+    wanted: impl Fn(&State) -> bool,
+) -> State {
     let waiting = async { client.state().wait_for(wanted).await.unwrap().clone() };
     timeout(Duration::from_secs(20), waiting)
         .await
