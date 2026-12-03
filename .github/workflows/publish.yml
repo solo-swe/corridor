@@ -1,0 +1,85 @@
+# Publish (AGENTS.md, design §6.1): pushing the tag v<version> publishes the release that the Release workflow drafted.
+# It checks the tag is on main and is Cargo.toml's version, takes the draft's Linux builds into corridor-bridges after
+# checking them against the SHA256SUMS committed at the tag, publishes corridor-bridges and then corridor to crates.io
+# through trusted publishing (a short-lived token from crates.io for this repository, this workflow and the `release`
+# environment; no stored secret), and publishes the draft release.
+#
+# Actions are pinned by commit SHA, runners by version; checkouts keep no credentials. The job may write the release
+# and ask for an OIDC token, and nothing else; the `release` environment is where the maintainer can require an
+# approval before it runs.
+name: Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    name: Publish ${{ github.ref_name }}
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the tag
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "not a version tag: $GITHUB_REF_NAME"; exit 1; }
+          declared=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          [ "$declared" = "$version" ] || { echo "Cargo.toml is at $declared, not $version"; exit 1; }
+          bridges=$(sed -n 's/^version = "\(.*\)"$/\1/p' bridges/Cargo.toml | head -n 1)
+          [ "$bridges" = "$version" ] || { echo "bridges/Cargo.toml is at $bridges, not $version"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_REF_NAME isn't on main"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      # The draft's SHA256SUMS must be the one committed at the tag, which the client compiles in; each Linux build
+      # must match it before it goes into corridor-bridges.
+      - name: Take the draft's builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir draft
+          mkdir -p bridges/builds
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir draft \
+            --pattern SHA256SUMS --pattern 'corridor-bridge-*-linux-musl'
+          committed=$(grep -v '^#' src/client/install/SHA256SUMS)
+          [ "$committed" = "$(cat draft/SHA256SUMS)" ] || { echo "the draft's SHA256SUMS isn't the committed one"; exit 1; }
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            want=$(awk -v t="$target" '$2 == t { print $1 }' draft/SHA256SUMS)
+            have=$(sha256sum "draft/corridor-bridge-$target" | cut -d ' ' -f 1)
+            [ -n "$want" ] && [ "$want" = "$have" ] || { echo "$target: $have, not $want"; exit 1; }
+            cp "draft/corridor-bridge-$target" "bridges/builds/$target"
+          done
+          ls -l bridges/builds
+      # Installs the toolchain rust-toolchain.toml pins.
+      - run: rustup toolchain install
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      # corridor-bridges first: corridor depends on it, and cargo waits until the index has it.
+      - name: Publish the crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          cargo publish --locked --package corridor-bridges
+          cargo publish --locked --package corridor
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest

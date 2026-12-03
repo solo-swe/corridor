@@ -1,0 +1,4 @@
+# rustdoc's warnings are errors, here as in CI (which sets the same with RUSTDOCFLAGS): `cargo doc --no-deps` alone
+# checks the public API's docs.
+[build]
+rustdocflags = ["-D", "warnings"]

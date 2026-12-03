@@ -171,7 +171,7 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "corridor"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "cap",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "corridor-bridge"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "corridor",
  "libloading",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "corridor-bridges"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "corridor-example-chat-library"

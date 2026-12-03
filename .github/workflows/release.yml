@@ -1,8 +1,8 @@
 # Release (AGENTS.md, design §6.1): builds corridor's bridge for every remote platform corridor installs on, writes
 # their SHA256SUMS, and makes a draft GitHub release v<version> with them, which the client downloads from. Started by
 # hand (or through the API) with the version, on main, before the crates are published, since the sums go into the
-# client: the maintainer then commits SHA256SUMS into src/client/install/, puts the Linux builds in bridges/builds/,
-# tags v<version>, publishes the release, and publishes the crates.
+# client: SHA256SUMS is then committed into src/client/install/ and the commit tagged v<version>, and pushing the tag
+# starts the Publish workflow (publish.yml), which publishes the crates and this draft.
 #
 # Actions are pinned by commit SHA, runners by version; the token is read-only but for the step that makes the
 # release; checkouts keep no credentials.

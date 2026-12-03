@@ -828,8 +828,9 @@ Other names considered: `skybridge` (free on crates.io, but the name of an Apple
 
 **Its own repository from the start**, `solo-swe/corridor`, Apache-2.0, with CI on Linux, macOS and Windows and
 `cargo deny`, rather than a crate inside its first user's workspace: it depends on no app by construction, and other
-apps take it as a normal dependency. A placeholder 0.0.0 holds the name on crates.io until 0.1.0. Until then an app
-depends on it by git, pinned to a commit. Publishing is the maintainer's.
+apps take it as a normal dependency. A placeholder 0.0.0 held the name on crates.io until 0.1.0. A release is
+published by CI when its tag is pushed (`publish.yml`), through crates.io's trusted publishing: no token is stored,
+and the `release` environment can hold it for the maintainer's approval.
 
 ## 10. Tests
 

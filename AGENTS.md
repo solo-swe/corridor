@@ -28,7 +28,7 @@ From the repository root:
 - `cargo clippy --all-targets -- -D warnings`
 - `cargo fmt --all` (and `--check` in CI)
 - `cargo deny check`
-- `cargo doc --no-deps` (the public API's docs; warnings are errors in CI)
+- `cargo doc --no-deps` (the public API's docs; warnings are errors, from `.cargo/config.toml`, as in CI)
 
 ## Rules
 
@@ -67,14 +67,18 @@ credentials.
 ## Workflow and releases
 
 - **Commits go straight to `main`** (atm's workflow `direct`). Never force-push.
-- **Releases** are tagged `v<version>` on `main` and published to crates.io by the maintainer. Each release has a
-  `CHANGELOG.md` entry. In order:
-  1. With `Cargo.toml` at the version on `main`, start the `Release` workflow with it (`gh workflow run release.yml
-     -f version=<version>`). It builds the bridge for the four remote platforms, writes their `SHA256SUMS`, and makes
-     a draft release `v<version>` with them.
-  2. Commit that `SHA256SUMS` as `src/client/install/SHA256SUMS`, and put the two Linux builds in `bridges/builds/`
-     as `<target>` (ignored by git, packaged by `corridor-bridges`).
-  3. Tag `v<version>` on that commit, push it, and publish the draft release.
-  4. Publish `corridor-bridges`, then `corridor` (the maintainer's).
+- **Releases** are tagged `v<version>` on `main` and published to crates.io by CI, through trusted publishing: no
+  crates.io token is stored anywhere, and no agent or person runs `cargo publish`. Each release has a `CHANGELOG.md`
+  entry. In order:
+  1. With `Cargo.toml` (and `bridges/Cargo.toml`) at the version on `main`, start the `Release` workflow with it
+     (`gh workflow run release.yml -f version=<version>`). It builds the bridge for the four remote platforms, writes
+     their `SHA256SUMS`, and makes a draft release `v<version>` with them.
+  2. Commit that `SHA256SUMS` as `src/client/install/SHA256SUMS`, and push it.
+  3. Tag `v<version>` on that commit and push the tag. The `Publish` workflow (in the `release` environment, which
+     may ask the maintainer's approval) checks the tag, puts the draft's Linux builds in `bridges/builds/` after
+     checking them against the committed sums, publishes `corridor-bridges`, then `corridor`, and publishes the draft
+     release.
+  4. A new crate of the workspace is published once by hand by the maintainer, so that crates.io can trust this
+     repository's `publish.yml` for it (crates.io: the crate's Settings, Trusted Publishing).
 - **Tasks and reviews** go through atm: `atm vcs commit COR-<n> --file …` for a task's files, and a code review of
   each task's change (`atm review create`).
