@@ -2233,7 +2233,7 @@
       "description": "Asked in CR-22 (c3): allow some version difference between an app's client and its remote side, and report a mismatch so the app can tell the user what to update.\n\n## Change\n- **Design first**, reviewed before the code: `docs/design.md` §3.1 and §5.\n- `Protocol` gains the oldest peer version it still works with (e.g. `const COMPATIBLE: u32 = VERSION` by default), beside `VERSION`.\n- Both HELLOs carry `VERSION` and `COMPATIBLE`; each side accepts the other when the other's version is within its range, and the client and `remote::serve` agree on the result.\n- A mismatch is a typed error, `Error::VersionMismatch { client, remote, upgrade }` with `Upgrade::Client` or `Upgrade::Remote`, instead of `ProtocolMismatch` with a sentence; another app (`NAME`) stays `ProtocolMismatch`.\n- Command endpoints: the app's version is the command's to check, as today.\n- The wire: if the HELLO's encoding changes, the preamble's version and its golden vectors change with it.\n\n## Tests\nUnit and scenario tests: equal versions, an older client in range, an older remote in range, each side too old (which side to upgrade), and another app's name.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/protocol.rs",
@@ -2244,7 +2244,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T16:16:28Z",
-      "updated_at": "2026-12-03T20:28:13Z",
+      "updated_at": "2026-12-03T20:28:47Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2286,6 +2286,18 @@
           "kind": "review",
           "text": "CR-28: Close COR-32 as the design task (approved in CR-26)",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T20:28:41Z",
+          "kind": "note",
+          "text": "Approved: in CR-28 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T20:28:47Z",
+          "kind": "outcome",
+          "text": "Design only, approved in CR-26 (round 2) and closed in CR-28: version ranges, `VersionMismatch { versions, fix }`, `WrongApp`, `NotCorridor`, `ProtocolViolation`. The code is COR-34 to COR-39 in the sprint Protocol Error Handling.",
+          "by": "claude:3d78b292"
         }
       ],
       "reviews": [
@@ -2293,10 +2305,16 @@
           "from": "2026-12-03T20:00:47Z",
           "to": "2026-12-03T20:24:46Z",
           "outcome": "approved"
+        },
+        {
+          "from": "2026-12-03T20:28:13Z",
+          "to": "2026-12-03T20:28:41Z",
+          "outcome": "approved"
         }
       ],
       "review_requested_at": "2026-12-03T20:28:13Z",
-      "review_state": "waiting"
+      "completed_at": "2026-12-03T20:28:47Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23d62-132a-71e9-80cc-c1065a3b9cac",
