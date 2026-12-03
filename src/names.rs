@@ -27,7 +27,7 @@ fn check(what: &'static str, value: &str) -> Result<(), InvalidName> {
     }
 }
 
-/// An app's name, as its protocol's `NAME`: it names the bridge and its folder.
+/// An app's name, as its protocol's `NAME`: checked in the HELLO, and naming corridor's known-hosts file for it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub(crate) struct AppName(String);
@@ -37,12 +37,13 @@ impl AppName {
         check("app name", value).map(|()| Self(value.to_owned()))
     }
 
+    #[cfg(test)]
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-/// A bridge's release version, as it appears in the bridge's file name.
+/// A bridge's version (corridor's), as it appears in the bridge's file name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub(crate) struct Version(String);

@@ -33,13 +33,14 @@ use self::install::Source;
 use self::supervisor::{Command, Incoming, Request, Start, Supervisor, Ticket, Timing};
 use self::target::Reach;
 use crate::Protocol;
+use crate::bridge::VERSION as BRIDGE_VERSION;
 use crate::names::{AppName, Version};
 use crate::transport::Transport;
 use crate::transport::local::Local;
 use crate::transport::ssh::SystemSsh;
 use crate::transport::ssh::open_ssh::{self, OpenSsh};
 use crate::wire::frame::MAX_MSG;
-use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
+use crate::wire::messages::{App, Hello, Open, StreamKind, WIRE_VERSION, from_payload, to_payload};
 
 /// The app's link to one remote machine.
 ///
@@ -50,8 +51,8 @@ use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
 ///
 /// # Examples
 ///
-/// A program that is both halves: started with `corridor`, it is the bridge; otherwise the client, over
-/// [`Target::local`].
+/// A client over [`Target::local`], with the app's remote side listening at its endpoint in the same program. (This
+/// example puts corridor's bridge in the remote's home first, as corridor's install would.)
 ///
 /// ```rust,standalone_crate,ignore-windows
 /// # use serde::{Deserialize, Serialize};
@@ -59,7 +60,7 @@ use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
 /// # impl corridor::Protocol for NotesLink {
 /// #     const NAME: &'static str = "notes";
 /// #     const VERSION: u32 = 1;
-/// #     const RELEASE: &'static str = "1.4.0";
+/// #     const ENDPOINT: corridor::Endpoint = corridor::Endpoint::unix("~/notes.sock");
 /// #     type Call = Call;
 /// #     type Reply = Vec<String>;
 /// #     type Subscribe = ();
@@ -68,24 +69,24 @@ use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
 /// # #[derive(Serialize, Deserialize)]
 /// # pub enum Call { Notebooks }
 /// # struct Handler;
-/// # impl corridor::bridge::Handle<NotesLink> for Handler {
-/// #     async fn call(&self, _: Call, _: &corridor::bridge::Ctx) -> Result<Vec<String>, corridor::RemoteError> {
+/// # impl corridor::remote::Handle<NotesLink> for Handler {
+/// #     async fn call(&self, _: Call, _: &corridor::remote::Ctx) -> Result<Vec<String>, corridor::RemoteError> {
 /// #         Ok(vec!["work".into(), "home".into()])
 /// #     }
 /// # }
 /// use corridor::{Client, State, Target};
 ///
 /// fn main() -> std::process::ExitCode {
-///     if std::env::args().nth(1).as_deref() == Some("corridor") {
-///         return corridor::bridge::run::<NotesLink, _>(Handler);
-///     }
-///     // The remote's home, with this program installed where the client looks for it.
+/// #   if std::env::args().nth(1).as_deref() == Some("corridor") {
+/// #       return corridor::__private::bridge_main();
+/// #   }
 /// #   let home = std::env::temp_dir().join(format!("notes-example-{}", std::process::id()));
-/// #   let folder = home.join(".local/share/notes/corridor");
-/// #   std::fs::create_dir_all(&folder).unwrap();
-/// #   std::os::unix::fs::symlink(std::env::current_exe().unwrap(), folder.join("notes-1.4.0")).unwrap();
+/// #   corridor::__private::put_bridge(&home, &std::env::current_exe().unwrap()).unwrap();
 ///     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 ///     runtime.block_on(async {
+///         let listener = tokio::net::UnixListener::bind(home.join("notes.sock")).unwrap();
+///         tokio::spawn(corridor::remote::serve::<NotesLink, _>(listener, Handler));
+///
 ///         let remote = Client::<NotesLink>::builder(Target::local(&home)).connect().unwrap();
 ///         assert_eq!(remote.call(Call::Notebooks).await.unwrap(), ["work", "home"]);
 ///         assert!(matches!(*remote.state().borrow(), State::Connected(_)));
@@ -293,8 +294,8 @@ impl<P: Protocol> Builder<P> {
         self
     }
 
-    /// Where the bridge comes from when the remote doesn't have this release ([`Bridge`]). Without one, a
-    /// remote that doesn't have it is [`Error::InstallFailed`].
+    /// Where corridor's bridge comes from when the remote doesn't have this corridor version's ([`Bridge`]).
+    /// Without one, a remote that doesn't have it is [`Error::InstallFailed`].
     #[must_use]
     pub fn bridge(mut self, program: Bridge) -> Self {
         self.bridge = Some(program);
@@ -305,7 +306,8 @@ impl<P: Protocol> Builder<P> {
     ///
     /// # Errors
     ///
-    /// [`Error::ProtocolMismatch`] when the protocol's `NAME` or `RELEASE` don't match `^[a-z0-9][a-z0-9.-]{0,63}$`;
+    /// [`Error::ProtocolMismatch`] when the protocol's `NAME` doesn't match `^[a-z0-9][a-z0-9.-]{0,63}$`, or its
+    /// `ENDPOINT` is outside its pattern ([`Endpoint::unix`](crate::Endpoint::unix));
     /// [`Error::AuthFailed`] for an ssh destination that is empty, starts with `-` or has spaces or control
     /// characters, or when there is no home folder for the known-hosts file and none was given;
     /// [`Error::InstallFailed`] for an [`existing`](Bridge::existing) command that can't be started as it is.
@@ -354,8 +356,11 @@ impl<P: Protocol> Builder<P> {
     ) -> Result<Client<P>, Error> {
         let name = AppName::new(P::NAME)
             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
-        let release = Version::new(P::RELEASE)
+        let endpoint = P::ENDPOINT
+            .spec()
             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
+        let version =
+            Version::new(BRIDGE_VERSION).expect("corridor's version matches the name pattern");
         let start = match self.bridge.map(|program| program.0) {
             Some(Source::Existing(program)) => {
                 install::check_existing(&program)?;
@@ -364,30 +369,36 @@ impl<P: Protocol> Builder<P> {
                     missing: start::NOT_FOUND,
                     builds: None,
                     absent: format!("the bridge {program} isn't on the remote"),
-                    release,
+                    version,
                 }
             }
             builds => Start {
-                command: start::command(&name, &release),
+                command: start::command(&version),
                 missing: start::MISSING,
-                absent: "the bridge isn't installed on the remote, and the client has no \
+                absent: "corridor's bridge isn't installed on the remote, and the client has no \
                          builds to install"
                     .into(),
                 builds: match builds {
                     Some(Source::Bundled(dir)) => Some(dir),
                     _ => None,
                 },
-                release,
+                version,
             },
         };
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let (state_tx, state) = watch::channel(State::Connecting);
-        let app = App {
-            name,
-            version: P::VERSION,
+        let hello = Hello {
+            corridor: WIRE_VERSION,
+            app: App {
+                name,
+                version: P::VERSION,
+            },
+            endpoint: Some(endpoint),
+            host: None,
+            error: None,
         };
         tokio::spawn(
-            Supervisor::new(transport, start, app, self.timing, commands_rx, state_tx).run(),
+            Supervisor::new(transport, start, hello, self.timing, commands_rx, state_tx).run(),
         );
         Ok(Client {
             shared: Arc::new(Shared {

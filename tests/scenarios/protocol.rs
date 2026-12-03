@@ -1,12 +1,15 @@
-//! The suite's protocol and its handler: the bridge the scenarios talk to.
+//! The suite's protocol and its handler: the endpoint the scenarios talk to, through corridor's bridge.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use corridor::bridge::{ByteSink, Ctx, EventSink, Handle};
-use corridor::{Protocol, RemoteError};
+use corridor::remote::{ByteSink, Ctx, EventSink, Handle};
+use corridor::{Endpoint, Protocol, RemoteError};
 use serde::{Deserialize, Serialize};
+
+/// Where the suite's endpoint listens, in the remote's home.
+const ENDPOINT: Endpoint = Endpoint::unix("~/notes.sock");
 
 /// A message's largest payload on the wire.
 pub const MAX_MSG: usize = 4 * 1024 * 1024;
@@ -19,7 +22,7 @@ pub struct Notes;
 impl Protocol for Notes {
     const NAME: &'static str = "notes";
     const VERSION: u32 = 1;
-    const RELEASE: &'static str = "1.4.0";
+    const ENDPOINT: Endpoint = ENDPOINT;
     type Call = Call;
     type Reply = String;
     type Subscribe = Watch;
@@ -32,20 +35,20 @@ pub struct NotesV2;
 impl Protocol for NotesV2 {
     const NAME: &'static str = "notes";
     const VERSION: u32 = 2;
-    const RELEASE: &'static str = "1.4.0";
+    const ENDPOINT: Endpoint = ENDPOINT;
     type Call = Call;
     type Reply = String;
     type Subscribe = Watch;
     type Event = u32;
 }
 
-/// Another app, whose bridge is found where `notes` is installed under its name.
+/// Another app, whose endpoint is where `notes` listens.
 pub struct Jots;
 
 impl Protocol for Jots {
     const NAME: &'static str = "jots";
     const VERSION: u32 = 1;
-    const RELEASE: &'static str = "1.4.0";
+    const ENDPOINT: Endpoint = ENDPOINT;
     type Call = Call;
     type Reply = String;
     type Subscribe = Watch;
@@ -61,14 +64,10 @@ pub enum Call {
     /// Answers after this many milliseconds.
     Sleep(u64),
     Hang,
-    /// Ends the bridge's process, as a crash would.
-    Exit,
-    /// The bridge's process ID.
-    Pid,
     /// How many bytes the bytes streams have written so far.
     Written,
     Bytes(usize),
-    /// A bytes stream of this many bytes, one 32 KiB piece repeated: costs the bridge nothing to make, for the
+    /// A bytes stream of this many bytes, one 32 KiB piece repeated: costs the endpoint nothing to make, for the
     /// benchmarks.
     Fill(usize),
 }
@@ -94,7 +93,7 @@ pub struct Handler {
     written: Arc<AtomicUsize>,
 }
 
-fn send_error(error: corridor::bridge::SendError) -> RemoteError {
+fn send_error(error: corridor::remote::SendError) -> RemoteError {
     RemoteError::new("send", error.to_string())
 }
 
@@ -109,8 +108,6 @@ impl Handle<Notes> for Handler {
                 Ok("slept".into())
             }
             Call::Hang => std::future::pending().await,
-            Call::Exit => std::process::exit(9),
-            Call::Pid => Ok(std::process::id().to_string()),
             Call::Written => Ok(self.written.load(Ordering::SeqCst).to_string()),
             Call::Bytes(_) | Call::Fill(_) => Err(RemoteError::new("not_a_call", "ask for bytes")),
         }

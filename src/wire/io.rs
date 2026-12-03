@@ -57,6 +57,12 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
         &self.buf[self.start..]
     }
 
+    /// The stream, and what was read from it but not yet as a frame: for a reader that goes on with the raw bytes.
+    pub(crate) fn into_parts(mut self) -> (R, Vec<u8>) {
+        self.buf.drain(..self.start);
+        (self.inner, self.buf)
+    }
+
     /// Reads more into the buffer; whether anything came (false at the end of the stream).
     async fn fill(&mut self) -> io::Result<bool> {
         if self.start == self.buf.len() {
@@ -156,6 +162,12 @@ impl<W: AsyncWrite + Unpin> FrameWriter<W> {
     pub(crate) async fn close(mut self) -> io::Result<()> {
         self.flush().await?;
         self.inner.shutdown().await
+    }
+
+    /// Writes what is queued and gives the stream back, for a writer that goes on with raw bytes.
+    pub(crate) async fn into_inner(mut self) -> io::Result<W> {
+        self.flush().await?;
+        Ok(self.inner)
     }
 }
 
@@ -297,6 +309,40 @@ mod tests {
         let mut reader = FrameReader::new(bytes.as_slice());
         reader.read_preamble().await.unwrap();
         assert_eq!(reader.read().await.unwrap(), Some(msg(1, b"1")));
+    }
+
+    #[tokio::test]
+    async fn a_reader_gives_back_what_it_read_past_the_frames_it_returned() {
+        let mut bytes = Vec::new();
+        msg(1, b"first").encode(&mut bytes);
+        msg(3, b"second").encode(&mut bytes);
+        bytes.extend_from_slice(b"part of a third");
+        let mut reader = FrameReader::new(bytes.as_slice());
+        assert_eq!(reader.read().await.unwrap(), Some(msg(1, b"first")));
+        let (rest, unread) = reader.into_parts();
+        let mut expected = Vec::new();
+        msg(3, b"second").encode(&mut expected);
+        expected.extend_from_slice(b"part of a third");
+        assert_eq!([unread.as_slice(), rest].concat(), expected);
+    }
+
+    #[tokio::test]
+    async fn a_writer_flushes_what_it_queued_before_it_gives_its_stream_back() {
+        let (out, mut peer) = duplex(1024);
+        let mut writer = FrameWriter::new(out);
+        writer.queue_preamble();
+        writer.queue(&msg(1, b"1"));
+        let mut out = writer.into_inner().await.unwrap();
+        out.write_all(b"raw").await.unwrap();
+        drop(out);
+        let mut got = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut peer, &mut got)
+            .await
+            .unwrap();
+        let mut expected = PREAMBLE.to_vec();
+        msg(1, b"1").encode(&mut expected);
+        expected.extend_from_slice(b"raw");
+        assert_eq!(got, expected);
     }
 
     #[tokio::test]

@@ -58,7 +58,7 @@ pub async fn a_reply_of_4_mib_and_one_byte_more(transport: Transport) {
 pub async fn sixty_four_open_streams_and_the_65th(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Installed);
     let client = fixture.client::<Notes>();
-    client.call(Call::Pid).await.unwrap();
+    client.call(Call::Echo("hi".into())).await.unwrap();
     let mut hanging = JoinSet::new();
     let handles: Vec<_> = (0..64)
         .map(|_| {

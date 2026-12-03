@@ -1,0 +1,208 @@
+//! The endpoint: where the bridge reaches the app's remote side (ADR 0002). The protocol names it; the client sends it
+//! in its HELLO; the bridge checks it again, since it comes from the client, and reaches it.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+/// The longest Unix-socket path the pattern allows, before `~/` is expanded.
+const MAX_PATH: usize = 255;
+
+/// Where the bridge reaches the app's remote side, named by the protocol's [`ENDPOINT`](crate::Protocol::ENDPOINT).
+///
+/// - [`Endpoint::unix`]: a Unix socket, where the app's remote side listens with
+///   [`remote::serve`](crate::remote::serve) (or speaks corridor's wire itself).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Endpoint(Kind);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Unix(&'static str),
+}
+
+impl Endpoint {
+    /// A Unix socket on the remote: an absolute path, or one under the SSH user's home folder (`~/…`). Each part of
+    /// the path is letters, digits, `.`, `_`, `-` or spaces, and none is `.` or `..`; the whole is at most 255 bytes.
+    #[must_use]
+    pub const fn unix(path: &'static str) -> Self {
+        Self(Kind::Unix(path))
+    }
+
+    /// The endpoint as the HELLO carries it, once checked.
+    pub(crate) fn spec(self) -> Result<EndpointSpec, InvalidEndpoint> {
+        match self.0 {
+            Kind::Unix(path) => UnixPath::new(path).map(EndpointSpec::Unix),
+        }
+    }
+}
+
+/// An endpoint outside its pattern. It doesn't carry the string, which may be the client's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error(
+    "endpoint isn't a Unix-socket path that is absolute or under ~/, of letters, digits, '.', '_', '-' and spaces"
+)]
+pub(crate) struct InvalidEndpoint;
+
+/// The endpoint in the client's HELLO.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum EndpointSpec {
+    Unix(UnixPath),
+}
+
+impl fmt::Display for EndpointSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unix(path) => write!(f, "the Unix socket {}", path.0),
+        }
+    }
+}
+
+/// A Unix socket's path, checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub(crate) struct UnixPath(String);
+
+impl UnixPath {
+    pub(crate) fn new(path: &str) -> Result<Self, InvalidEndpoint> {
+        let rest = path
+            .strip_prefix("~/")
+            .or_else(|| path.strip_prefix('/'))
+            .ok_or(InvalidEndpoint)?;
+        let part_fits = |part: &str| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' '))
+        };
+        if path.len() > MAX_PATH || !rest.split('/').all(part_fits) {
+            return Err(InvalidEndpoint);
+        }
+        Ok(Self(path.to_owned()))
+    }
+
+    /// The path on this machine: `~/` is `home`. `None` for a path under `~/` with no home.
+    pub(crate) fn resolve(&self, home: Option<&Path>) -> Option<PathBuf> {
+        match self.0.strip_prefix("~/") {
+            Some(rest) => home
+                .filter(|home| !home.as_os_str().is_empty())
+                .map(|home| home.join(rest)),
+            None => Some(PathBuf::from(&self.0)),
+        }
+    }
+}
+
+impl TryFrom<String> for UnixPath {
+    type Error = InvalidEndpoint;
+
+    fn try_from(value: String) -> Result<Self, InvalidEndpoint> {
+        Self::new(&value)
+    }
+}
+
+impl From<UnixPath> for String {
+    fn from(value: UnixPath) -> String {
+        value.0
+    }
+}
+
+/// The send and receive buffers asked for on each end of an endpoint's socket.
+#[cfg(unix)]
+const SOCKET_BUFFER: usize = 64 * 1024;
+
+/// Sets a connected endpoint socket's buffers to [`SOCKET_BUFFER`]. Large enough that a large message or a bytes
+/// stream crosses in large pieces (macOS's default for Unix sockets is 8 KiB, and each piece costs the bridge a copy
+/// and a flush); small enough that a call's reply, which the endpoint sends before queued bulk data, waits behind
+/// little of what is already in the socket. The system may give other than asked; a refusal leaves its default, which
+/// still works.
+#[cfg(unix)]
+pub(crate) fn widen_buffers(socket: &impl std::os::fd::AsFd) {
+    use rustix::net::sockopt;
+
+    for widened in [
+        sockopt::set_socket_send_buffer_size(socket, SOCKET_BUFFER),
+        sockopt::set_socket_recv_buffer_size(socket, SOCKET_BUFFER),
+    ] {
+        if let Err(error) = widened {
+            tracing::debug!(%error, "widening the endpoint socket's buffers failed");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_matching_the_pattern_are_accepted() {
+        for path in [
+            "/run/notes.sock",
+            "~/.local/share/notes/notes.sock",
+            "~/Library/Application Support/notes/notes.sock",
+            "/tmp/notes-1_2.sock",
+            "~/a",
+        ] {
+            assert_eq!(
+                Endpoint::unix(path).spec(),
+                Ok(EndpointSpec::Unix(UnixPath(path.to_owned()))),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn paths_outside_the_pattern_are_refused() {
+        let long = format!("/{}", "a".repeat(MAX_PATH));
+        for path in [
+            "",
+            "notes.sock",
+            "./notes.sock",
+            "~",
+            "~/",
+            "~me/notes.sock",
+            "/",
+            "/run//notes.sock",
+            "/run/notes.sock/",
+            "/run/../etc/notes.sock",
+            "~/./notes.sock",
+            "/run/$(reboot).sock",
+            "/run/notes;rm.sock",
+            "/run/no\ntes.sock",
+            "/run/nötes.sock",
+            long.as_str(),
+        ] {
+            assert_eq!(UnixPath::new(path), Err(InvalidEndpoint), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn the_hello_carries_the_endpoint_as_a_tagged_path_and_refuses_one_outside_the_pattern() {
+        let spec = Endpoint::unix("~/notes.sock").spec().unwrap();
+        assert_eq!(
+            serde_json::to_string(&spec).unwrap(),
+            r#"{"unix":"~/notes.sock"}"#
+        );
+        assert!(serde_json::from_str::<EndpointSpec>(r#"{"unix":"../notes.sock"}"#).is_err());
+        assert!(serde_json::from_str::<EndpointSpec>(r#"{"tcp":7340}"#).is_err());
+    }
+
+    #[test]
+    fn a_path_under_home_resolves_there_and_an_absolute_one_as_it_is() {
+        let under = UnixPath::new("~/run/notes.sock").unwrap();
+        assert_eq!(
+            under.resolve(Some(Path::new("/home/me"))),
+            Some(PathBuf::from("/home/me/run/notes.sock"))
+        );
+        assert_eq!(under.resolve(None), None);
+        assert_eq!(under.resolve(Some(Path::new(""))), None);
+        let absolute = UnixPath::new("/run/notes.sock").unwrap();
+        assert_eq!(
+            absolute.resolve(None),
+            Some(PathBuf::from("/run/notes.sock"))
+        );
+    }
+}

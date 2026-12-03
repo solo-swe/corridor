@@ -16,8 +16,12 @@ use crate::wire::flow::RecvWindow;
 use crate::wire::frame::{Frame, Kind};
 use crate::wire::io::{FrameReader, FrameWriter, PreambleError};
 use crate::wire::messages::{
-    End, EndError, Hello, Open, StreamKind, WIRE_VERSION, from_payload, to_payload,
+    ENDPOINT_UNAVAILABLE, End, EndError, Hello, Open, StreamKind, WIRE_VERSION, from_payload,
+    to_payload,
 };
+
+/// The bridge's exit code for a protocol failure, before or after its HELLO.
+const PROTOCOL_EXIT: i32 = 70;
 use crate::wire::streams::{Opener, StreamError, StreamId};
 
 /// Frames read ahead of the loop; beyond them, the reader waits and the bridge's writes with it.
@@ -42,6 +46,8 @@ enum Stop {
     Closed(Option<tokio::sync::oneshot::Sender<()>>),
     Offline,
     Failed(Error),
+    /// The bridge couldn't reach the endpoint: its calls fail with this error, and the client tries again.
+    Unavailable(Error),
     Lost(String),
     NoPreamble(PreambleError),
     Ended,
@@ -184,16 +190,11 @@ impl<T: Transport> Supervisor<T> {
             ping: None,
             broken: None,
         };
-        let hello = Hello {
-            corridor: WIRE_VERSION,
-            app: self.app.clone(),
-            host: None,
-        };
         link.send(
             Frame::new(
                 Kind::Hello,
                 StreamId::CONNECTION,
-                to_payload(&hello).expect("a HELLO always serializes"),
+                to_payload(&self.hello).expect("a HELLO always serializes"),
             )
             .expect("a HELLO is far under the 4 MiB limit"),
         );
@@ -241,6 +242,11 @@ impl<T: Transport> Supervisor<T> {
             }
             Stop::Offline => Outcome::Offline,
             Stop::Failed(error) => Outcome::Failed(error),
+            Stop::Unavailable(error) => {
+                tracing::warn!(%error, "the endpoint is unavailable");
+                self.lose(&mut link, &error);
+                return Outcome::Unavailable;
+            }
             Stop::Lost(why) => {
                 tracing::warn!(why, "the link was lost");
                 Outcome::Lost
@@ -268,6 +274,13 @@ impl<T: Transport> Supervisor<T> {
                     Outcome::Lost
                 } else if code == Some(self.start.missing) {
                     Outcome::Missing
+                } else if code == Some(PROTOCOL_EXIT) {
+                    let said = String::from_utf8_lossy(&tail);
+                    let said = said.trim().lines().last().unwrap_or("").trim();
+                    Outcome::Failed(Error::mismatch(format!(
+                        "the bridge refused the connection: {}",
+                        said.chars().take(500).collect::<String>()
+                    )))
                 } else if let Some(error) = self.transport.explain(code, &tail).await {
                     Outcome::Failed(error)
                 } else {
@@ -395,10 +408,29 @@ impl<T: Transport> Supervisor<T> {
                 ))));
             }
         };
-        if hello.corridor != WIRE_VERSION || hello.app != self.app {
+        if hello.corridor != WIRE_VERSION {
             return Some(Stop::Failed(Error::mismatch(format!(
-                "the bridge speaks wire {} with {} {}; this client speaks wire {WIRE_VERSION} with {} {}",
-                hello.corridor, hello.app.name, hello.app.version, self.app.name, self.app.version
+                "the bridge speaks wire {}; this client speaks wire {WIRE_VERSION}",
+                hello.corridor
+            ))));
+        }
+        if let Some(error) = hello.error {
+            return Some(if error.code == ENDPOINT_UNAVAILABLE {
+                Stop::Unavailable(Error::EndpointUnavailable {
+                    reason: error.message,
+                })
+            } else {
+                Stop::Failed(Error::mismatch(format!(
+                    "the bridge couldn't use the endpoint: {}",
+                    error.message
+                )))
+            });
+        }
+        let app = &self.hello.app;
+        if hello.app != *app {
+            return Some(Stop::Failed(Error::mismatch(format!(
+                "the endpoint speaks {} {}; this client speaks {} {}",
+                hello.app.name, hello.app.version, app.name, app.version
             ))));
         }
         let Some(host) = hello.host else {

@@ -1,6 +1,6 @@
-//! Keeping the install folder small: each start marks the program's own file as used, and all but the
-//! [`KEEP`] most recently used versions are deleted (the design's §6.3). Only in the install folder: a program run
-//! from anywhere else deletes nothing.
+//! Keeping the install folder small: each start marks the bridge's own file as used, and all but the [`KEEP`] most
+//! recently used versions are deleted (the design's §6.3). Only in the install folder: a bridge run from anywhere else
+//! deletes nothing.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -8,15 +8,17 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::names::{AppName, Version};
+use crate::names::Version;
 
 /// How many versions stay.
 pub(crate) const KEEP: usize = 3;
 
-/// The install folder: `$XDG_DATA_HOME/<app>/corridor/`, or `~/.local/share/<app>/corridor/`. `XDG_DATA_HOME` counts
-/// only when it is an absolute path, as its specification says.
+/// The start of each installed bridge's file name: `bridge-<version>`.
+pub(crate) const PREFIX: &str = "bridge-";
+
+/// The install folder, shared by every app on the machine: `$XDG_DATA_HOME/corridor/`, or
+/// `~/.local/share/corridor/`. `XDG_DATA_HOME` counts only when it is an absolute path, as its specification says.
 pub(crate) fn install_dir(
-    app: &AppName,
     xdg_data_home: Option<OsString>,
     home: Option<OsString>,
 ) -> Option<PathBuf> {
@@ -26,15 +28,11 @@ pub(crate) fn install_dir(
             .join(".local")
             .join("share"),
     };
-    Some(data.join(app.as_str()).join("corridor"))
+    Some(data.join("corridor"))
 }
 
 /// At start: if `exe` is in `install_dir`, marks it as used and prunes the folder; returns what was deleted.
-pub(crate) fn at_start(
-    app: &AppName,
-    exe: &Path,
-    install_dir: Option<&Path>,
-) -> io::Result<Vec<PathBuf>> {
+pub(crate) fn at_start(exe: &Path, install_dir: Option<&Path>) -> io::Result<Vec<PathBuf>> {
     let (Some(dir), Some(exe_dir)) = (install_dir, exe.parent()) else {
         return Ok(Vec::new());
     };
@@ -45,24 +43,18 @@ pub(crate) fn at_start(
         return Ok(Vec::new());
     }
     File::open(exe)?.set_modified(SystemTime::now())?;
-    prune(&dir, app, exe, KEEP)
+    prune(&dir, exe, KEEP)
 }
 
-/// Deletes all but the `keep` most recently used `<app>-<version>` files in `dir`, never `current`. Leaves alone
+/// Deletes all but the `keep` most recently used `bridge-<version>` files in `dir`, never `current`. Leaves alone
 /// anything else: `.part` files, other names, folders and links.
-pub(crate) fn prune(
-    dir: &Path,
-    app: &AppName,
-    current: &Path,
-    keep: usize,
-) -> io::Result<Vec<PathBuf>> {
-    let prefix = format!("{app}-");
+pub(crate) fn prune(dir: &Path, current: &Path, keep: usize) -> io::Result<Vec<PathBuf>> {
     let current = current.file_name();
     let mut versions = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
-        let Some(version) = name.to_str().and_then(|name| name.strip_prefix(&prefix)) else {
+        let Some(version) = name.to_str().and_then(|name| name.strip_prefix(PREFIX)) else {
             continue;
         };
         let metadata = entry.metadata()?;
@@ -87,75 +79,49 @@ pub(crate) fn prune(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     use super::*;
+    use crate::testing::TempDir;
 
-    /// A fresh folder under the system's temporary folder, deleted on drop.
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            static COUNT: AtomicUsize = AtomicUsize::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "corridor-prune-{}-{}",
-                std::process::id(),
-                COUNT.fetch_add(1, Ordering::SeqCst)
-            ));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-
-        /// A file whose modified time is `age` seconds ago.
-        fn file(&self, name: &str, age: u64) -> PathBuf {
-            let path = self.0.join(name);
-            let file = File::create(&path).unwrap();
-            file.set_modified(SystemTime::now() - Duration::from_secs(age))
-                .unwrap();
-            path
-        }
-
-        fn names(&self) -> Vec<String> {
-            let mut names: Vec<String> = fs::read_dir(&self.0)
-                .unwrap()
-                .map(|e| e.unwrap().file_name().into_string().unwrap())
-                .collect();
-            names.sort();
-            names
-        }
+    /// A file in `dir` whose modified time is `age` seconds ago.
+    fn file(dir: &TempDir, name: &str, age: u64) -> PathBuf {
+        let path = dir.path().join(name);
+        let file = File::create(&path).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(age))
+            .unwrap();
+        path
     }
 
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn notes() -> AppName {
-        AppName::new("notes").unwrap()
+    fn names(dir: &TempDir) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
     }
 
     #[test]
     fn the_install_dir_follows_xdg_data_home_when_absolute() {
         let dir = |xdg: Option<&str>, home: Option<&str>| {
-            install_dir(&notes(), xdg.map(Into::into), home.map(Into::into))
+            install_dir(xdg.map(Into::into), home.map(Into::into))
         };
         assert_eq!(
             dir(Some("/data"), Some("/home/me")),
-            Some(PathBuf::from("/data/notes/corridor"))
+            Some(PathBuf::from("/data/corridor"))
         );
         assert_eq!(
             dir(None, Some("/home/me")),
-            Some(PathBuf::from("/home/me/.local/share/notes/corridor"))
+            Some(PathBuf::from("/home/me/.local/share/corridor"))
         );
         assert_eq!(
             dir(Some("relative"), Some("/home/me")),
-            Some(PathBuf::from("/home/me/.local/share/notes/corridor"))
+            Some(PathBuf::from("/home/me/.local/share/corridor"))
         );
         assert_eq!(
             dir(Some(""), Some("/home/me")),
-            Some(PathBuf::from("/home/me/.local/share/notes/corridor"))
+            Some(PathBuf::from("/home/me/.local/share/corridor"))
         );
         assert_eq!(dir(None, None), None);
         assert_eq!(dir(None, Some("")), None);
@@ -163,116 +129,117 @@ mod tests {
 
     #[test]
     fn with_no_other_version_nothing_is_deleted() {
-        let dir = TempDir::new();
-        let current = dir.file("notes-1.4.0", 0);
+        let dir = TempDir::new("prune");
+        let current = file(&dir, "bridge-0.4.0", 0);
         assert_eq!(
-            prune(&dir.0, &notes(), &current, KEEP).unwrap(),
+            prune(dir.path(), &current, KEEP).unwrap(),
             Vec::<PathBuf>::new()
         );
-        assert_eq!(dir.names(), ["notes-1.4.0"]);
+        assert_eq!(names(&dir), ["bridge-0.4.0"]);
     }
 
     #[test]
     fn with_3_versions_nothing_is_deleted() {
-        let dir = TempDir::new();
-        let current = dir.file("notes-1.4.0", 0);
-        dir.file("notes-1.3.0", 10);
-        dir.file("notes-1.2.0", 20);
-        assert_eq!(prune(&dir.0, &notes(), &current, KEEP).unwrap().len(), 0);
-        assert_eq!(dir.names().len(), 3);
+        let dir = TempDir::new("prune");
+        let current = file(&dir, "bridge-0.4.0", 0);
+        file(&dir, "bridge-0.3.0", 10);
+        file(&dir, "bridge-0.2.0", 20);
+        assert_eq!(prune(dir.path(), &current, KEEP).unwrap().len(), 0);
+        assert_eq!(names(&dir).len(), 3);
     }
 
     #[test]
     fn with_5_versions_the_2_least_recently_used_are_deleted() {
-        let dir = TempDir::new();
-        let current = dir.file("notes-1.0.0", 50);
-        dir.file("notes-2.0.0", 10);
-        dir.file("notes-1.9.0", 20);
-        dir.file("notes-1.8.0", 30);
-        dir.file("notes-1.7.0", 40);
-        let mut removed = prune(&dir.0, &notes(), &current, KEEP).unwrap();
+        let dir = TempDir::new("prune");
+        let current = file(&dir, "bridge-1.0.0", 50);
+        file(&dir, "bridge-2.0.0", 10);
+        file(&dir, "bridge-1.9.0", 20);
+        file(&dir, "bridge-1.8.0", 30);
+        file(&dir, "bridge-1.7.0", 40);
+        let mut removed = prune(dir.path(), &current, KEEP).unwrap();
         removed.sort();
         assert_eq!(
             removed,
-            [dir.0.join("notes-1.7.0"), dir.0.join("notes-1.8.0")]
+            [
+                dir.path().join("bridge-1.7.0"),
+                dir.path().join("bridge-1.8.0")
+            ]
         );
-        assert_eq!(dir.names(), ["notes-1.0.0", "notes-1.9.0", "notes-2.0.0"]);
+        assert_eq!(
+            names(&dir),
+            ["bridge-1.0.0", "bridge-1.9.0", "bridge-2.0.0"]
+        );
     }
 
     #[test]
-    fn only_this_apps_versions_are_counted_or_deleted() {
-        let dir = TempDir::new();
-        let current = dir.file("notes-1.4.0", 0);
+    fn only_bridge_versions_are_counted_or_deleted() {
+        let dir = TempDir::new("prune");
+        let current = file(&dir, "bridge-0.4.0", 0);
         for (n, name) in [
-            "notes-1.5.0.part",
-            "notes2-1.0.0",
-            "todo-1.0.0",
-            "notes-Bad",
-            "notes-",
-            "notes",
-            "README",
+            "bridge-0.5.0.part",
+            "bridges-1.0.0",
+            "notes-1.0.0",
+            "bridge-Bad",
+            "bridge-",
+            "bridge",
+            "known_hosts",
         ]
         .iter()
         .enumerate()
         {
-            dir.file(name, 100 + u64::try_from(n).unwrap());
+            file(&dir, name, 100 + u64::try_from(n).unwrap());
         }
-        fs::create_dir(dir.0.join("notes-0.1.0")).unwrap();
-        dir.file("notes-1.3.0", 10);
-        dir.file("notes-1.2.0", 20);
-        assert_eq!(prune(&dir.0, &notes(), &current, KEEP).unwrap().len(), 0);
-        assert_eq!(dir.names().len(), 11);
+        fs::create_dir(dir.path().join("bridge-0.1.0")).unwrap();
+        file(&dir, "bridge-0.3.0", 10);
+        file(&dir, "bridge-0.2.0", 20);
+        assert_eq!(prune(dir.path(), &current, KEEP).unwrap().len(), 0);
+        assert_eq!(names(&dir).len(), 11);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_link_is_left_alone() {
-        let dir = TempDir::new();
-        let current = dir.file("notes-1.4.0", 0);
-        dir.file("notes-1.3.0", 10);
-        dir.file("notes-1.2.0", 20);
-        std::os::unix::fs::symlink(&current, dir.0.join("notes-1.1.0")).unwrap();
-        assert_eq!(prune(&dir.0, &notes(), &current, KEEP).unwrap().len(), 0);
+        let dir = TempDir::new("prune");
+        let current = file(&dir, "bridge-0.4.0", 0);
+        file(&dir, "bridge-0.3.0", 10);
+        file(&dir, "bridge-0.2.0", 20);
+        std::os::unix::fs::symlink(&current, dir.path().join("bridge-0.1.0")).unwrap();
+        assert_eq!(prune(dir.path(), &current, KEEP).unwrap().len(), 0);
     }
 
     #[test]
-    fn at_start_marks_the_program_used_and_prunes_its_install_dir() {
-        let dir = TempDir::new();
-        let current = dir.file("notes-1.0.0", 100);
+    fn at_start_marks_the_bridge_used_and_prunes_its_install_dir() {
+        let dir = TempDir::new("prune");
+        let current = file(&dir, "bridge-1.0.0", 100);
         for (name, age) in [
-            ("notes-2.0.0", 10),
-            ("notes-1.9.0", 20),
-            ("notes-1.8.0", 30),
+            ("bridge-2.0.0", 10),
+            ("bridge-1.9.0", 20),
+            ("bridge-1.8.0", 30),
         ] {
-            dir.file(name, age);
+            file(&dir, name, age);
         }
-        let removed = at_start(&notes(), &current, Some(&dir.0)).unwrap();
+        let removed = at_start(&current, Some(dir.path())).unwrap();
         assert_eq!(removed.len(), 1);
-        assert!(removed[0].ends_with("notes-1.8.0"));
+        assert!(removed[0].ends_with("bridge-1.8.0"));
         let used = fs::metadata(&current).unwrap().modified().unwrap();
         assert!(SystemTime::now().duration_since(used).unwrap() < Duration::from_secs(60));
     }
 
     #[test]
     fn at_start_outside_the_install_dir_deletes_nothing() {
-        let (install, elsewhere) = (TempDir::new(), TempDir::new());
-        let current = elsewhere.file("notes-host", 0);
-        for name in ["notes-1", "notes-2", "notes-3", "notes-4"] {
-            elsewhere.file(name, 10);
+        let (install, elsewhere) = (TempDir::new("prune"), TempDir::new("prune"));
+        let current = file(&elsewhere, "corridor-bridge", 0);
+        for name in ["bridge-1", "bridge-2", "bridge-3", "bridge-4"] {
+            file(&elsewhere, name, 10);
         }
+        assert_eq!(at_start(&current, Some(install.path())).unwrap().len(), 0);
+        assert_eq!(at_start(&current, None).unwrap().len(), 0);
         assert_eq!(
-            at_start(&notes(), &current, Some(&install.0))
+            at_start(&current, Some(&elsewhere.path().join("missing")))
                 .unwrap()
                 .len(),
             0
         );
-        assert_eq!(at_start(&notes(), &current, None).unwrap().len(), 0);
-        assert_eq!(
-            at_start(&notes(), &current, Some(&elsewhere.0.join("missing")))
-                .unwrap()
-                .len(),
-            0
-        );
-        assert_eq!(elsewhere.names().len(), 5);
+        assert_eq!(names(&elsewhere).len(), 5);
     }
 }

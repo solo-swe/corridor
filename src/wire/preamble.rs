@@ -1,8 +1,8 @@
 //! The preamble: the bridge writes it before its first frame. The client skips up to [`MAX_NOISE`] bytes before it (a
 //! login shell's motd), then gives up.
 
-/// The bridge's first bytes; the `1` is the wire's version.
-pub(crate) const PREAMBLE: &[u8] = b"\xFFCORRIDOR/1\n";
+/// The bridge's first bytes; the `2` is the wire's version.
+pub(crate) const PREAMBLE: &[u8] = b"\xFFCORRIDOR/2\n";
 
 /// The most bytes the client skips before the preamble.
 pub(crate) const MAX_NOISE: usize = 64 * 1024;
@@ -37,8 +37,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_preamble_names_wire_version_1() {
-        assert_eq!(PREAMBLE, [&[0xFF][..], b"CORRIDOR/1\n"].concat());
+    fn the_preamble_names_the_wire_version() {
+        assert_eq!(PREAMBLE, [&[0xFF][..], b"CORRIDOR/2\n"].concat());
+        let version = format!("CORRIDOR/{}\n", super::super::messages::WIRE_VERSION);
+        assert_eq!(PREAMBLE, [&[0xFF][..], version.as_bytes()].concat());
     }
 
     #[test]
@@ -73,8 +75,9 @@ mod tests {
 
     #[test]
     fn a_lookalike_isnt_the_preamble() {
-        assert_eq!(scan(b"CORRIDOR/1\n"), Scan::NeedMore);
-        assert_eq!(scan(b"\xFFCORRIDOR/2\n"), Scan::NeedMore);
+        assert_eq!(scan(b"CORRIDOR/2\n"), Scan::NeedMore);
+        assert_eq!(scan(b"\xFFCORRIDOR/1\n"), Scan::NeedMore, "another wire's");
+        assert_eq!(scan(b"\xFFCORRIDOR/3\n"), Scan::NeedMore, "another wire's");
     }
 
     #[test]

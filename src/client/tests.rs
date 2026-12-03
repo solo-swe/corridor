@@ -9,7 +9,7 @@ use tokio::time::{Instant, timeout};
 
 use super::*;
 use crate::RemoteError;
-use crate::bridge::testing::{Call, Notes, Watch};
+use crate::remote::testing::{Call, Notes, Watch};
 use crate::transport::Channel;
 use crate::wire::flow::WINDOW;
 use crate::wire::frame::{Frame, Kind, MAX_DATA};
@@ -64,7 +64,7 @@ struct Remote {
 
 fn host_hello() -> Value {
     json!({
-        "corridor": 1,
+        "corridor": 2,
         "app": {"name": "notes", "version": 3},
         "host": {"version": "1.4.0", "os": "linux", "cpu": "aarch64", "hostname": "build-box", "user": "me", "home": "/home/me"}
     })
@@ -185,18 +185,26 @@ fn spawn_call(
 async fn the_client_starts_the_bridge_and_greets_it_with_its_hello() {
     let (client, mut opened) = client();
     let mut remote = opened.recv().await.unwrap();
-    assert!(remote.command.ends_with(
-        "p=$d/notes/corridor/notes-1.4.0; [ -x \"$p\" ] || exit 65; exec \"$p\" corridor"
-    ));
+    assert!(remote.command.ends_with(&format!(
+        "d=$d/corridor; p=$d/bridge-{}; [ -x \"$p\" ] || exit 65; exec \"$p\" corridor",
+        crate::bridge::VERSION
+    )));
     let hello = remote.hello().await;
     assert_eq!(
         (
             hello.corridor,
             hello.app.name.as_str(),
             hello.app.version,
+            hello.endpoint,
             hello.host
         ),
-        (1, "notes", 3, None)
+        (
+            2,
+            "notes",
+            3,
+            Some(crate::Endpoint::unix("~/notes.sock").spec().unwrap()),
+            None
+        )
     );
     assert_eq!(*client.state().borrow(), State::Connecting);
     remote.greet().await;
@@ -546,11 +554,11 @@ async fn a_host_that_opens_a_stream_or_says_hello_twice_loses_the_link() {
 #[tokio::test(start_paused = true)]
 async fn a_host_of_another_protocol_fails_the_connection_until_the_app_retries() {
     let mismatched = [
-        json!({"corridor": 2, "app": {"name": "notes", "version": 3}, "host": host_hello()["host"]}),
-        json!({"corridor": 1, "app": {"name": "todos", "version": 3}, "host": host_hello()["host"]}),
-        json!({"corridor": 1, "app": {"name": "notes", "version": 4}, "host": host_hello()["host"]}),
-        json!({"corridor": 1, "app": {"name": "notes", "version": 3}}),
-        json!({"corridor": 1}),
+        json!({"corridor": 3, "app": {"name": "notes", "version": 3}, "host": host_hello()["host"]}),
+        json!({"corridor": 2, "app": {"name": "todos", "version": 3}, "host": host_hello()["host"]}),
+        json!({"corridor": 2, "app": {"name": "notes", "version": 4}, "host": host_hello()["host"]}),
+        json!({"corridor": 2, "app": {"name": "notes", "version": 3}}),
+        json!({"corridor": 2}),
     ];
     for hello in mismatched {
         let (client, mut opened) = client();
@@ -794,20 +802,95 @@ async fn dropping_every_handle_ends_the_connection() {
 }
 
 #[tokio::test]
-async fn a_protocol_whose_name_or_release_is_outside_the_pattern_is_refused() {
-    struct BadRelease;
-    impl Protocol for BadRelease {
+async fn a_protocol_whose_name_or_endpoint_is_outside_its_pattern_is_refused() {
+    struct BadName;
+    impl Protocol for BadName {
+        const NAME: &'static str = "notes; rm -rf ~";
+        const VERSION: u32 = 1;
+        const ENDPOINT: crate::Endpoint = crate::Endpoint::unix("~/notes.sock");
+        type Call = ();
+        type Reply = ();
+        type Subscribe = ();
+        type Event = ();
+    }
+    struct BadEndpoint;
+    impl Protocol for BadEndpoint {
         const NAME: &'static str = "notes";
         const VERSION: u32 = 1;
-        const RELEASE: &'static str = "1.4.0; rm -rf ~";
+        const ENDPOINT: crate::Endpoint = crate::Endpoint::unix("~/../$(reboot).sock");
         type Call = ();
         type Reply = ();
         type Subscribe = ();
         type Event = ();
     }
     let (remotes, mut opened) = mpsc::unbounded_channel();
-    let refused =
-        Client::<BadRelease>::builder(Target::local("/unused")).connect_with(Fake { remotes });
+    let refused = Client::<BadName>::builder(Target::local("/unused")).connect_with(Fake {
+        remotes: remotes.clone(),
+    });
     assert!(matches!(refused, Err(Error::ProtocolMismatch { .. })));
+    let refused =
+        Client::<BadEndpoint>::builder(Target::local("/unused")).connect_with(Fake { remotes });
+    assert!(
+        matches!(&refused, Err(Error::ProtocolMismatch { reason }) if reason.contains("endpoint")),
+        "{refused:?}"
+    );
     assert!(opened.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_the_bridge_cant_reach_fails_calls_as_retryable_and_is_tried_again() {
+    let (client, mut opened) = client();
+    let call = spawn_call(&client, Call::Echo("hi".into()));
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    let mut refusal = host_hello();
+    refusal["error"] = json!({"code": "endpoint_unavailable", "message": "nothing answers at ~/notes.sock", "retryable": true});
+    remote.greet_with(&refusal).await;
+    let unavailable = Error::EndpointUnavailable {
+        reason: "nothing answers at ~/notes.sock".into(),
+    };
+    assert_eq!(call.await.unwrap(), Err(unavailable));
+    state(&client, |s| {
+        matches!(s, State::Reconnecting { attempt: 1, .. })
+    })
+    .await;
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    remote.greet().await;
+    state(&client, |s| matches!(s, State::Connected(_))).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_that_doesnt_speak_the_wire_fails_the_connection() {
+    let (client, mut opened) = client();
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    let mut refusal = host_hello();
+    refusal["error"] =
+        json!({"code": "bad_endpoint", "message": "began with a Msg", "retryable": false});
+    remote.greet_with(&refusal).await;
+    assert_eq!(
+        state(&client, |s| matches!(s, State::Failed(_))).await,
+        State::Failed(Error::mismatch(
+            "the bridge couldn't use the endpoint: began with a Msg"
+        ))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bridge_that_exits_70_before_its_hello_fails_with_its_reason() {
+    let (client, mut opened) = client();
+    let mut remote = opened.recv().await.unwrap();
+    remote
+        .errors
+        .write_all(b"corridor: the client speaks wire 2; this bridge speaks wire 3\n")
+        .await
+        .unwrap();
+    remote.exit(Some(70));
+    assert_eq!(
+        state(&client, |s| matches!(s, State::Failed(_))).await,
+        State::Failed(Error::mismatch(
+            "the bridge refused the connection: corridor: the client speaks wire 2; this bridge speaks wire 3"
+        ))
+    );
 }

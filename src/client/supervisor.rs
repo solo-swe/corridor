@@ -15,7 +15,7 @@ use super::install::{self, Installed};
 use super::{Error, State, backoff};
 use crate::names::Version;
 use crate::transport::{Transport, no_key_waiting};
-use crate::wire::messages::{App, StreamKind};
+use crate::wire::messages::{Hello, StreamKind};
 
 /// An app's stream for the life of the client. A subscription keeps its ticket across reconnects, under a new stream
 /// ID on each connection.
@@ -101,6 +101,8 @@ impl Wanted {
 #[derive(Debug)]
 enum Outcome {
     Lost,
+    /// The bridge said nothing answers at the endpoint: tried again after a backoff.
+    Unavailable,
     /// The start command said the bridge isn't there.
     Missing,
     Offline,
@@ -115,10 +117,10 @@ pub(crate) struct Start {
     pub(crate) command: String,
     /// Its exit code when the bridge isn't there.
     pub(crate) missing: i32,
-    /// The app's builds to install from, if it has any.
+    /// The bridge's builds to install from, if the app gave any.
     pub(crate) builds: Option<PathBuf>,
-    /// The client's release, which the install names and checks.
-    pub(crate) release: Version,
+    /// corridor's version, which the install names and checks.
+    pub(crate) version: Version,
     /// Why the client fails when the bridge isn't there and it has no builds to install.
     pub(crate) absent: String,
 }
@@ -142,7 +144,8 @@ enum Next {
 pub(crate) struct Supervisor<T> {
     transport: T,
     start: Start,
-    app: App,
+    /// The client's HELLO: its app and the endpoint.
+    hello: Hello,
     timing: Timing,
     commands: mpsc::UnboundedReceiver<Command>,
     state: watch::Sender<State>,
@@ -153,7 +156,7 @@ impl<T: Transport> Supervisor<T> {
     pub(crate) fn new(
         transport: T,
         start: Start,
-        app: App,
+        hello: Hello,
         timing: Timing,
         commands: mpsc::UnboundedReceiver<Command>,
         state: watch::Sender<State>,
@@ -161,7 +164,7 @@ impl<T: Transport> Supervisor<T> {
         Self {
             transport,
             start,
-            app,
+            hello,
             timing,
             commands,
             state,
@@ -181,7 +184,7 @@ impl<T: Transport> Supervisor<T> {
                 installed = false;
             }
             let mut next = match outcome {
-                Outcome::Lost => {
+                Outcome::Lost | Outcome::Unavailable => {
                     attempt = attempt.saturating_add(1);
                     self.backoff(attempt).await
                 }
@@ -236,13 +239,7 @@ impl<T: Transport> Supervisor<T> {
                 reason: "the bridge is still missing after it was installed".into(),
             });
         }
-        let work = install::install(
-            &self.transport,
-            builds,
-            &self.app.name,
-            &self.start.release,
-            &self.state,
-        );
+        let work = install::install(&self.transport, builds, &self.start.version, &self.state);
         tokio::pin!(work);
         loop {
             tokio::select! {

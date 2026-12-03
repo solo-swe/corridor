@@ -15,7 +15,7 @@ pub async fn a_call(transport: Transport) {
     else {
         unreachable!()
     };
-    assert_eq!(host.release, "1.4.0");
+    assert_eq!(host.release, corridor::__private::BRIDGE_VERSION);
 }
 
 pub async fn many_concurrent_calls(transport: Transport) {
@@ -72,7 +72,8 @@ pub async fn a_pipelined_first_call(transport: Transport) {
 pub async fn close_ends_the_bridge(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Installed);
     let client = fixture.client::<Notes>();
-    let pid = client.call(Call::Pid).await.unwrap();
+    client.call(Call::Echo("hi".into())).await.unwrap();
+    let pid = fixture.bridge_pid();
     assert!(running(&pid));
     client.close().await;
     assert_eq!(*client.state().borrow(), State::Offline);

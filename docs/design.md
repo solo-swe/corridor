@@ -8,17 +8,20 @@ on its own: it knows nothing of any app that uses it. Its first user is
 ## 1. In short
 
 corridor is a Rust library for an app that talks to something on another machine. The app declares the messages it
-exchanges with its remote side, and corridor takes care of the rest:
+exchanges with its remote side, and where that side listens, and corridor takes care of the rest:
 
 - **connecting over SSH**, by one of two **routes** (§4.4): plain SSH with the user's own setup (keys, the agent,
   `~/.ssh/config`, known hosts), or **Tailscale**, where the tailnet already knows the machines, vouches for their
   host keys and approves the login, so there's nothing to set up;
-- **a small bridge** on the remote machine, built by the app from corridor's bridge half: corridor installs it,
-  keeps it at the right version, and starts it;
+- **its own bridge** on the remote machine, one generic program shared by every app there: corridor installs it,
+  keeps it at corridor's version, and starts it. The bridge reaches the app's **endpoint** and carries the streams
+  to it;
 - **one connection per machine** carrying many logical streams (calls, subscriptions, bytes), with flow control;
 - **a dropped connection**: corridor notices, backs off, reconnects, and tells the app what was lost.
 
-The app writes neither SSH nor installer code. Its whole contract with corridor is a protocol type and a handler.
+The app writes neither SSH nor installer code, and never sees the bridge. Its whole contract with corridor is a
+protocol type, which names its endpoint, and the remote side that answers there: for a Rust app, a handler served
+by `corridor::remote::serve`.
 
 ```mermaid
 flowchart LR
@@ -27,17 +30,18 @@ flowchart LR
     CL -- "stdin / stdout pipes" --> SSH["ssh child process<br/>(OpenSSH)"]
   end
   subgraph remote["Remote machine"]
-    SSHD["sshd, or tailscaled<br/>(Tailscale SSH)"] -- "the channel's stdin / stdout" --> HOST
-    subgraph HOST["bridge: one process per connection, no listening socket"]
-      SERVE["corridor::bridge::run<br/>(frames, streams, flow control)"] --> H["the app's Handler"]
+    SSHD["sshd, or tailscaled<br/>(Tailscale SSH)"] -- "the channel's stdin / stdout" --> BR["corridor's bridge<br/>(one process per connection)"]
+    BR -- "corridor's wire" --> EP["the app's endpoint: a Unix socket"]
+    subgraph SIDE["the app's remote side"]
+      EP --> SERVE["corridor::remote::serve<br/>(frames, streams, flow control)"] --> H["the app's Handler"]
     end
-    H --> APPCODE["the app's own code:<br/>a library linked in, a daemon's socket, or a command"]
   end
   SSH == "one SSH exec channel: framed streams" ==> SSHD
 ```
 
-The bridge is **not a server**: no TCP or UDP port, no Unix socket, no daemon. It's a program that `sshd` starts
-for the connection, talking frames on its standard input and output, and exiting when the connection ends (§3.4).
+The bridge is **not a server**: it opens no port, listens on nothing and starts no daemon. `sshd` starts it for the
+connection, it connects to the endpoint, passes the HELLOs, and then copies bytes both ways until either side ends
+(§3.4). The endpoint is the app's own: a program that keeps running and listens where its protocol says.
 
 ### 1.1 Glossary
 
@@ -46,39 +50,42 @@ for the connection, talking frames on its standard input and output, and exiting
 | Part | Where | What it is | Who writes it | Who installs and starts it |
 |---|---|---|---|---|
 | **The client** | the user's machine | the app itself, holding a `corridor::Client` per remote machine | the app | the user |
-| **The bridge** | the remote machine | a small program the app builds from `corridor::bridge` and its `Handle`, which hands each request to the app's remote side. One process per connection, on the SSH channel's standard input and output | the app, with corridor's bridge half | corridor (§6) |
-| **The app's remote side** | the remote machine | whatever the app reaches there: files, a database, a daemon, a CLI | the app, or someone else | never corridor: the bridge's handler reaches it as the app decides (§3.4) |
+| **The bridge** | the remote machine | corridor's own program, `corridor-bridge`, the same for every app: it reaches the endpoint the client names and carries the connection to it. One process per connection, on the SSH channel's standard input and output | corridor | corridor (§6) |
+| **The app's remote side** | the remote machine | the program that answers at the app's endpoint: for a Rust app, its `Handle` served by `corridor::remote::serve`; behind it, whatever the app reaches there (files, a database, a CLI) | the app | the app, or the user: never corridor |
 
 **The terms.**
 
 - **Remote:** the machine the client reaches. **Host** means that machine too, as in *host key* and the HELLO's
   `host` (its OS, CPU, user and home); it never means the bridge.
-- **Protocol:** the one type the client and the bridge share, implementing `corridor::Protocol`: the app's `NAME`,
-  `VERSION` and `RELEASE`, and its request, reply and event types (§3.1).
-- **Release:** the app's own release (`Protocol::RELEASE`). The bridge's file is named for it, and a client starts
-  exactly that one (§6.3). **Version** is the protocol's `VERSION`, which both sides check in the HELLO; the **wire
-  version** is corridor's own, in the preamble and the HELLO (§5).
+- **Protocol:** the one type the client and the app's remote side share, implementing `corridor::Protocol`: the
+  app's `NAME`, `VERSION` and `ENDPOINT`, and its request, reply and event types (§3.1).
+- **Endpoint:** where the app's remote side listens on the remote machine, named by the protocol: a Unix socket
+  (`Endpoint::unix`), and later a loopback TCP port, a command or a library (§3.4). It speaks corridor's wire.
+- **Version** is the protocol's `VERSION`, which both sides check in the HELLO; the **wire version** is corridor's
+  own, in the preamble and the HELLO (§5). The bridge's version is corridor's: a client starts the bridge of its own
+  corridor version (§6.3).
 - **Target:** where a client connects: an SSH destination (`Target::ssh`), a tailnet machine (`Target::tailscale`), or
   this machine (`Target::local`).
 - **Route:** how a machine is reached over SSH: `OpenSsh` (the user's own setup) or `Tailscale` (§4.4). A route
   finds the machine, says which host keys to trust, and builds the `ssh` command.
 - **Transport:** what carries the bytes: one duplex byte stream to a command on the remote. `SystemSsh` runs a route's
   `ssh`; `Local` runs the bridge as a child process, for tests and this machine (§4).
-- **Connection:** one transport's stream from a client to one bridge process, carrying every stream to that machine.
-  A dropped connection is reconnected (§7).
+- **Connection:** one transport's stream from a client through one bridge process to the endpoint, carrying every
+  stream to that machine. A dropped connection is reconnected (§7).
 - **Stream:** one request and what answers it, on a connection. Its **kind** is a **call** (one reply), a
   **subscription** (events until either side ends it) or **bytes** (raw data with flow control); a **ping** is the
   client's keep-alive (§3.1, §5).
 - **Frame:** the wire's unit: a length, a kind (`HELLO`, `OPEN`, `MSG`, `DATA`, `CREDIT`, `END`, `RESET`), a stream
   ID and a payload (§5).
-- **Preamble:** the bytes the bridge writes before its first frame, `\xFFCORRIDOR/1\n`, which let the client skip
+- **Preamble:** the bytes the bridge writes before its first frame, `\xFFCORRIDOR/2\n`, which let the client skip
   what a login shell prints first (§5).
-- **HELLO:** the first frame each way, saying the wire version, the app's `NAME` and `VERSION`, and from the bridge
-  the remote machine's details (§5).
+- **HELLO:** the first frame each way, saying the wire version and the app's `NAME` and `VERSION`; the client's names
+  the endpoint, and the one the client gets back carries the remote machine's details, or why the bridge couldn't
+  reach the endpoint (§5).
 - **Credit:** how much bytes-stream data a side may still send; the reader gives it back as the app reads (§5).
-- **Handler:** the app's implementation of `corridor::bridge::Handle`, which answers each request in the bridge.
-- **Install folder:** where corridor keeps a remote's bridges, `$XDG_DATA_HOME/<app>/corridor/` (default
-  `~/.local/share/<app>/corridor/`), one file per release (§6.2).
+- **Handler:** the app's implementation of `corridor::remote::Handle`, which answers each request at the endpoint.
+- **Install folder:** where corridor keeps a remote's bridges, `$XDG_DATA_HOME/corridor/` (default
+  `~/.local/share/corridor/`), one file per corridor version, shared by every app (§6.2).
 - **Start command:** the fixed command that runs the bridge from the install folder, or exits 65 when it isn't
   there, which is the one reason to install (§4, §6.2).
 - **Known-hosts file:** corridor's own file of host keys the user confirmed, read after the user's own files and the
@@ -100,36 +107,37 @@ a phone. Read from its published docs (`README.md`, `docs/HOST_PROTOCOL.md`, `ru
 | **Frames:** `len · kind · stream · payload`, with kinds HELLO, OPEN, MSG, DATA, CREDIT, END and RESET. Odd stream IDs belong to the client. There is a 1 MiB credit window per stream direction, and interactive frames go before bulk ones. | Same shape (§5). |
 | **A HELLO each way:** the protocol version, the host (OS, CPU, user, home), and each service's availability with a reason. | Same. The app's own protocol name and version ride in it. |
 | **Pipelined start:** the client sends HELLO, OPEN and its first request in one burst, which saves two round trips. | Same. |
-| **Security:** the helper runs as the SSH user, never root. It opens no port and lives only as long as its channel. Every client string is validated. Its only writes are inside its own folder. Host keys are pinned on first use, and a changed key is a hard stop. | corridor's own rules (§8). The app's handler decides what else the bridge may do. |
+| **Security:** the helper runs as the SSH user, never root. It opens no port and lives only as long as its channel. Every client string is validated. Its only writes are inside its own folder. Host keys are pinned on first use, and a changed key is a hard stop. | corridor's own rules (§8). The bridge reaches only the endpoint the protocol names. |
 
 herdr mobile is GPL-3.0 and corridor is to be Apache-2.0. **corridor takes the ideas from its docs, never its code.**
 
 ## 3. The API
 
 > [!NOTE]
-> **What corridor provides, and what is an example.** The code in this section is a sketch of the proposed API.
-> Everything under `corridor::` is the **library's**: the `Protocol` and `Handle` traits, `Client`, `Target`,
-> `Bridge`, `bridge::run`, `Ctx`, `EventSink`, `ByteSink`, `RemoteError` and the connection states. Everything
-> else is **an example of what an app writes**, for an imaginary notes app: `NotesLink`, the `Call`, `Reply`, `Watch`
-> and `Change` enums, and `Handler`. The examples bind nothing.
+> **What corridor provides, and what is an example.** The code in this section is a sketch of the API.
+> Everything under `corridor::` is the **library's**: the `Protocol` trait, `Endpoint`, `Client`, `Target`,
+> `remote::serve`, the `remote::Handle` trait, `Ctx`, `EventSink`, `ByteSink`, `RemoteError` and the connection
+> states. Everything else is **an example of what an app writes**, for an imaginary notes app: `NotesLink`, the
+> `Call`, `Reply`, `Watch` and `Change` enums, and `Handler`. The examples bind nothing.
 
-### 3.1 The protocol: one type the client and the bridge share
+### 3.1 The protocol: one type the client and the remote side share
 
 corridor provides the `corridor::Protocol` trait. Each app implements it once, in a crate both halves depend on. For
 example:
 
 ```rust
+use corridor::Endpoint;
 use serde::{Deserialize, Serialize};
 
 pub struct NotesLink;
 
 impl corridor::Protocol for NotesLink {
-    /// Names the bridge and its folder; checked in the HELLO
+    /// The app's name; checked in the HELLO
     const NAME: &'static str = "notes";
-    /// The app's own protocol version; both sides of one release always match (§6.3)
+    /// The app's own protocol version; checked in the HELLO
     const VERSION: u32 = 1;
-    /// The app's release: the bridge's file is `<NAME>-<RELEASE>`, and the client starts exactly this one
-    const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
+    /// Where the app's remote side listens on the remote machine (§3.4)
+    const ENDPOINT: Endpoint = Endpoint::unix("~/.local/share/notes/notes.sock");
 
     type Call = Call;        // a request with one answer
     type Reply = Reply;
@@ -155,7 +163,10 @@ There are three kinds of stream:
 | **subscription** | client | one request, events until either side ends it | a notebook's changes, from a file watcher on the remote |
 | **bytes** | client | one request, then raw data with flow control, end | an attachment, a large file |
 
-Bridge-initiated streams aren't needed: anything the bridge wants to say goes on a subscription the client opened.
+Streams opened by the remote side aren't needed: anything it wants to say goes on a subscription the client opened.
+
+`NAME` must match `^[a-z0-9][a-z0-9.-]{0,63}$`, and the endpoint its own pattern (§3.4); a protocol outside them is
+refused when the client is built, with `ProtocolMismatch`.
 
 ### 3.2 The client
 
@@ -187,33 +198,34 @@ remote.close().await;
   `.known_hosts(path)` moves corridor's known-hosts file from its default.
 - **Errors** form a closed set: `LinkLost` (retryable), `HostKeyUnknown { fingerprint }`, `HostKeyChanged`,
   `AuthFailed { reason }`, `TailscaleUnavailable`, `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
-  `ProtocolMismatch { reason }` (another wire, `NAME` or `VERSION`, or a value that doesn't fit the protocol's
-  types), `Remote(RemoteError)` from the handler, `TooLarge` and `Canceled` (the client was closed). A bytes stream
-  reports them as an `io::Error` that carries the `Error`.
+  `ProtocolMismatch { reason }` (another wire, `NAME` or `VERSION`, an endpoint that doesn't speak the wire, or a
+  value that doesn't fit the protocol's types), `EndpointUnavailable { reason }` (retryable: nothing answers at the
+  endpoint yet), `Remote(RemoteError)` from the handler, `TooLarge` and `Canceled` (the client was closed). A bytes
+  stream reports them as an `io::Error` that carries the `Error`.
 
-### 3.3 The bridge
+### 3.3 The remote side
 
-The app builds its bridge from corridor's bridge half. `corridor::bridge::run` and the `Handle` trait are the
+A Rust app serves its endpoint with corridor's remote half. `corridor::remote::serve` and the `Handle` trait are the
 library's; `Handler` and its bodies are the app's:
 
 ```rust
-fn main() -> std::process::ExitCode {
-    corridor::bridge::run::<NotesLink, _>(Handler::new())   // reads frames on stdin, writes on a private fd, exits when stdin ends
-}
+let listener = tokio::net::UnixListener::bind(home.join(".local/share/notes/notes.sock"))?;
+corridor::remote::serve::<NotesLink, _>(listener, Handler::new()).await?;   // serves each connection the bridge opens
 
-impl corridor::bridge::Handle<NotesLink> for Handler {
+impl corridor::remote::Handle<NotesLink> for Handler {
     async fn call(&self, call: Call, ctx: &Ctx) -> Result<Reply, RemoteError> { … }
     async fn subscribe(&self, watch: Watch, sink: EventSink<Change>, ctx: &Ctx) -> Result<(), RemoteError> { … }
     async fn bytes(&self, call: Call, out: ByteSink, ctx: &Ctx) -> Result<(), RemoteError> { … }
 }
 ```
 
-`run` is the program's main loop on stdin and stdout, not a server: it handles the preamble, the HELLO, the streams,
-flow control, the size limits, the exit codes, and pruning old versions, and returns when stdin ends. The handler sees
-typed requests, never bytes.
+`serve` accepts connections until the listener fails, and serves each in a task of its own: the HELLO, the streams,
+flow control and the size limits. The handler sees typed requests, never bytes. The app keeps the process running,
+and decides who may reach the socket (§8): the bridge runs as the SSH user, so a socket only that user can open
+is enough.
 
-- **Arguments:** `<program> corridor` serves; `<program> --version` prints `RELEASE`; anything else is bad usage.
-- **One handler, every stream:** each stream runs in a task of its own, so a slow call doesn't hold up another. A
+- **One handler, every connection and stream:** the handler is shared by every connection (one per client), and
+  each stream runs in a task of its own, so a slow call doesn't hold up another. A
   stream the client cancels (`RESET`, or `END` on a subscription) drops the handler's future; `Ctx` says so too, for
   work the handler started elsewhere.
 - **`subscribe` and `bytes` are optional:** a handler that offers only calls answers the others with `unsupported`.
@@ -223,32 +235,56 @@ typed requests, never bytes.
 - **`EventSink::send`** waits while the connection's outgoing queue is full; **`ByteSink::write`** waits for the
   client's credit (§5).
 
-### 3.4 How the bridge runs: a stdio program
+### 3.4 The bridge and the endpoint
 
 **The bridge's transport is the SSH channel's standard input and output.** `sshd` starts the bridge for the
-exec channel (`<program> corridor`), and the program reads frames on stdin and writes them on stdout (moved to a private
-descriptor, §5). It opens no port, listens on no socket, starts no daemon, and exits when stdin closes. One connection
-is one process.
+exec channel (`corridor-bridge corridor`), and the bridge reads the client's bytes on stdin and writes on stdout
+(moved to a private descriptor, §5). It opens no port, starts no daemon, and exits when either side ends. One
+connection is one process. For one connection it:
 
-**Behind the handler, the app decides how its request is answered.** corridor's contract ends at the `Handle` trait:
+1. writes the preamble, and reads the client's HELLO, which names the endpoint;
+2. checks the HELLO's wire version and the endpoint against its pattern, and reaches the endpoint;
+3. forwards the client's HELLO, with any frames the client pipelined behind it, and reads the endpoint's HELLO;
+4. passes that HELLO to the client, adding the remote machine's details (`host`);
+5. copies bytes both ways, untouched, until either side ends.
 
-| The handler… | Fits an app whose state… | Example |
+The endpoint speaks the same wire as the SSH channel, without the preamble, so after the HELLOs the bridge looks at
+no frame: flow control, the limits, the streams and their errors stay end to end between the client and the
+app's remote side. Both ends of the endpoint's socket ask for 64 KiB send and receive buffers: big enough that
+bulk data crosses in large pieces, small enough that a call's reply, which the endpoint sends ahead of queued bulk
+frames, waits behind little that is already in the socket.
+
+| What goes wrong | What the bridge does | What the client sees |
 |---|---|---|
-| **calls the app's library, linked into the bridge** | lives in files or a database the library reads | a notes app reading its notebooks folder |
-| **relays to a daemon's local socket** | lives in a server that keeps running | herdr: `herdr-host serve` relays to `herdr server`'s Unix socket (`~/.config/herdr/herdr.sock`, newline-delimited JSON), because the terminals live in that server |
-| **runs a command and returns its output** | is reached through a CLI | a wrapper around an existing tool's `--json` output |
+| The client's HELLO is missing, malformed, of another wire, or names no endpoint or an endpoint outside its pattern | exits 70, the reason on stderr, before any HELLO | `ProtocolMismatch` with that reason |
+| Nothing answers at the endpoint, or it closes before its HELLO | sends a HELLO with `error.code = "endpoint_unavailable"`, then exits 69 | `EndpointUnavailable`, retryable: open streams fail with it, and the client reconnects after a backoff |
+| The endpoint doesn't speak the wire (its first frame isn't a HELLO, or doesn't decode) | sends a HELLO with `error.code = "bad_endpoint"`, then exits 69 | `ProtocolMismatch` |
+| The endpoint is another app or version | passes its HELLO on | `ProtocolMismatch`, the client's own check |
+
+**The endpoint, named by the protocol, is where the app's remote side listens:**
+
+| Endpoint | Pattern | What the bridge does | What the app's remote side does |
+|---|---|---|---|
+| **Unix socket**, `Endpoint::unix(path)` | starts with `/` or `~/` (the SSH user's home); at most 255 bytes; parts of letters, digits, `.`, `_`, `-` and spaces, none empty, `.` or `..` | connects once per connection | listens and speaks the wire: a Rust app calls `corridor::remote::serve(listener, handler)` |
+| **TCP port**, on the loopback address only (planned) | a port | the same, over TCP | the same |
+| **Command** (planned) | an argument list, no shell | runs it once per stream: the request as JSON on stdin, the answer on stdout | is a CLI |
+| **Library** (planned) | a shared library's path | loads it and calls it through corridor's C ABI | exports that ABI |
+
+The HELLO carries the endpoint as data (`{"unix": "~/…"}`); the bridge checks it against its pattern again, and the
+path never goes into a command.
 
 Rejected for corridor itself: the bridge as a network server (a TCP port on the remote, its own authentication,
 a firewall's say), and one SSH command per request (a process per call, no subscriptions, sshd's `MaxSessions`, the
 way herdr moved away from).
 
-**What this means for the remote's operating system.** Nothing in corridor needs a socket API. The remote needs:
+**What this means for the remote's operating system.** The remote needs:
 
 | Need | Linux | macOS | FreeBSD and others | Windows |
 |---|---|---|---|---|
 | An SSH server that runs exec commands with stdin and stdout | OpenSSH | OpenSSH (Remote Login) | OpenSSH | OpenSSH Server (a Windows feature) |
 | A POSIX `sh` for the fixed start and install commands (§6.2) | yes | yes | yes | no: `cmd` or PowerShell, so a second set of commands |
-| A build of the app's bridge | musl, x86-64 and arm64 | the app's own targets, signed | possible | possible |
+| A build of corridor's bridge | musl, x86-64 and arm64 | arm64 and x86-64, signed | possible | possible |
+| Unix sockets, for a socket endpoint | yes | yes | yes | yes (`AF_UNIX`), but not in the first version |
 | A file watcher, if the app's subscriptions use one | inotify | FSEvents | kqueue | `ReadDirectoryChangesW` |
 
 So the first version supports **Linux and macOS** remotes. A Windows remote needs only the second set of start and
@@ -277,7 +313,7 @@ The start command runs the bridge from its install folder (§6.2), or exits 65 w
 
 ```sh
 d=${XDG_DATA_HOME:-}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; \
-p=$d/<app>/corridor/<app>-<version>; [ -x "$p" ] || exit 65; exec "$p" corridor
+d=$d/corridor; p=$d/bridge-<corridor version>; [ -x "$p" ] || exit 65; exec "$p" corridor
 ```
 
 | | System `ssh` (proposed) | A Rust SSH crate (`russh`) |
@@ -397,14 +433,18 @@ reason.
 
 The same shape as herdr's, written fresh:
 
-- **Preamble:** the bridge writes `\xFFCORRIDOR/1\n` first. The client skips up to 64 KiB before it (a login shell's
-  motd), then fails, showing the first 200 bytes. The bridge moves its stdout to a private descriptor and points fd 1 at
-  `/dev/null`, so a print in the handler can't corrupt the wire.
+The wire runs from the client, through the bridge, to the endpoint. The bridge writes the preamble and adds to the
+HELLOs; every other byte passes through it unchanged (§3.4).
+
+- **Preamble:** the bridge writes `\xFFCORRIDOR/2\n` first; the digit is the wire version. The client skips up to
+  64 KiB before it (a login shell's motd), then fails, showing the first 200 bytes. The bridge moves its stdout to a
+  private descriptor and points fd 1 at `/dev/null`, so a stray print can't corrupt the wire. The endpoint writes no
+  preamble: its first bytes are its HELLO.
 - **Frame:** `len: u32le` (everything after it) · `kind: u8` · `stream: u32le` · payload.
 
   | kind | byte | | payload |
   |---|---|---|---|
-  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version), `app` (`name` and `version`: the protocol's `NAME` and `VERSION`), and from the bridge `host`, the remote machine: the bridge's `version`, and the machine's `os`, `cpu`, `hostname`, `user` and `home` |
+  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version) and `app` (`name` and `version`: the protocol's `NAME` and `VERSION`); from the client, `endpoint` (`{"unix": path}`); to the client, from the bridge, `host`, the remote machine: the bridge's `version` (corridor's), and the machine's `os`, `cpu`, `hostname`, `user` and `home`, or instead of the endpoint's answer, `error` (`code`, `message`, `retryable`: `endpoint_unavailable` or `bad_endpoint`) |
   | `OPEN` | 2 | client | `{ "kind": "call" \| "subscribe" \| "bytes" \| "ping", "body": … }`; odd stream IDs, increasing |
   | `MSG` | 3 | both | one serialized value (a reply, an event) |
   | `DATA` | 4 | both | raw bytes (the `bytes` kind) |
@@ -419,45 +459,47 @@ The same shape as herdr's, written fresh:
 - **Limits:** 4 MiB per `MSG` (and per `HELLO`, `OPEN` and `END`), 32 KiB per `DATA` frame, exactly 4 bytes per
   `CREDIT`, 64 open streams, a 1 MiB credit window per stream direction. Interactive streams (calls, subscriptions)
   go before bulk ones (bytes), so a download can't hold up a call; within each, frames keep their order.
-- **Streams:** an `OPEN` whose ID is even, not above the last, or past the 64 open is answered with `RESET`; one whose
-  payload doesn't decode, with an `END` carrying `bad_request`. Only the bridge sends `MSG` and `DATA` on a stream, so
-  the client sending them, or `CREDIT` on a stream that isn't a bytes stream, resets the stream. Frames for a stream
-  that is no longer open are ignored, since they may have crossed its end. A `HELLO` other than the first, a frame
-  that breaks the rules above, or a client whose wire, `NAME` or `VERSION` differ ends the connection (exit 70).
-  A `ping` is the client's keep-alive (§7.2): the bridge ends it at once with `END {}`, with no handler.
-- **The client's side:** a bridge whose `HELLO` doesn't match fails the connection with `ProtocolMismatch`. A bridge
-  that sends `MSG` or `DATA` a stream doesn't take, or `DATA` past its credit, has that stream reset and failed. A
-  bridge that sends a second `HELLO`, opens a stream, or sends a malformed frame loses the link, and the client reconnects.
-  The client opens at most 64 streams; more requests wait for a free slot.
+- **Streams, at the endpoint:** an `OPEN` whose ID is even, not above the last, or past the 64 open is answered with
+  `RESET`; one whose payload doesn't decode, with an `END` carrying `bad_request`. Only the endpoint sends `MSG` and
+  `DATA` on a stream, so the client sending them, or `CREDIT` on a stream that isn't a bytes stream, resets the
+  stream. Frames for a stream that is no longer open are ignored, since they may have crossed its end. A `HELLO`
+  other than the first, a frame that breaks the rules above, or a client whose wire, `NAME` or `VERSION` differ ends
+  the connection. The endpoint sends its HELLO first, without waiting for the client's, so a mismatched client
+  still gets it to report the mismatch before the endpoint closes. A `ping`
+  is the client's keep-alive (§7.2): the endpoint ends it at once with `END {}`, with no handler.
+- **The client's side:** a `HELLO` of another wire, `NAME` or `VERSION`, or one carrying `bad_endpoint`, fails the
+  connection with `ProtocolMismatch`; one carrying `endpoint_unavailable` is `EndpointUnavailable`, and the client
+  reconnects. A remote side that sends `MSG` or `DATA` a stream doesn't take, or `DATA` past its credit, has that
+  stream reset and failed. One that sends a second `HELLO`, opens a stream, or sends a malformed frame loses the
+  link, and the client reconnects. The client opens at most 64 streams; more requests wait for a free slot.
 - **Flow control** counts `DATA` payloads only. The receiver gives credit back once the app has read half the window;
   a sender past its credit has its stream reset, and a `CREDIT` that would take the window past 1 MiB is the peer's
   error.
-- **Pipelined start:** the client writes HELLO, OPEN and the first request together.
-- **Golden vectors** in the crate's tests fix the encoding.
+- **Pipelined start:** the client writes HELLO, OPEN and the first request together; the bridge forwards what came
+  behind the HELLO with it, so the endpoint sees the same burst.
+- **Golden vectors** in the crate's tests fix the encoding. A change to a frame's encoding changes the wire version,
+  in the preamble and the HELLO.
 
 ## 6. The bridge: built, installed, versioned, started
 
 ### 6.1 Built
 
-The app builds its bridge for each remote platform it supports, as part of its own release, and corridor finds
-the one for the remote's `uname -sm`:
+The bridge is the workspace's `corridor-bridge` program, built for each remote platform corridor supports, and
+corridor finds the build for the remote's `uname -sm`:
 
 | Remote | Target | Notes |
 |---|---|---|
 | Linux x86-64 | `x86_64-unknown-linux-musl` | static, so no glibc version to match |
 | Linux arm64 | `aarch64-unknown-linux-musl` | static (a Raspberry Pi, Graviton) |
-| macOS | `aarch64-apple-darwin`, `x86_64-apple-darwin` (or one universal binary) | signed with the app's identity |
+| macOS | `aarch64-apple-darwin`, `x86_64-apple-darwin` (or one universal binary) | signed |
 | Windows | not in the first version | (Q5) |
 
-`Bridge` says where the binaries come from:
+Until corridor's release ships its builds inside the client, `Bridge` says where they come from:
 
-- `bundled(dir)`: in the app's own bundle, one file per target, named for it (`dir/x86_64-unknown-linux-musl`, …;
-  `universal-apple-darwin` serves both Macs). The simplest, but each binary adds a few MB to the app. A remote whose
-  platform has no file is `UnsupportedPlatform`;
-- `release { base_url, sums }`: downloaded once by the client from the app's release, checked against the release's
-  `SHA256SUMS`, then cached;
-- `existing(command)`: a program already installed on the remote (from a package manager, say), started as
-  `exec <command> corridor`. Nothing is installed; its HELLO says whether it speaks the client's protocol (§6.3). The
+- `bundled(dir)`: one file per target, named for it (`dir/x86_64-unknown-linux-musl`, …; `universal-apple-darwin`
+  serves both Macs). A remote whose platform has no file is `UnsupportedPlatform`;
+- `existing(command)`: a bridge already installed on the remote (from a package manager, say), started as
+  `exec <command> corridor`. Nothing is installed; its HELLO says whether it speaks the client's wire. The
   command is a path or a name on the remote's `PATH`, of letters, digits, `_`, `.`, `/` and `-`, optionally after
   `~/`; one that isn't there (`sh`'s exit 127) is `InstallFailed`.
 
@@ -469,14 +511,14 @@ Without a `Bridge`, a remote that lacks the bridge is `InstallFailed`.
 sequenceDiagram
   participant C as Client
   participant R as Remote (ssh)
-  C->>R: exec "$HOME/.local/share/notes/corridor/notes-1.4.0" corridor
+  C->>R: exec "$HOME/.local/share/corridor/bridge-0.4.0" corridor
   R-->>C: exit 65 (missing)
   C->>R: ssh: uname -sm
   R-->>C: Linux aarch64
-  C->>R: ssh: umask 077, mkdir -p, cat > notes-1.4.0.part   (the binary on stdin)
+  C->>R: ssh: umask 077, mkdir -p, cat > bridge-0.4.0.part   (the binary on stdin)
   C->>R: ssh: check sha256, chmod 700, run --version, mv into place
   C->>R: exec … corridor
-  R-->>C: \xFFCORRIDOR/1 + HELLO
+  R-->>C: \xFFCORRIDOR/2 + HELLO
 ```
 
 | | Uploaded by the client (proposed) | Downloaded by the remote (herdr's way) |
@@ -486,36 +528,39 @@ sequenceDiagram
 | What gets checked | the client checks its copy against the release's sums, then the remote checks the sum of what arrived | the remote checks against the sums it downloaded |
 | Cost | the binary crosses the user's link once per version (a few MB) | the remote's link |
 
-- **The commands are fixed strings in corridor.** Only the version and the app's name go into them, and both must
-  match `^[a-z0-9][a-z0-9.-]{0,63}$`. No path or string from the remote side is ever put into a command.
+- **The commands are fixed strings in corridor.** Only corridor's own version goes into them, and it must match
+  `^[a-z0-9][a-z0-9.-]{0,63}$`. No path or string from the app or the remote side is ever put into a command: the
+  endpoint travels in the HELLO, as data (§3.4).
 - **`.part`, then a rename**, so a cut upload leaves nothing half-installed. Running it once with `--version` before
   the rename catches a wrong architecture.
 - **The check** is one fixed command: the `.part`'s SHA-256 from `sha256sum`, or `shasum -a 256` on macOS, against
-  the sum the client computed of its copy; then `chmod 700`, `--version` printing exactly the release, and `mv`. A
+  the sum the client computed of its copy; then `chmod 700`, `--version` printing exactly corridor's version, and `mv`. A
   `.part` that fails is deleted, and the client fails with `InstallFailed` saying which check: the sum (66), the run
   (67), or no tool to sum with (68).
 - **While installing**, the state is `Installing { sent, total }`, updated every 64 KiB. Requests the app makes wait
   for the connection, as they do while connecting: no bridge ran, so the first connection's pipelined requests
   were never seen, and they go again. A connection that breaks mid-install is retried after a backoff; a bridge
   still missing right after an install is `InstallFailed`.
-- **The install folder** is `$XDG_DATA_HOME/<app>/corridor/` (default `~/.local/share/<app>/corridor/`), mode 0700,
-  files 0700. On macOS the same path, not `~/Library`: it's a CLI-style tool reached over SSH.
+- **The install folder** is `$XDG_DATA_HOME/corridor/` (default `~/.local/share/corridor/`), mode 0700, files
+  0700, shared by every app on the machine. On macOS the same path, not `~/Library`: it's a CLI-style tool reached
+  over SSH.
 
 ### 6.3 Versioned
 
-- **One file per version** (`<app>-<version>`), so two copies of the app at different versions on one machine each
-  find their own. `run` deletes all but the 3 most recently used at start: each start sets its own file's modified
-  time, and the others are ranked by theirs. It does so only when it runs from the install folder, and it leaves
-  `.part` files, other names, folders and links alone.
-- **Both sides of a release match:** the client starts exactly its own version. The HELLO still checks the wire
-  version and the app's `NAME` and `VERSION`, so `existing` mode (and bugs) fail with `ProtocolMismatch`, never with a
-  garbled message.
+- **One file per corridor version** (`bridge-<version>`), so apps built with different corridor versions on one
+  machine each find their own, and apps built with the same one share it. The bridge deletes all but the 3 most
+  recently used at start: each start sets its own file's modified time, and the others are ranked by theirs. It does
+  so only when it runs from the install folder, and it leaves `.part` files, other names, folders and links alone.
+- **The client starts exactly its own corridor version's bridge.** The HELLO still checks the wire version, and the
+  endpoint the app's `NAME` and `VERSION`, so `existing` mode, an app's remote side of another version (and bugs)
+  fail with `ProtocolMismatch`, never with a garbled message.
 
 ### 6.4 Started, and stopped
 
-The bridge lives exactly as long as its channel: when stdin ends, it exits. It opens no port, starts nothing that stays,
-and never asks for root. Exit codes: 0 when the client ends, 64 for bad usage, 65 when missing (the start command's
-own), 70 for a protocol failure (the reason on stderr, which the client logs).
+The bridge lives exactly as long as its channel: when the client's input or the endpoint's side ends, it exits. It
+opens no port, starts nothing that stays, and never asks for root. Exit codes: 0 when either side ends, 64 for bad
+usage, 65 when missing (the start command's own), 69 when the endpoint couldn't be used (after saying why in its
+HELLO), 70 for a protocol failure before any HELLO (the reason on stderr, which the client reports).
 
 ## 7. Connection states, dropping and reconnecting
 
@@ -532,7 +577,7 @@ stateDiagram-v2
   AwaitingApproval --> Failed: not approved
   Connected --> Reconnecting: link lost
   Reconnecting --> Connecting: after a backoff
-  Connecting --> Reconnecting: network error
+  Connecting --> Reconnecting: network error, or nothing at the endpoint
   Connecting --> Failed: host key unknown or changed, auth failed, unsupported platform, install failed
   Reconnecting --> Offline: the app says stop, or no network
   Offline --> Connecting: the app says retry, or the network is back
@@ -547,7 +592,9 @@ stateDiagram-v2
   each wait is a random point in the upper half of its step. The count starts over once a connection gets as far as
   the bridge's HELLO. A network change the OS reports retries at once, as the app's `retry()` does.
 - A bridge that ends before its HELLO is a network error, and is retried, unless its exit says otherwise (65,
-  missing).
+  missing; 70, a protocol failure, which is `ProtocolMismatch`).
+- An endpoint the bridge can't reach (`EndpointUnavailable`) is retried like a lost link: the app's remote side may
+  start later. Requests waiting for the connection fail with it, as retryable.
 - **`Failed` never retries on its own.** Each of its reasons needs the user (confirm a key, fix a key, install a
   build).
 
@@ -573,10 +620,11 @@ further. Its answers are data.
 | Over Tailscale, the tailnet is the trust anchor | the host keys and the login come from the user's own `tailscaled`, which the tailnet's control server authenticates; corridor writes those keys only to a per-connection known-hosts file and never into the user's files (§4.4) |
 | Output of `tailscale status` is data | a machine name goes into the `ssh` command only if it matches a host-name pattern (letters, digits, `-`, `.`), as one argument and never through a shell; the rest is handed to the app as data |
 | The approval URL is only handed over | `https:` only; corridor never fetches it, and the app opens it on the user's click |
-| No command built from untrusted strings | the install and start commands are fixed; only a version and a name that match a strict pattern go in (§6.2) |
+| No command built from untrusted strings | the install and start commands are fixed; only corridor's version, which matches a strict pattern, goes in (§6.2). The endpoint travels in the HELLO, as data |
 | What's installed is what was released | checksums checked before upload and again on the remote; `--version` run before the rename; a `.part` file until then (§6.2) |
-| The bridge can do only what its handler does | corridor adds no generic exec, file or network service on the remote |
-| The bridge runs as the SSH user, opens no port, stays only as long as its channel | §6.4 |
+| The bridge reaches only the endpoint the client's protocol names | the endpoint is checked against its pattern by the client and again by the bridge: a Unix socket's path starts with `/` or `~/` and has no empty, `.` or `..` part and nothing but letters, digits, `.`, `_`, `-` and spaces (§3.4). corridor adds no generic exec, file or network service on the remote |
+| The bridge runs as the SSH user, opens no port, stays only as long as its channel | §6.4. It can open only what the SSH user could: the app's socket is as private as the app makes it, and corridor's examples make it the user's alone |
+| The bridge treats the endpoint's HELLO as untrusted | it must decode as a HELLO within the frame limits, or the client is told `bad_endpoint`; after the HELLOs the bridge passes bytes and interprets none |
 | The client treats every frame as untrusted | typed decoding, the size and stream limits (§5), errors from a closed set |
 | No port forwarding through corridor | if an app ever needs one, it's SSH's own `-L`, so the server's `AllowTcpForwarding` still decides |
 
@@ -597,10 +645,15 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
 
 - **The wire:** golden vectors, frame limits, flow control (a sender that exceeds its credit is reset), interactive
   before bulk, the preamble behind 64 KiB of noise and past it. All in memory, over duplex pipes.
-- **Bridge and client together** over the `Local` transport (no SSH), with a test protocol: calls, subscriptions,
-  bytes, a handler error, a bridge that exits mid-stream (`LinkLost`, then `Resubscribed`), a version mismatch. The
-  scenario suite (`tests/scenarios.rs`) writes these once against the public API, with the limits and the connection
-  states, and runs each over every transport's fixture: `Local`, and `SystemSsh` in the SSH test job.
+- **The bridge's relay**, in memory with fake endpoints: a pipelined start, a bytes stream of several windows, an
+  endpoint that refuses, closes before its HELLO, speaks garbage or is of another version, and every bad client
+  HELLO; and as a process, its exit codes.
+- **Client, bridge and endpoint together** over the `Local` transport (no SSH), with a test protocol: calls,
+  subscriptions, bytes, a handler error, a bridge killed mid-stream (`LinkLost`, then `Resubscribed`), a version
+  mismatch, an endpoint not listening yet (`EndpointUnavailable`, then connected once it listens). The scenario suite
+  (`tests/scenarios.rs`) writes these once against the public API, with the limits and the connection states, and
+  runs each over every transport's fixture: `Local`, and `SystemSsh` in the SSH test job. The test binary is both the
+  bridge, through a hook that isn't public, and the endpoint, in a process of its own.
 - **Installing**, over `Local` with a temporary home: missing, uploaded, checked, a wrong checksum refused, a cut
   upload leaving only a `.part`, pruning to 3 versions.
 - **Real SSH:** an OpenSSH server in a container (a pinned image, by digest), on Linux CI only. Covered: an unknown

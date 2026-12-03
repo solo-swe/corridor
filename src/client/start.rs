@@ -1,26 +1,24 @@
-//! The fixed command that starts the bridge on the remote (the design's §4 and §6.2). Only the app's name and
-//! its release go into it, both checked against the name pattern.
+//! The fixed command that starts the bridge on the remote (the design's §4 and §6.2). Only corridor's version goes
+//! into it, checked against the name pattern.
 
-use crate::names::{AppName, Version};
+use crate::names::Version;
 
 /// The start command's exit code when the bridge isn't installed.
 pub(crate) const MISSING: i32 = 65;
 
-/// Runs `<install folder>/<name>-<release> corridor`, or exits [`MISSING`]. The install folder is
-/// `$XDG_DATA_HOME/<name>/corridor` when that is an absolute path, as the bridge's pruning reads it, and
-/// `$HOME/.local/share/<name>/corridor` otherwise.
-pub(crate) fn command(name: &AppName, release: &Version) -> String {
+/// Runs `<install folder>/bridge-<version> corridor`, or exits [`MISSING`]. The install folder, shared by every app,
+/// is `$XDG_DATA_HOME/corridor` when that is an absolute path, as the bridge's pruning reads it, and
+/// `$HOME/.local/share/corridor` otherwise.
+pub(crate) fn command(version: &Version) -> String {
     format!(
-        "d=${{XDG_DATA_HOME:-}}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; \
-         p=$d/{name}/corridor/{name}-{release}; [ -x \"$p\" ] || exit {MISSING}; exec \"$p\" corridor"
+        "{}; p=$d/bridge-{version}; [ -x \"$p\" ] || exit {MISSING}; exec \"$p\" corridor",
+        folder()
     )
 }
 
 /// Sets `d` to the install folder, as [`command`] finds it.
-pub(crate) fn folder(name: &AppName) -> String {
-    format!(
-        "d=${{XDG_DATA_HOME:-}}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; d=$d/{name}/corridor"
-    )
+pub(crate) fn folder() -> &'static str {
+    "d=${XDG_DATA_HOME:-}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; d=$d/corridor"
 }
 
 /// What a command that is missing exits with in `sh`.
@@ -37,14 +35,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_is_fixed_but_for_the_name_and_release() {
+    fn the_command_is_fixed_but_for_the_version() {
         assert_eq!(
-            command(
-                &AppName::new("notes").unwrap(),
-                &Version::new("1.4.0").unwrap()
-            ),
-            "d=${XDG_DATA_HOME:-}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; \
-             p=$d/notes/corridor/notes-1.4.0; [ -x \"$p\" ] || exit 65; exec \"$p\" corridor"
+            command(&Version::new("0.4.0").unwrap()),
+            "d=${XDG_DATA_HOME:-}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; d=$d/corridor; \
+             p=$d/bridge-0.4.0; [ -x \"$p\" ] || exit 65; exec \"$p\" corridor"
         );
     }
 
@@ -63,10 +58,7 @@ mod tests {
 
         /// Runs the start command in `home`, with `XDG_DATA_HOME` set to `xdg` when given; its output and exit code.
         async fn start(home: &Path, xdg: Option<&str>) -> (String, Option<i32>) {
-            let command = command(
-                &AppName::new("notes").unwrap(),
-                &Version::new("1.4.0").unwrap(),
-            );
+            let command = command(&Version::new("0.4.0").unwrap());
             let command = match xdg {
                 Some(xdg) => format!("XDG_DATA_HOME='{xdg}'; {command}"),
                 None => command,
@@ -78,10 +70,10 @@ mod tests {
             (output, channel.exit.await.unwrap())
         }
 
-        /// Puts a bridge at `folder/notes-1.4.0` that prints its argument and where it is.
+        /// Puts a bridge at `folder/bridge-0.4.0` that prints its argument and where it is.
         fn install(folder: &Path) {
             fs::create_dir_all(folder).unwrap();
-            let program = folder.join("notes-1.4.0");
+            let program = folder.join("bridge-0.4.0");
             fs::write(&program, "#!/bin/sh\necho \"$1 from $0\"\n").unwrap();
             fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
         }
@@ -98,10 +90,10 @@ mod tests {
         #[tokio::test]
         async fn a_bridge_that_isnt_executable_counts_as_missing() {
             let home = TempDir::new("start");
-            let folder = home.path().join(".local/share/notes/corridor");
+            let folder = home.path().join(".local/share/corridor");
             install(&folder);
             fs::set_permissions(
-                folder.join("notes-1.4.0"),
+                folder.join("bridge-0.4.0"),
                 fs::Permissions::from_mode(0o600),
             )
             .unwrap();
@@ -111,9 +103,9 @@ mod tests {
         #[tokio::test]
         async fn the_bridge_in_the_home_folder_is_run_with_corridor() {
             let home = TempDir::new("start");
-            let folder = home.path().join(".local/share/notes/corridor");
+            let folder = home.path().join(".local/share/corridor");
             install(&folder);
-            let expected = format!("corridor from {}\n", folder.join("notes-1.4.0").display());
+            let expected = format!("corridor from {}\n", folder.join("bridge-0.4.0").display());
             assert_eq!(start(home.path(), None).await, (expected, Some(0)));
         }
 
@@ -121,7 +113,7 @@ mod tests {
         async fn an_absolute_xdg_data_home_is_followed_and_a_relative_one_ignored() {
             let home = TempDir::new("start");
             let xdg = home.path().join("data");
-            install(&xdg.join("notes/corridor"));
+            install(&xdg.join("corridor"));
             let (output, code) = start(home.path(), Some(xdg.to_str().unwrap())).await;
             assert_eq!((output.starts_with("corridor from"), code), (true, Some(0)));
             assert_eq!(start(home.path(), Some("data")).await.1, Some(MISSING));

@@ -1,6 +1,7 @@
 //! The client over `SystemSsh` and the `OpenSsh` route, with a fake `ssh` in place of the system's: it plays a
 //! server as the test's `mode` file says (an unknown or changed key, a refused login, a host that is down), and
-//! otherwise runs the command in a home with the real bridge installed. Real SSH is CI's SSH test job.
+//! otherwise runs the command in a home with the real bridge installed and the endpoint served. Real SSH is CI's SSH
+//! test job.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::over_local::{home_with_bridge, quick, wait_for};
 use super::*;
-use crate::testing::TempDir;
+use crate::testing::{TempDir, serve_endpoint};
 
 /// The fake programs, the remote's home, and corridor's known-hosts file.
 struct Setup {
@@ -27,6 +28,7 @@ fn executable(path: &Path, script: &str) {
 fn setup(mode: &str) -> Setup {
     let folder = TempDir::new("ssh");
     let home = home_with_bridge();
+    serve_endpoint(home.path());
     let dir = folder.path().to_str().unwrap().to_owned();
     let known_hosts = folder.path().join("keys/known_hosts");
     let ours = known_hosts.to_str().unwrap().to_owned();

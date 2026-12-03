@@ -19,9 +19,9 @@ pub async fn connecting_then_connected(transport: Transport) {
 pub async fn a_lost_link_reconnects_after_the_first_backoff(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Installed);
     let client = fixture.client::<Notes>();
-    client.call(Call::Pid).await.unwrap();
+    client.call(Call::Echo("hi".into())).await.unwrap();
     let lost = Instant::now();
-    assert_eq!(client.call(Call::Exit).await, Err(Error::LinkLost));
+    fixture.kill_bridge();
     let State::Reconnecting { attempt, at } =
         wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await
     else {
@@ -39,7 +39,7 @@ pub async fn a_lost_link_reconnects_after_the_first_backoff(transport: Transport
 pub async fn offline_and_back(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Installed);
     let client = fixture.client::<Notes>();
-    client.call(Call::Pid).await.unwrap();
+    client.call(Call::Echo("hi".into())).await.unwrap();
     client.go_offline();
     wait_for(&client, |s| *s == State::Offline).await;
     assert_eq!(
@@ -58,7 +58,7 @@ pub async fn failed_then_retried_once_the_user_acted(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Missing);
     let client = fixture.client::<Notes>();
     wait_for(&client, |s| matches!(s, State::Failed(_))).await;
-    fixture.install("notes", "");
+    fixture.install("");
     client.retry();
     wait_for(&client, |s| matches!(s, State::Connected(_))).await;
     assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
@@ -67,7 +67,7 @@ pub async fn failed_then_retried_once_the_user_acted(transport: Transport) {
 pub async fn closed_is_offline_for_good(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Installed);
     let client = fixture.client::<Notes>();
-    client.call(Call::Pid).await.unwrap();
+    client.call(Call::Echo("hi".into())).await.unwrap();
     client.close().await;
     assert_eq!(*client.state().borrow(), State::Offline);
     assert_eq!(

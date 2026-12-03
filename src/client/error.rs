@@ -43,6 +43,13 @@ pub enum Error {
         /// Why.
         reason: String,
     },
+    /// Nothing answers at the protocol's endpoint on the remote (the app's remote side isn't running, say). corridor
+    /// tries again after a backoff, and trying the request again may help.
+    #[error("the app's remote side isn't available: {reason}")]
+    EndpointUnavailable {
+        /// What the bridge found.
+        reason: String,
+    },
     /// The two sides don't speak the same protocol: another wire, `NAME` or `VERSION`, or a value that doesn't fit
     /// the protocol's types.
     #[error("the two sides don't speak the same protocol: {reason}")]
@@ -62,11 +69,12 @@ pub enum Error {
 }
 
 impl Error {
-    /// Whether trying again may help: a lost link, or a remote error its handler marked retryable.
+    /// Whether trying again may help: a lost link, an endpoint that isn't available yet, or a remote error its handler
+    /// marked retryable.
     #[must_use]
     pub fn is_retryable(&self) -> bool {
         match self {
-            Self::LinkLost => true,
+            Self::LinkLost | Self::EndpointUnavailable { .. } => true,
             Self::Remote(error) => error.is_retryable(),
             _ => false,
         }
@@ -86,6 +94,12 @@ mod tests {
     #[test]
     fn a_lost_link_and_a_retryable_remote_error_may_be_tried_again() {
         assert!(Error::LinkLost.is_retryable());
+        assert!(
+            Error::EndpointUnavailable {
+                reason: "not listening".into()
+            }
+            .is_retryable()
+        );
         assert!(Error::Remote(RemoteError::new("busy", "later").retryable()).is_retryable());
         for error in [
             Error::Remote(RemoteError::new("not_found", "no such note")),

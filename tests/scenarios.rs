@@ -1,10 +1,11 @@
-//! The client-host scenarios: a client and the bridge together, each scenario run over every transport this
-//! machine has (`Local` now; the SSH test job adds the container's `SystemSsh`). Written once, against the public API
-//! only.
+//! The client-host scenarios: a client, corridor's bridge and the app's endpoint together, each scenario run over
+//! every transport this machine has (`Local` now; the SSH test job adds the container's `SystemSsh`). Written once,
+//! against the public API and corridor's hidden hook that runs the bridge.
 //!
-//! This binary is also the scenarios' bridge: started as `<binary> corridor`, it serves the suite's protocol.
-//! So it has its own `main` rather than libtest's: `cargo test --test scenarios [filter]` runs the scenarios whose
-//! name contains `filter`.
+//! This binary is also the scenarios' bridge and endpoint: started as `<binary> corridor`, it relays; as
+//! `<binary> endpoint <socket>`, it serves the suite's protocol with `corridor::remote::serve`. So it has its own
+//! `main` rather than libtest's: `cargo test --test scenarios [filter]` runs the scenarios whose name contains
+//! `filter`.
 //!
 //! The scenarios:
 //!
@@ -12,7 +13,7 @@
 //!   first call pipelined behind the HELLO; `close` ending the bridge.
 //! - **Failures:** a handler error (`Remote`); the bridge killed mid-call (`LinkLost`) and mid-subscription
 //!   (`Resubscribed`); another protocol version, and another app's name (`ProtocolMismatch`); no bridge (exit
-//!   65, `InstallFailed`); the preamble behind a 60 KiB banner, and lost behind 70 KiB (`ProtocolMismatch`); a call
+//!   65, `InstallFailed`); nothing listening at the endpoint yet (`EndpointUnavailable`, retried); the preamble behind a 60 KiB banner, and lost behind 70 KiB (`ProtocolMismatch`); a call
 //!   canceled by dropping it, the connection kept.
 //! - **Limits:** a request of 4 MiB and one byte more (`TooLarge`); a reply of 4 MiB and one byte more; 64 open streams
 //!   and the 65th waiting for a slot; a slow reader holding the bridge to one window; a call answered while a download
@@ -43,8 +44,8 @@ use std::process::ExitCode;
 
 #[cfg(unix)]
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("corridor") {
-        return corridor::bridge::run::<protocol::Notes, _>(protocol::Handler::default());
+    if let Some(code) = fixture::as_remote() {
+        return code;
     }
     runner::run(scenarios())
 }
@@ -82,6 +83,7 @@ fn scenarios() -> Vec<runner::Scenario> {
         failures::a_version_mismatch,
         failures::a_name_mismatch,
         failures::a_missing_bridge,
+        failures::an_endpoint_that_isnt_listening_yet,
         failures::the_preamble_behind_a_banner,
         failures::the_preamble_lost_behind_too_much_noise,
         failures::a_call_canceled_by_dropping_it,

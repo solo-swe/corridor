@@ -3,9 +3,10 @@
 //!
 //! - `fetch <--local | ssh destination> ls [folder]` and `fetch <--local | ssh destination> get <path> [local path]`:
 //!   the client;
-//! - `fetch corridor`: the bridge, which corridor installs and starts on the remote.
+//! - `fetch serve`: the fetcher's remote side, left running on the remote machine.
 //!
-//! See this folder's README.md.
+//! Between them runs corridor's bridge, which corridor installs and starts on the remote. See this folder's
+//! README.md.
 
 #[cfg(unix)]
 mod client;
@@ -16,7 +17,8 @@ mod link;
 
 #[cfg(unix)]
 const USAGE: &str = "usage: fetch <--local | ssh destination> ls [folder]\n       \
-     fetch <--local | ssh destination> get <remote path> [local path]";
+     fetch <--local | ssh destination> get <remote path> [local path]\n       \
+     fetch serve";
 
 #[cfg(unix)]
 fn main() -> std::process::ExitCode {
@@ -25,9 +27,27 @@ fn main() -> std::process::ExitCode {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("fetch: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let (remote, rest) = match args.as_slice() {
-        ["corridor" | "--version", ..] => {
-            return corridor::bridge::run::<link::FetchLink, _>(files::Files::from_env());
+        ["serve"] => {
+            let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from);
+            println!("serving {}; Ctrl-C to stop", home.display());
+            return match runtime.block_on(files::serve(home)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("fetch serve: {error}");
+                    ExitCode::FAILURE
+                }
+            };
         }
         ["--local", rest @ ..] => (client::Remote::Local, rest),
         [destination, rest @ ..] if !destination.starts_with('-') => (
@@ -60,16 +80,6 @@ fn main() -> std::process::ExitCode {
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(64);
-        }
-    };
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("fetch: {error}");
-            return ExitCode::FAILURE;
         }
     };
     match runtime.block_on(client::run(remote, command)) {

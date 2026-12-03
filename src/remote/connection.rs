@@ -1,5 +1,6 @@
-//! One connection, served: the HELLOs, then each stream the client opens, each in a task of its own, until the
-//! input ends. A writer task sends the frames, interactive before bulk.
+//! One connection at the endpoint, served: the HELLOs, then each stream the client opens, each in a task of its own,
+//! until the input ends. A writer task sends the frames, interactive before bulk. The bridge in between adds the
+//! preamble and its machine's details to the HELLO.
 
 use std::collections::HashMap;
 use std::io;
@@ -16,7 +17,7 @@ use super::sinks::{ByteSink, Ctx, EventSink, Out};
 use crate::wire::frame::{Frame, Kind};
 use crate::wire::io::{FrameReader, FrameWriter, ReadError};
 use crate::wire::messages::{
-    App, End, EndError, Hello, Host, Open, StreamKind, WIRE_VERSION, from_payload, to_payload,
+    App, End, EndError, Hello, Open, StreamKind, WIRE_VERSION, from_payload, to_payload,
 };
 use crate::wire::outbox::{Class, Outbox};
 use crate::wire::streams::{Acceptor, StreamId};
@@ -41,7 +42,7 @@ pub(crate) enum Failure {
     #[error("the client's HELLO didn't decode: {0}")]
     BadHello(serde_json::Error),
     #[error(
-        "the client speaks wire {wire} with {name} {version}; this bridge speaks wire {WIRE_VERSION} with {ours}"
+        "the client speaks wire {wire} with {name} {version}; this endpoint speaks wire {WIRE_VERSION} with {ours}"
     )]
     Mismatch {
         wire: u32,
@@ -59,7 +60,6 @@ pub(crate) enum Failure {
 pub(crate) async fn serve<P, H, R, W>(
     handler: Arc<H>,
     app: App,
-    host: Host,
     input: R,
     output: W,
 ) -> Result<(), Failure>
@@ -70,11 +70,12 @@ where
     W: AsyncWrite + Unpin + Send + 'static,
 {
     let mut writer = FrameWriter::new(output);
-    writer.queue_preamble();
     let hello = Hello {
         corridor: WIRE_VERSION,
         app: app.clone(),
-        host: Some(host),
+        endpoint: None,
+        host: None,
+        error: None,
     };
     writer.queue(
         &Frame::new(

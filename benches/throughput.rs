@@ -2,8 +2,8 @@
 //! baseline, for criterion's statistics and its comparison with the last run: `cargo bench --bench throughput`. The
 //! share the ADR gates on comes from `benches/kpis.rs`, which measures both sides in the same run.
 //!
-//! This binary is also the bridge it measures: started as `<binary> corridor`, it serves the scenario suite's
-//! protocol.
+//! This binary is also the bridge it measures and the endpoint behind it (`<binary> corridor`, and
+//! `<binary> endpoint <socket>` serving the scenario suite's protocol).
 
 #[cfg(unix)]
 #[allow(
@@ -31,8 +31,8 @@ use std::process::ExitCode;
 
 #[cfg(unix)]
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("corridor") {
-        return corridor::bridge::run::<protocol::Notes, _>(protocol::Handler::default());
+    if let Some(code) = fixture::as_remote() {
+        return code;
     }
     let mut criterion = criterion::Criterion::default()
         .sample_size(10)

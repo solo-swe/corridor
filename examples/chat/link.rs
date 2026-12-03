@@ -1,7 +1,8 @@
-//! What the client and the bridge say to each other, and where the two sides meet on the remote.
+//! What the client and the chat's remote side say to each other, and where the remote side listens.
 
 use std::path::{Path, PathBuf};
 
+use corridor::Endpoint;
 use serde::{Deserialize, Serialize};
 
 /// The chat's protocol.
@@ -10,7 +11,7 @@ pub struct ChatLink;
 impl corridor::Protocol for ChatLink {
     const NAME: &'static str = "chat";
     const VERSION: u32 = 1;
-    const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
+    const ENDPOINT: Endpoint = Endpoint::unix("~/.local/share/chat/chat.sock");
     type Call = Call;
     /// The other side's ACK.
     type Reply = ();
@@ -29,7 +30,7 @@ pub enum Call {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Listen;
 
-/// The Unix socket `chat serve` listens on, in the app's folder under `home`.
+/// The Unix socket `chat serve` listens on under `home`: the endpoint's path.
 pub fn socket(home: &Path) -> PathBuf {
     home.join(".local/share/chat/chat.sock")
 }

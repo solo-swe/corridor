@@ -6,8 +6,8 @@ use tokio::io::{AsyncWriteExt, DuplexStream, duplex};
 use tokio::task::JoinHandle;
 
 use super::*;
-use crate::bridge::testing::{CallsOnly, Handler, Notes};
-use crate::names::{AppName, Version};
+use crate::names::AppName;
+use crate::remote::testing::{CallsOnly, Handler, Notes};
 use crate::wire::flow::WINDOW;
 use crate::wire::streams::MAX_OPEN;
 
@@ -15,17 +15,6 @@ fn app(name: &str, version: u32) -> App {
     App {
         name: AppName::new(name).unwrap(),
         version,
-    }
-}
-
-fn host() -> Host {
-    Host {
-        version: Version::new("1.4.0").unwrap(),
-        os: "linux".into(),
-        cpu: "aarch64".into(),
-        hostname: "build-box".into(),
-        user: "me".into(),
-        home: "/home/me".into(),
     }
 }
 
@@ -47,7 +36,6 @@ impl Client {
         let served = tokio::spawn(serve::<Notes, H, _, _>(
             Arc::new(handler),
             app("notes", 3),
-            host(),
             host_in,
             host_out,
         ));
@@ -58,20 +46,19 @@ impl Client {
         }
     }
 
-    /// Starts, reads the bridge's greeting and sends the client's HELLO.
+    /// Starts, reads the endpoint's greeting and sends the client's HELLO, as the bridge passes it on.
     async fn connect<H: Handle<Notes>>(handler: H) -> Self {
         let mut client = Self::start(handler);
         client.greeting().await;
         client.queue(
             Kind::Hello,
             0,
-            &json!({"corridor": 1, "app": {"name": "notes", "version": 3}}),
+            &json!({"corridor": 2, "app": {"name": "notes", "version": 3}, "endpoint": {"unix": "~/notes.sock"}}),
         );
         client
     }
 
     async fn greeting(&mut self) -> Hello {
-        self.reader.read_preamble().await.unwrap();
         let frame = self.next().await.unwrap();
         assert_eq!(frame.kind(), Kind::Hello);
         from_payload(frame.payload()).unwrap()
@@ -150,15 +137,17 @@ async fn started_eventually(handler: &Handler, expected: usize) {
 }
 
 #[tokio::test]
-async fn the_host_greets_first_with_the_preamble_and_its_hello() {
+async fn the_endpoint_greets_first_with_its_hello_and_no_preamble() {
     let mut client = Client::start(Handler::default());
     let hello = client.greeting().await;
     assert_eq!(
         hello,
         Hello {
-            corridor: 1,
+            corridor: 2,
             app: app("notes", 3),
-            host: Some(host())
+            endpoint: None,
+            host: None,
+            error: None,
         }
     );
     assert!(client.close().await.is_ok());
@@ -465,9 +454,9 @@ async fn fails_with(hello: Option<&Value>, then: Option<Frame>) -> Failure {
 #[tokio::test]
 async fn a_client_of_another_wire_protocol_or_version_is_refused() {
     for hello in [
-        json!({"corridor": 2, "app": {"name": "notes", "version": 3}}),
-        json!({"corridor": 1, "app": {"name": "todo", "version": 3}}),
-        json!({"corridor": 1, "app": {"name": "notes", "version": 4}}),
+        json!({"corridor": 1, "app": {"name": "notes", "version": 3}}),
+        json!({"corridor": 2, "app": {"name": "todo", "version": 3}}),
+        json!({"corridor": 2, "app": {"name": "notes", "version": 4}}),
     ] {
         let failure = fails_with(Some(&hello), None).await;
         assert!(
@@ -485,14 +474,14 @@ async fn a_first_frame_that_isnt_a_good_hello_is_refused() {
         Failure::NoHello(Kind::Open)
     ));
     assert!(matches!(
-        fails_with(Some(&json!({"corridor": 1})), None).await,
+        fails_with(Some(&json!({"corridor": 2})), None).await,
         Failure::BadHello(_)
     ));
 }
 
 #[tokio::test]
 async fn a_second_hello_is_refused() {
-    let hello = json!({"corridor": 1, "app": {"name": "notes", "version": 3}});
+    let hello = json!({"corridor": 2, "app": {"name": "notes", "version": 3}});
     let again = Frame::new(
         Kind::Hello,
         StreamId::CONNECTION,
@@ -509,7 +498,7 @@ async fn a_second_hello_is_refused() {
 async fn a_malformed_frame_is_refused() {
     let (mut client_out, host_in) = duplex(1024);
     let (host_out, _client_in) = duplex(1 << 20);
-    let hello = json!({"corridor": 1, "app": {"name": "notes", "version": 3}});
+    let hello = json!({"corridor": 2, "app": {"name": "notes", "version": 3}});
     let mut bytes = Vec::new();
     Frame::new(
         Kind::Hello,
@@ -524,7 +513,6 @@ async fn a_malformed_frame_is_refused() {
     let served = serve::<Notes, Handler, _, _>(
         Arc::new(Handler::default()),
         app("notes", 3),
-        host(),
         host_in,
         host_out,
     );

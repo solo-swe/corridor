@@ -2,8 +2,8 @@
 //! has: `cargo bench --bench kpis`. With `-- --check`, it also fails when a result CI gates on misses its target. The
 //! results go to `target/kpis.json` as well.
 //!
-//! This binary is also the bridge it measures: started as `<binary> corridor`, it serves the scenario suite's
-//! protocol, through the scenario suite's fixtures.
+//! This binary is also the bridge it measures and the endpoint behind it (`<binary> corridor`, and
+//! `<binary> endpoint <socket>` serving the scenario suite's protocol), through the scenario suite's fixtures.
 
 #[cfg(unix)]
 #[path = "support/echo.rs"]
@@ -43,8 +43,8 @@ static HEAP: Cap<System> = Cap::new(System, usize::MAX);
 
 #[cfg(unix)]
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("corridor") {
-        return corridor::bridge::run::<protocol::Notes, _>(protocol::Handler::default());
+    if let Some(code) = fixture::as_remote() {
+        return code;
     }
     let check = std::env::args().any(|arg| arg == "--check");
     let runtime = tokio::runtime::Builder::new_current_thread()

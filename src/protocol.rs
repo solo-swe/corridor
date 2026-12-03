@@ -1,10 +1,12 @@
-//! The protocol: the one type an app's client and bridge share (the design's §3.1).
+//! The protocol: the one type an app's client and remote side share (the design's §3.1).
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// What an app exchanges with its remote side. An app implements it once, on a type in a crate that both its client
-/// and its bridge depend on, so both sides of one release agree.
+use crate::Endpoint;
+
+/// What an app exchanges with its remote side, and where that side listens. An app implements it once, on a type in a
+/// crate that both its client and its remote side depend on, so both agree.
 ///
 /// ```
 /// use serde::{Deserialize, Serialize};
@@ -14,7 +16,7 @@ use serde::de::DeserializeOwned;
 /// impl corridor::Protocol for NotesLink {
 ///     const NAME: &'static str = "notes";
 ///     const VERSION: u32 = 1;
-///     const RELEASE: &'static str = "1.4.0";
+///     const ENDPOINT: corridor::Endpoint = corridor::Endpoint::unix("~/.local/share/notes/notes.sock");
 ///     type Call = Call;
 ///     type Reply = Reply;
 ///     type Subscribe = Watch;
@@ -31,15 +33,14 @@ use serde::de::DeserializeOwned;
 /// pub enum Change { NoteChanged { id: String } }
 /// ```
 pub trait Protocol: Send + Sync + 'static {
-    /// Names the bridge, its file and its folder on the remote, and is checked in the HELLO. It must match
+    /// The app's name, checked in the HELLO, and naming corridor's known-hosts file for it. It must match
     /// `^[a-z0-9][a-z0-9.-]{0,63}$`.
     const NAME: &'static str;
-    /// The app's own protocol version, checked in the HELLO: a client and a bridge with different versions
+    /// The app's own protocol version, checked in the HELLO: a client and a remote side with different versions
     /// don't talk.
     const VERSION: u32;
-    /// The app's release, which the bridge's file name carries (`<NAME>-<RELEASE>`) and which the client
-    /// starts. Usually `env!("CARGO_PKG_VERSION")` of the shared crate. It must match `^[a-z0-9][a-z0-9.-]{0,63}$`.
-    const RELEASE: &'static str;
+    /// Where corridor's bridge reaches the app's remote side on the remote machine.
+    const ENDPOINT: Endpoint;
 
     /// A request with one answer; also the request of a bytes stream.
     type Call: Serialize + DeserializeOwned + Send + 'static;

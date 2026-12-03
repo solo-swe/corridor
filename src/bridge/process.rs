@@ -1,46 +1,42 @@
-//! The bridge as a process: its arguments, its standard output kept for the wire, what it says about its
-//! machine, and its exit codes (the design's §6.4).
+//! The bridge as a process: its arguments, its standard output kept for the wire, what it says about its machine,
+//! how it reaches the endpoint, and its exit codes (the design's §6.4).
 
 use std::env;
 use std::ffi::OsString;
 use std::io;
-use std::sync::Arc;
+use std::path::PathBuf;
 
 use tokio::io::AsyncWrite;
 
-use super::{Handle, prune, serve};
-use crate::Protocol;
-use crate::names::{AppName, Version};
-use crate::wire::messages::{App, Host};
+use super::relay::{self, Failure};
+use super::{VERSION, prune};
+use crate::endpoint::EndpointSpec;
+use crate::names::Version;
+use crate::wire::messages::Host;
 
 /// Bad usage.
 pub(crate) const USAGE: u8 = 64;
+/// The endpoint couldn't be reached; the client was told why.
+pub(crate) const UNAVAILABLE: u8 = 69;
 /// A protocol failure.
 pub(crate) const PROTOCOL: u8 = 70;
 
 /// The program's exit code for `args` (without the program's name).
-pub(crate) fn main_with<P: Protocol, H: Handle<P>>(args: &[OsString], handler: H) -> u8 {
-    let (name, release) = match (AppName::new(P::NAME), Version::new(P::RELEASE)) {
-        (Ok(name), Ok(release)) => (name, release),
-        (Err(error), _) | (_, Err(error)) => {
-            eprintln!("corridor: the protocol's {error}");
-            return PROTOCOL;
-        }
-    };
+pub(crate) fn main_with(args: &[OsString]) -> u8 {
     match args {
-        [mode] if mode == "corridor" => serve_stdio::<P, H>(handler, name, release),
+        [mode] if mode == "corridor" => serve_stdio(),
         [flag] if flag == "--version" => {
-            println!("{release}");
+            println!("{VERSION}");
             0
         }
         _ => {
-            eprintln!("usage: {name}-{release} corridor | --version");
+            eprintln!("usage: corridor-bridge corridor | --version");
             USAGE
         }
     }
 }
 
-fn serve_stdio<P: Protocol, H: Handle<P>>(handler: H, name: AppName, release: Version) -> u8 {
+fn serve_stdio() -> u8 {
     let output = match take_stdout() {
         Ok(output) => output,
         Err(error) => {
@@ -48,8 +44,8 @@ fn serve_stdio<P: Protocol, H: Handle<P>>(handler: H, name: AppName, release: Ve
             return PROTOCOL;
         }
     };
-    let install_dir = prune::install_dir(&name, env::var_os("XDG_DATA_HOME"), env::var_os("HOME"));
-    match env::current_exe().and_then(|exe| prune::at_start(&name, &exe, install_dir.as_deref())) {
+    let install_dir = prune::install_dir(env::var_os("XDG_DATA_HOME"), env::var_os("HOME"));
+    match env::current_exe().and_then(|exe| prune::at_start(&exe, install_dir.as_deref())) {
         Ok(removed) if !removed.is_empty() => {
             tracing::debug!(count = removed.len(), "old versions deleted");
         }
@@ -66,25 +62,59 @@ fn serve_stdio<P: Protocol, H: Handle<P>>(handler: H, name: AppName, release: Ve
             return PROTOCOL;
         }
     };
-    let app = App {
-        name,
-        version: P::VERSION,
-    };
-    let served = runtime.block_on(serve::serve::<P, H, _, _>(
-        Arc::new(handler),
-        app,
-        host_info(release),
+    let home = env::var_os("HOME").map(PathBuf::from);
+    let relayed = runtime.block_on(relay::relay(
         tokio::io::stdin(),
         output,
+        host_info(),
+        |endpoint| connect(endpoint, home),
     ));
     runtime.shutdown_background();
-    match served {
+    exit_code(relayed)
+}
+
+fn exit_code(relayed: Result<(), Failure>) -> u8 {
+    match relayed {
         Ok(()) => 0,
         Err(failure) => {
             eprintln!("corridor: {failure}");
-            PROTOCOL
+            match failure {
+                Failure::Unavailable(_) => UNAVAILABLE,
+                _ => PROTOCOL,
+            }
         }
     }
+}
+
+/// Reaches the endpoint, `~/` being `home`.
+#[cfg(unix)]
+async fn connect(
+    endpoint: EndpointSpec,
+    home: Option<PathBuf>,
+) -> io::Result<tokio::net::UnixStream> {
+    match endpoint {
+        EndpointSpec::Unix(path) => {
+            let path = path
+                .resolve(home.as_deref())
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder for ~/"))?;
+            let stream = tokio::net::UnixStream::connect(path).await?;
+            crate::endpoint::widen_buffers(&stream);
+            Ok(stream)
+        }
+    }
+}
+
+/// Windows remotes aren't supported yet (the design's §3.4).
+#[cfg(not(unix))]
+async fn connect(
+    endpoint: EndpointSpec,
+    home: Option<PathBuf>,
+) -> io::Result<tokio::io::DuplexStream> {
+    let _ = (endpoint, home);
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "this bridge reaches Unix sockets only on Unix",
+    ))
 }
 
 /// Keeps a private copy of standard output for the wire and points fd 1 at `/dev/null`, so nothing else the process
@@ -108,9 +138,9 @@ fn take_stdout() -> io::Result<Box<dyn AsyncWrite + Send + Unpin>> {
 }
 
 /// What the HELLO says about this machine.
-fn host_info(release: Version) -> Host {
+fn host_info() -> Host {
     Host {
-        version: release,
+        version: Version::new(VERSION).expect("corridor's version matches the name pattern"),
         os: env::consts::OS.to_owned(),
         cpu: env::consts::ARCH.to_owned(),
         hostname: hostname(),

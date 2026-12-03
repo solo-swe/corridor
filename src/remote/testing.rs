@@ -1,4 +1,4 @@
-//! A test protocol and its handler, for the bridge half's tests.
+//! A test protocol and its handler, for the remote side's and the client's tests.
 
 use std::io::Write;
 use std::sync::Arc;
@@ -15,7 +15,7 @@ pub(crate) struct Notes;
 impl Protocol for Notes {
     const NAME: &'static str = "notes";
     const VERSION: u32 = 3;
-    const RELEASE: &'static str = "1.4.0";
+    const ENDPOINT: crate::Endpoint = crate::Endpoint::unix("~/notes.sock");
     type Call = Call;
     type Reply = String;
     type Subscribe = Watch;
@@ -30,8 +30,6 @@ pub(crate) enum Call {
     Print,
     Hang,
     Bytes(usize),
-    /// Ends the bridge's process, as a crash would. Only for a bridge in a process of its own.
-    Exit,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -77,7 +75,6 @@ impl Handle<Notes> for Handler {
                 Ok(String::new())
             }
             Call::Bytes(_) => Err(RemoteError::new("not_a_call", "ask for bytes")),
-            Call::Exit => std::process::exit(9),
         }
     }
 

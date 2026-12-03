@@ -43,7 +43,7 @@ pub enum State {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HostInfo {
-    /// The bridge's release.
+    /// The version of corridor the bridge was built from.
     pub release: String,
     /// Its operating system, as Rust names it (`linux`, `macos`).
     pub os: String,

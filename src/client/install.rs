@@ -10,7 +10,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
 use super::{Error, State, start};
-use crate::names::{AppName, Version};
+use crate::names::Version;
 use crate::transport::Transport;
 
 /// The most of a command's output or errors kept.
@@ -35,16 +35,17 @@ pub(super) enum Source {
 }
 
 impl Bridge {
-    /// The app's builds, in its own bundle: one file per remote platform in `dir`, named for its Rust target:
-    /// `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, or
-    /// `universal-apple-darwin` for both Macs. A remote without its build is [`Error::UnsupportedPlatform`].
+    /// Builds of corridor's bridge (the `corridor-bridge` program of this corridor version), one file per remote
+    /// platform in `dir`, named for its Rust target: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
+    /// `aarch64-apple-darwin`, `x86_64-apple-darwin`, or `universal-apple-darwin` for both Macs. A remote without its
+    /// build is [`Error::UnsupportedPlatform`]. (Until corridor installs its own builds.)
     pub fn bundled(dir: impl Into<PathBuf>) -> Self {
         Self(Source::Bundled(dir.into()))
     }
 
-    /// A bridge already on the remote (from a package manager, say), started as `<command> corridor`. Nothing
-    /// is installed; its HELLO says whether it speaks the client's protocol. `command` is a path or a program on the
-    /// remote's `PATH`: letters, digits, `_`, `.`, `/` and `-`, optionally after `~/`.
+    /// corridor's bridge already on the remote (from a package manager, say), started as `<command> corridor`.
+    /// Nothing is installed; its HELLO says whether it speaks the client's wire. `command` is a path or a program on
+    /// the remote's `PATH`: letters, digits, `_`, `.`, `/` and `-`, optionally after `~/`.
     pub fn existing(command: impl Into<String>) -> Self {
         Self(Source::Existing(command.into()))
     }
@@ -75,11 +76,10 @@ pub(super) enum Installed {
 pub(super) async fn install<T: Transport>(
     transport: &T,
     dir: &Path,
-    name: &AppName,
-    release: &Version,
+    version: &Version,
     state: &watch::Sender<State>,
 ) -> Installed {
-    match try_install(transport, dir, name, release, state).await {
+    match try_install(transport, dir, version, state).await {
         Ok(()) => Installed::Done,
         Err(Step::Lost(error)) => {
             tracing::warn!(%error, "the install was cut off");
@@ -104,8 +104,7 @@ fn failed(reason: impl Into<String>) -> Step {
 async fn try_install<T: Transport>(
     transport: &T,
     dir: &Path,
-    name: &AppName,
-    release: &Version,
+    version: &Version,
     state: &watch::Sender<State>,
 ) -> Result<(), Step> {
     let uname = run(transport, "uname -sm", &[], |_| {}).await?;
@@ -124,14 +123,9 @@ async fn try_install<T: Transport>(
     let total = program.len() as u64;
     tracing::info!(build = %build.display(), total, "installing the bridge");
     state.send_replace(State::Installing { sent: 0, total });
-    let upload = run(
-        transport,
-        &upload_command(name, release),
-        &program,
-        |sent| {
-            state.send_replace(State::Installing { sent, total });
-        },
-    )
+    let upload = run(transport, &upload_command(version), &program, |sent| {
+        state.send_replace(State::Installing { sent, total });
+    })
     .await?;
     if upload.code != Some(0) {
         return Err(failed(format!(
@@ -139,12 +133,12 @@ async fn try_install<T: Transport>(
             upload.errors_text()
         )));
     }
-    let check = run(transport, &check_command(name, release, &sum), &[], |_| {}).await?;
+    let check = run(transport, &check_command(version, &sum), &[], |_| {}).await?;
     match check.code {
         Some(0) => Ok(()),
         Some(BAD_SUM) => Err(failed("the uploaded bridge's checksum didn't match")),
         Some(DOESNT_RUN) => Err(failed(format!(
-            "the uploaded bridge didn't run on the remote as release {release} (a build for another platform?)"
+            "the uploaded bridge didn't run on the remote as version {version} (a build for another platform?)"
         ))),
         Some(NO_SHA256) => Err(failed("the remote has neither sha256sum nor shasum")),
         _ => Err(failed(format!(
@@ -182,28 +176,28 @@ fn targets(os: &str, arch: &str) -> &'static [&'static str] {
     }
 }
 
-/// Receives the build on stdin into `<name>-<release>.part` in the install folder, made 0700 by the umask.
-fn upload_command(name: &AppName, release: &Version) -> String {
+/// Receives the build on stdin into `bridge-<version>.part` in the install folder, made 0700 by the umask.
+fn upload_command(version: &Version) -> String {
     format!(
-        "umask 077; {}; mkdir -p \"$d\" && cat > \"$d/{name}-{release}.part\"",
-        start::folder(name)
+        "umask 077; {}; mkdir -p \"$d\" && cat > \"$d/bridge-{version}.part\"",
+        start::folder()
     )
 }
 
-/// Checks the `.part` file's SHA-256 against `sum`, runs it once with `--version` expecting `release`, and renames
+/// Checks the `.part` file's SHA-256 against `sum`, runs it once with `--version` expecting `version`, and renames
 /// it into place. A `.part` that fails a check is deleted.
-fn check_command(name: &AppName, release: &Version, sum: &str) -> String {
+fn check_command(version: &Version, sum: &str) -> String {
     debug_assert!(sum.bytes().all(|b| b.is_ascii_hexdigit()));
     format!(
-        "umask 077; {folder}; p=$d/{name}-{release}; \
+        "umask 077; {folder}; p=$d/bridge-{version}; \
          if command -v sha256sum >/dev/null 2>&1; then s=$(sha256sum \"$p.part\"); \
          elif command -v shasum >/dev/null 2>&1; then s=$(shasum -a 256 \"$p.part\"); \
          else rm -f \"$p.part\"; exit {NO_SHA256}; fi; \
          [ \"${{s%% *}}\" = {sum} ] || {{ rm -f \"$p.part\"; exit {BAD_SUM}; }}; \
-         chmod 700 \"$p.part\" && [ \"$(\"$p.part\" --version 2>/dev/null)\" = {release} ] \
+         chmod 700 \"$p.part\" && [ \"$(\"$p.part\" --version 2>/dev/null)\" = {version} ] \
          || {{ rm -f \"$p.part\"; exit {DOESNT_RUN}; }}; \
          mv -f \"$p.part\" \"$p\"",
-        folder = start::folder(name)
+        folder = start::folder()
     )
 }
 

@@ -1,36 +1,51 @@
-//! The client and the real bridge together, over [`Local`]: the bridge is this test binary, run again
-//! as the process tests' `bridge`, installed where the start command looks for it.
+//! The client, corridor's real bridge and an endpoint together, over [`Local`]: the bridge is this test binary, run
+//! again as the process tests' `bridge`, installed where the start command looks for it; the endpoint is served in
+//! this process, at the test protocol's `~/notes.sock`.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 use super::*;
-use crate::testing::TempDir;
+use crate::bridge::VERSION;
+use crate::testing::{TempDir, bridge_command, serve_endpoint};
 
-/// The test bridge: a script that runs this test binary as the process tests' `bridge`. It answers
-/// `--version` itself, since the test harness prints its own lines.
-fn host_script() -> String {
-    let exe = std::env::current_exe().unwrap();
-    let exe = exe.to_str().unwrap();
-    assert!(!exe.contains('\''), "the test binary's path has a quote");
+/// The test bridge: a script that notes its process ID in `bridge.pid` beside the home's endpoint and runs this test
+/// binary as the bridge. It answers `--version` itself, since the test harness prints its own lines.
+fn bridge_script() -> String {
     format!(
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.4.0; exit 0; fi\n\
-         CORRIDOR_TEST_HOST=\"$1\" exec '{exe}' bridge::process::tests::bridge --exact --ignored --nocapture --test-threads=1\n"
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo {VERSION}; exit 0; fi\n\
+         echo $$ > \"$HOME/bridge.pid\"\n{}\n",
+        bridge_command("corridor")
     )
 }
 
-fn write_program(path: &std::path::Path) {
-    fs::write(path, host_script()).unwrap();
+fn write_program(path: &Path) {
+    fs::write(path, bridge_script()).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// Where the start command looks for the bridge in `home`.
+fn installed(home: &Path) -> std::path::PathBuf {
+    home.join(format!(".local/share/corridor/bridge-{VERSION}"))
 }
 
 /// A home folder with the test bridge installed in it.
 pub(super) fn home_with_bridge() -> TempDir {
     let home = TempDir::new("client");
-    let folder = home.path().join(".local/share/notes/corridor");
-    fs::create_dir_all(&folder).unwrap();
-    write_program(&folder.join("notes-1.4.0"));
+    fs::create_dir_all(installed(home.path()).parent().unwrap()).unwrap();
+    write_program(&installed(home.path()));
     home
+}
+
+/// Ends the bridge's process, as a crash would.
+fn kill_bridge(home: &Path) {
+    let pid = fs::read_to_string(home.join("bridge.pid")).unwrap();
+    let killed = std::process::Command::new("kill")
+        .args(["-9", pid.trim()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
 }
 
 /// A folder of builds holding the test bridge for every platform the tests may run on.
@@ -41,7 +56,7 @@ fn builds() -> TempDir {
         "aarch64-unknown-linux-musl",
         "universal-apple-darwin",
     ] {
-        fs::write(dir.path().join(target), host_script()).unwrap();
+        fs::write(dir.path().join(target), bridge_script()).unwrap();
     }
     dir
 }
@@ -55,8 +70,9 @@ fn connect_with_program(home: &TempDir, program: Bridge) -> Client<Notes> {
 }
 
 #[tokio::test]
-async fn a_missing_bridge_is_installed_from_the_apps_builds_and_connected() {
+async fn a_missing_bridge_is_installed_from_the_builds_and_connected() {
     let home = TempDir::new("client");
+    serve_endpoint(home.path());
     let builds = builds();
     let client = connect_with_program(&home, Bridge::bundled(builds.path()));
     assert_eq!(
@@ -65,8 +81,10 @@ async fn a_missing_bridge_is_installed_from_the_apps_builds_and_connected() {
         "a call made at once waits through the install"
     );
     assert!(matches!(*client.state().borrow(), State::Connected(_)));
-    let installed = home.path().join(".local/share/notes/corridor/notes-1.4.0");
-    assert_eq!(fs::read_to_string(installed).unwrap(), host_script());
+    assert_eq!(
+        fs::read_to_string(installed(home.path())).unwrap(),
+        bridge_script()
+    );
     client.close().await;
 }
 
@@ -85,8 +103,9 @@ async fn a_remote_without_a_build_for_it_is_unsupported() {
 #[tokio::test]
 async fn an_existing_bridge_is_started_where_it_is_and_nothing_is_installed() {
     let home = TempDir::new("client");
+    serve_endpoint(home.path());
     let elsewhere = TempDir::new("existing");
-    let program = elsewhere.path().join("notes-host");
+    let program = elsewhere.path().join("corridor-bridge");
     write_program(&program);
     let client = connect_with_program(&home, Bridge::existing(program.to_str().unwrap()));
     assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
@@ -143,8 +162,9 @@ pub(super) async fn wait_for<P: Protocol>(
 }
 
 #[tokio::test]
-async fn calls_subscriptions_and_bytes_reach_the_bridge_and_back() {
+async fn calls_subscriptions_and_bytes_reach_the_endpoint_and_back() {
     let home = home_with_bridge();
+    serve_endpoint(home.path());
     let client = connect::<Notes>(&home);
     assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
     let State::Connected(host) = wait_for(&client, |s| matches!(s, State::Connected(_))).await
@@ -153,7 +173,7 @@ async fn calls_subscriptions_and_bytes_reach_the_bridge_and_back() {
     };
     assert_eq!(
         (host.release.as_str(), host.home.as_str()),
-        ("1.4.0", home.path().to_str().unwrap())
+        (VERSION, home.path().to_str().unwrap())
     );
 
     let error = client.call(Call::Fail).await.unwrap_err();
@@ -194,6 +214,7 @@ async fn calls_subscriptions_and_bytes_reach_the_bridge_and_back() {
 #[tokio::test]
 async fn a_bridge_that_dies_loses_its_calls_and_resubscribes() {
     let home = home_with_bridge();
+    serve_endpoint(home.path());
     let client = connect::<Notes>(&home);
     let mut changes = client.subscribe(Watch::Forever).unwrap();
     assert_eq!(changes.next().await, Some(Ok(Update::Event(0))));
@@ -204,7 +225,7 @@ async fn a_bridge_that_dies_loses_its_calls_and_resubscribes() {
             .await
             .is_err()
     );
-    assert_eq!(client.call(Call::Exit).await, Err(Error::LinkLost));
+    kill_bridge(home.path());
     assert_eq!(hanging.await, Err(Error::LinkLost));
     assert_eq!(changes.next().await, Some(Ok(Update::Resubscribed)));
     assert_eq!(changes.next().await, Some(Ok(Update::Event(0))));
@@ -215,13 +236,30 @@ async fn a_bridge_that_dies_loses_its_calls_and_resubscribes() {
     );
 }
 
-/// The test protocol at a later `VERSION`, which the installed bridge doesn't speak.
+#[tokio::test]
+async fn an_endpoint_nobody_listens_at_fails_calls_as_retryable_until_it_listens() {
+    let home = home_with_bridge();
+    let client = connect::<Notes>(&home);
+    let error = client.call(Call::Echo("hi".into())).await.unwrap_err();
+    assert!(
+        matches!(&error, Error::EndpointUnavailable { reason } if reason.contains("~/notes.sock")),
+        "{error:?}"
+    );
+    assert!(error.is_retryable());
+    wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await;
+
+    serve_endpoint(home.path());
+    wait_for(&client, |s| matches!(s, State::Connected(_))).await;
+    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
+}
+
+/// The test protocol at a later `VERSION`, which the endpoint doesn't speak.
 struct NotesV4;
 
 impl Protocol for NotesV4 {
     const NAME: &'static str = "notes";
     const VERSION: u32 = 4;
-    const RELEASE: &'static str = "1.4.0";
+    const ENDPOINT: crate::Endpoint = crate::Endpoint::unix("~/notes.sock");
     type Call = Call;
     type Reply = String;
     type Subscribe = Watch;
@@ -229,14 +267,15 @@ impl Protocol for NotesV4 {
 }
 
 #[tokio::test]
-async fn a_bridge_of_another_version_is_a_protocol_mismatch() {
+async fn an_endpoint_of_another_version_is_a_protocol_mismatch() {
     let home = home_with_bridge();
+    serve_endpoint(home.path());
     let client = connect::<NotesV4>(&home);
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
     assert_eq!(
         failed,
         State::Failed(Error::mismatch(
-            "the bridge speaks wire 1 with notes 3; this client speaks wire 1 with notes 4"
+            "the endpoint speaks notes 3; this client speaks notes 4"
         ))
     );
 }

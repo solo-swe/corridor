@@ -136,8 +136,7 @@ async fn memory(transport: Transport, report: &mut Report) {
     calls(&client, WARM_UP, small).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     let idle = crate::HEAP.allocated().saturating_sub(before);
-    let pid = client.call(Call::Pid).await.unwrap();
-    let resident = resident_kib(&pid);
+    let resident = resident_kib(&fixture.bridge_pid());
 
     let before = crate::HEAP.allocated();
     let open: Vec<_> = (0..STREAMS)
@@ -219,8 +218,8 @@ async fn subscriptions(transport: Transport, report: &mut Report, cold_baseline:
     for _ in 0..RECONNECTS {
         let mut events = client.subscribe(Watch::Forever).unwrap();
         assert_eq!(events.next().await, Some(Ok(Update::Event(0))));
-        // The bridge exits, so the call fails and the link is lost.
-        let _ = client.call(Call::Exit).await;
+        // The bridge dies, so the link is lost.
+        fixture.kill_bridge();
         wait_for(&client, |state| matches!(state, State::Reconnecting { .. })).await;
         // From the retry, so the backoff's wait is outside it, to the first event after it: `Resubscribed` comes as
         // soon as the subscription is queued again, before the bridge has it.

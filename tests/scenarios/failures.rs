@@ -1,4 +1,4 @@
-//! Failures: the handler's, the bridge's, the protocol's, and the app's own cancels.
+//! Failures: the handler's, the bridge's, the endpoint's, the protocol's, and the app's own cancels.
 
 use std::time::Duration;
 
@@ -32,7 +32,7 @@ pub async fn a_bridge_killed_mid_call_and_mid_subscription(transport: Transport)
             .is_err()
     );
 
-    assert_eq!(client.call(Call::Exit).await, Err(Error::LinkLost));
+    fixture.kill_bridge();
     assert_eq!(hanging.await, Err(Error::LinkLost));
     assert_eq!(events.next().await, Some(Ok(Update::Resubscribed)));
     assert_eq!(events.next().await, Some(Ok(Update::Event(0))));
@@ -57,7 +57,7 @@ pub async fn a_version_mismatch(transport: Transport) {
 }
 
 pub async fn a_name_mismatch(transport: Transport) {
-    let fixture = Fixture::new(transport, Remote::InstalledAs("jots"));
+    let fixture = Fixture::new(transport, Remote::Installed);
     let client = fixture.client::<Jots>();
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
     assert!(
@@ -74,6 +74,22 @@ pub async fn a_missing_bridge(transport: Transport) {
         matches!(failed, State::Failed(Error::InstallFailed { .. })),
         "{failed:?}"
     );
+}
+
+pub async fn an_endpoint_that_isnt_listening_yet(transport: Transport) {
+    let fixture = Fixture::new(transport, Remote::NoEndpoint);
+    let client = fixture.client::<Notes>();
+    let error = client.call(Call::Echo("hi".into())).await.unwrap_err();
+    assert!(
+        matches!(error, Error::EndpointUnavailable { .. }),
+        "{error:?}"
+    );
+    assert!(error.is_retryable());
+    wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await;
+    fixture.serve();
+    client.retry();
+    wait_for(&client, |s| matches!(s, State::Connected(_))).await;
+    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
 }
 
 pub async fn the_preamble_behind_a_banner(transport: Transport) {
@@ -95,7 +111,8 @@ pub async fn the_preamble_lost_behind_too_much_noise(transport: Transport) {
 pub async fn a_call_canceled_by_dropping_it(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Installed);
     let client = fixture.client::<Notes>();
-    let pid = client.call(Call::Pid).await.unwrap();
+    client.call(Call::Echo("first".into())).await.unwrap();
+    let pid = fixture.bridge_pid();
     assert!(
         timeout(Duration::from_millis(200), client.call(Call::Hang))
             .await
@@ -105,9 +122,5 @@ pub async fn a_call_canceled_by_dropping_it(transport: Transport) {
         client.call(Call::Echo("still".into())).await,
         Ok("still".into())
     );
-    assert_eq!(
-        client.call(Call::Pid).await.unwrap(),
-        pid,
-        "the same connection"
-    );
+    assert_eq!(fixture.bridge_pid(), pid, "the same connection");
 }

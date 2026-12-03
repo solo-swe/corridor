@@ -1,14 +1,45 @@
-//! Fixtures: a remote with the suite's bridge, reached by one transport, giving clients connected to it. The
-//! bridge is this test binary, which serves when started as `<binary> corridor`.
+//! Fixtures: a remote with corridor's bridge and the suite's endpoint, reached by one transport, giving clients
+//! connected to it. Both are this test binary: started as `<binary> corridor` it is the bridge, and as
+//! `<binary> endpoint <socket>` the app's remote side serving the suite's protocol at the suite's `~/notes.sock`. The
+//! endpoint runs in a process of its own, so what the benchmarks measure of this one is the client's alone.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Child, ExitCode};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use corridor::{Client, Protocol, State, Target};
 use tokio::time::timeout;
+
+use crate::protocol::{Handler, Notes};
+
+/// What this binary does when started as the bridge or the endpoint, if it was; `None` when it runs as itself.
+pub fn as_remote() -> Option<ExitCode> {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("corridor" | "--version") => Some(corridor::__private::bridge_main()),
+        Some("endpoint") => Some(endpoint_main(&args.next().expect("the socket's path"))),
+        _ => None,
+    }
+}
+
+/// Serves the suite's protocol at `socket` until killed.
+fn endpoint_main(socket: &str) -> ExitCode {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let listener = tokio::net::UnixListener::bind(socket).unwrap();
+        corridor::remote::serve::<Notes, _>(listener, Handler::default())
+            .await
+            .unwrap();
+    });
+    ExitCode::SUCCESS
+}
 
 /// The transports a scenario runs over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,59 +64,97 @@ impl Transport {
 /// What the remote has when the scenario starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Remote {
-    /// The bridge, installed for `notes`.
+    /// The bridge, and the endpoint listening.
     Installed,
-    /// No bridge.
+    /// No bridge; the endpoint listening.
     Missing,
-    /// The bridge, printing this many bytes before it starts, as a login banner would.
+    /// The bridge, printing this many bytes before it starts, as a login banner would; the endpoint listening.
     Noisy(usize),
-    /// The bridge installed under another app's name.
-    InstalledAs(&'static str),
+    /// The bridge, and nothing listening at the endpoint.
+    NoEndpoint,
 }
 
 /// A remote reached over one transport.
 pub struct Fixture {
     transport: Transport,
     home: TempDir,
+    endpoints: Mutex<Vec<Child>>,
 }
 
 impl Fixture {
+    /// Sets the remote up.
     pub fn new(transport: Transport, remote: Remote) -> Self {
         let fixture = Self {
             transport,
             home: TempDir::new(),
+            endpoints: Mutex::new(Vec::new()),
         };
         match remote {
-            Remote::Installed => fixture.install("notes", ""),
-            Remote::Missing => {}
-            Remote::Noisy(bytes) => {
-                fixture.install(
-                    "notes",
-                    &format!("head -c {bytes} /dev/zero | tr '\\0' x\n"),
-                );
+            Remote::Installed => {
+                fixture.install("");
+                fixture.serve();
             }
-            Remote::InstalledAs(name) => fixture.install(name, ""),
+            Remote::Missing => fixture.serve(),
+            Remote::Noisy(bytes) => {
+                fixture.install(&format!("head -c {bytes} /dev/zero | tr '\\0' x\n"));
+                fixture.serve();
+            }
+            Remote::NoEndpoint => fixture.install(""),
         }
         fixture
     }
 
-    /// Installs the bridge for the app `name` at release 1.4.0, running `prelude` first.
-    pub fn install(&self, name: &str, prelude: &str) {
-        let folder = self
-            .home
-            .path()
-            .join(format!(".local/share/{name}/corridor"));
+    /// Installs the bridge where a client of this corridor version starts it, running `prelude` first. It notes its
+    /// process ID in `bridge.pid`.
+    pub fn install(&self, prelude: &str) {
+        let folder = self.home.path().join(".local/share/corridor");
         fs::create_dir_all(&folder).unwrap();
         let exe = std::env::current_exe().unwrap();
         let exe = exe.to_str().unwrap();
         assert!(!exe.contains('\''), "the test binary's path has a quote");
-        let program = folder.join(format!("{name}-1.4.0"));
+        let program = folder.join(format!("bridge-{}", corridor::__private::BRIDGE_VERSION));
         fs::write(
             &program,
-            format!("#!/bin/sh\n{prelude}exec '{exe}' \"$@\"\n"),
+            format!("#!/bin/sh\necho $$ > \"$HOME/bridge.pid\"\n{prelude}exec '{exe}' \"$@\"\n"),
         )
         .unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// Starts the endpoint, serving the suite's protocol, and returns once it listens. It runs until the fixture is
+    /// dropped.
+    pub fn serve(&self) {
+        let socket = self.home.path().join("notes.sock");
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("endpoint")
+            .arg(&socket)
+            .spawn()
+            .unwrap();
+        self.endpoints.lock().unwrap().push(child);
+        for _ in 0..500 {
+            if socket.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the endpoint didn't start listening");
+    }
+
+    /// The process ID of the bridge started last.
+    pub fn bridge_pid(&self) -> String {
+        fs::read_to_string(self.home.path().join("bridge.pid"))
+            .unwrap()
+            .trim()
+            .to_owned()
+    }
+
+    /// Ends the bridge started last, as a crash would.
+    pub fn kill_bridge(&self) {
+        let killed = std::process::Command::new("kill")
+            .args(["-9", &self.bridge_pid()])
+            .status()
+            .unwrap();
+        assert!(killed.success());
     }
 
     fn target(&self) -> Target {
@@ -113,6 +182,15 @@ impl Fixture {
                     .kill_on_drop(true);
                 command
             }
+        }
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        for mut endpoint in self.endpoints.lock().unwrap().drain(..) {
+            let _ = endpoint.kill();
+            let _ = endpoint.wait();
         }
     }
 }
