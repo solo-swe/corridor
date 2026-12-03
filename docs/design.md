@@ -60,7 +60,8 @@ connection, it connects to the endpoint, passes the HELLOs, and then copies byte
 - **Protocol:** the one type the client and the app's remote side share, implementing `corridor::Protocol`: the
   app's `NAME`, `VERSION` and `ENDPOINT`, and its request, reply and event types (§3.1).
 - **Endpoint:** where the app's remote side listens on the remote machine, named by the protocol: a Unix socket
-  (`Endpoint::unix`), and later a loopback TCP port, a command or a library (§3.4). It speaks corridor's wire.
+  (`Endpoint::unix`) or a TCP port on the loopback address (`Endpoint::tcp`), and later a command or a library
+  (§3.4). It speaks corridor's wire.
 - **Version** is the protocol's `VERSION`, which both sides check in the HELLO; the **wire version** is corridor's
   own, in the preamble and the HELLO (§5). The bridge's version is corridor's: a client starts the bridge of its own
   corridor version (§6.3).
@@ -225,6 +226,11 @@ flow control and the size limits. The handler sees typed requests, never bytes. 
 and decides who may reach the socket (§8): the bridge runs as the SSH user, so a socket only that user can open
 is enough.
 
+The listener is a `UnixListener`, or a `TcpListener` for an `Endpoint::tcp` (the sealed trait `remote::Listener`
+has both). `serve` refuses a TCP listener that isn't bound to a loopback address, before it accepts anything: the
+bridge connects to nothing else, and a port open to the network would let anyone reach the app's remote side.
+Unlike a Unix socket, a loopback port is open to every local user, so an app that can use a socket should.
+
 - **One handler, every connection and stream:** the handler is shared by every connection (one per client), and
   each stream runs in a task of its own, so a slow call doesn't hold up another. A
   stream the client cancels (`RESET`, or `END` on a subscription) drops the handler's future; `Ctx` says so too, for
@@ -251,9 +257,10 @@ connection is one process. For one connection it:
 
 The endpoint speaks the same wire as the SSH channel, without the preamble, so after the HELLOs the bridge looks at
 no frame: flow control, the limits, the streams and their errors stay end to end between the client and the
-app's remote side. Both ends of the endpoint's socket ask for 64 KiB send and receive buffers: big enough that
+app's remote side. Both ends of a Unix-socket endpoint ask for 64 KiB send and receive buffers: big enough that
 bulk data crosses in large pieces, small enough that a call's reply, which the endpoint sends ahead of queued bulk
-frames, waits behind little that is already in the socket.
+frames, waits behind little that is already in the socket. A TCP endpoint keeps TCP's own buffer tuning, and both
+ends set `TCP_NODELAY`, so a small frame goes at once rather than when a segment fills.
 
 | What goes wrong | What the bridge does | What the client sees |
 |---|---|---|
@@ -267,12 +274,12 @@ frames, waits behind little that is already in the socket.
 | Endpoint | Pattern | What the bridge does | What the app's remote side does |
 |---|---|---|---|
 | **Unix socket**, `Endpoint::unix(path)` | starts with `/` or `~/` (the SSH user's home); at most 255 bytes; parts of letters, digits, `.`, `_`, `-` and spaces, none empty, `.` or `..` | connects once per connection | listens and speaks the wire: a Rust app calls `corridor::remote::serve(listener, handler)` |
-| **TCP port**, on the loopback address only (planned) | a port | the same, over TCP | the same |
+| **TCP port**, on the loopback address only, `Endpoint::tcp(port)` | a port, 1 to 65535 | connects once per connection to `127.0.0.1:<port>`, else `[::1]:<port>`, and never to another address | listens on a loopback address and speaks the wire: `corridor::remote::serve(listener, handler)` with a `TcpListener`, refused on any other address |
 | **Command** (planned) | an argument list, no shell | runs it once per stream: the request as JSON on stdin, the answer on stdout | is a CLI |
 | **Library** (planned) | a shared library's path | loads it and calls it through corridor's C ABI | exports that ABI |
 
-The HELLO carries the endpoint as data (`{"unix": "~/…"}`); the bridge checks it against its pattern again, and the
-path never goes into a command.
+The HELLO carries the endpoint as data (`{"unix": "~/…"}`, or `{"tcp": 7340}`, a number and never an address); the
+bridge checks it against its pattern again, and the path never goes into a command.
 
 Rejected for corridor itself: the bridge as a network server (a TCP port on the remote, its own authentication,
 a firewall's say), and one SSH command per request (a process per call, no subscriptions, sshd's `MaxSessions`, the
@@ -445,7 +452,7 @@ HELLOs; every other byte passes through it unchanged (§3.4).
 
   | kind | byte | | payload |
   |---|---|---|---|
-  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version) and `app` (`name` and `version`: the protocol's `NAME` and `VERSION`); from the client, `endpoint` (`{"unix": path}`); to the client, from the bridge, `host`, the remote machine: the bridge's `version` (corridor's), and the machine's `os`, `cpu`, `hostname`, `user` and `home`, or instead of the endpoint's answer, `error` (`code`, `message`, `retryable`: `endpoint_unavailable` or `bad_endpoint`) |
+  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version) and `app` (`name` and `version`: the protocol's `NAME` and `VERSION`); from the client, `endpoint` (`{"unix": path}` or `{"tcp": port}`); to the client, from the bridge, `host`, the remote machine: the bridge's `version` (corridor's), and the machine's `os`, `cpu`, `hostname`, `user` and `home`, or instead of the endpoint's answer, `error` (`code`, `message`, `retryable`: `endpoint_unavailable` or `bad_endpoint`) |
   | `OPEN` | 2 | client | `{ "kind": "call" \| "subscribe" \| "bytes" \| "ping", "body": … }`; odd stream IDs, increasing |
   | `MSG` | 3 | both | one serialized value (a reply, an event) |
   | `DATA` | 4 | both | raw bytes (the `bytes` kind) |
@@ -638,11 +645,11 @@ further. Its answers are data.
 | The approval URL is only handed over | `https:` only; corridor never fetches it, and the app opens it on the user's click |
 | No command built from untrusted strings | the install and start commands are fixed; only corridor's version, which matches a strict pattern, goes in (§6.2). The endpoint travels in the HELLO, as data |
 | What's installed is what was released | every build, whatever its source, is checked against the SHA-256 sums the client carries before it is uploaded, and again on the remote: the release's against the compiled-in `SHA256SUMS`, and a repository build's own bridge, compiled into the same client, against its own sum; a build without a sum is never installed; `--version` run before the rename; a `.part` file until then (§6.1, §6.2) |
-| The bridge reaches only the endpoint the client's protocol names | the endpoint is checked against its pattern by the client and again by the bridge: a Unix socket's path starts with `/` or `~/` and has no empty, `.` or `..` part and nothing but letters, digits, `.`, `_`, `-` and spaces (§3.4). corridor adds no generic exec, file or network service on the remote |
+| The bridge reaches only the endpoint the client's protocol names | the endpoint is checked against its pattern by the client and again by the bridge: a Unix socket's path starts with `/` or `~/` and has no empty, `.` or `..` part and nothing but letters, digits, `.`, `_`, `-` and spaces; a TCP endpoint is a port other than 0, which the bridge reaches on `127.0.0.1` or `::1` only, the HELLO carrying no address (§3.4). corridor adds no generic exec, file or network service on the remote |
 | The bridge runs as the SSH user, opens no port, stays only as long as its channel | §6.4. It can open only what the SSH user could: the app's socket is as private as the app makes it, and corridor's examples make it the user's alone |
 | The bridge treats the endpoint's HELLO as untrusted | it must decode as a HELLO within the frame limits, or the client is told `bad_endpoint`; after the HELLOs the bridge passes bytes and interprets none |
 | The client treats every frame as untrusted | typed decoding, the size and stream limits (§5), errors from a closed set |
-| No port forwarding through corridor | if an app ever needs one, it's SSH's own `-L`, so the server's `AllowTcpForwarding` still decides |
+| No port forwarding beyond the protocol's own loopback port | a TCP endpoint reaches one loopback port, which is what a local forward does, outside sshd's `AllowTcpForwarding` (a user with a shell could do the same with `nc`). It stays narrow: the port is fixed in the protocol, the bridge reaches it on the loopback address only, and `serve` refuses a listener on any other address. Any other forward is SSH's own `-L`, which `AllowTcpForwarding` still decides |
 
 The crate's README carries these rules as its security section, with the tests that check each (§10).
 
@@ -661,12 +668,18 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
 
 - **The wire:** golden vectors, frame limits, flow control (a sender that exceeds its credit is reset), interactive
   before bulk, the preamble behind 64 KiB of noise and past it. All in memory, over duplex pipes.
+- **The endpoint's patterns:** paths in and out of the Unix pattern, a TCP port as the HELLO carries it, and 0, out of
+  range, a string or an address refused.
 - **The bridge's relay**, in memory with fake endpoints: a pipelined start, a bytes stream of several windows, an
   endpoint that refuses, closes before its HELLO, speaks garbage or is of another version, and every bad client
-  HELLO; and as a process, its exit codes.
+  HELLO; and as a process, its exit codes, and a TCP endpoint reached on the loopback address (`TCP_NODELAY` set) or
+  failing with both loopback addresses named.
+- **The remote side's listener:** a TCP listener on a loopback address served; one on any other address (`0.0.0.0`,
+  `::`, a LAN address, a link-local one, an IPv4-mapped one) refused.
 - **Client, bridge and endpoint together** over the `Local` transport (no SSH), with a test protocol: calls,
   subscriptions, bytes, a handler error, a bridge killed mid-stream (`LinkLost`, then `Resubscribed`), a version
-  mismatch, an endpoint not listening yet (`EndpointUnavailable`, then connected once it listens). The scenario suite
+  mismatch, an endpoint not listening yet (`EndpointUnavailable`, then connected once it listens), and the same over a
+  loopback TCP endpoint (a call, a subscription, a bytes stream, a port nobody listens on yet). The scenario suite
   (`tests/scenarios.rs`) writes these once against the public API, with the limits and the connection states, and
   runs each over every transport's fixture: `Local`, and `SystemSsh` in the SSH test job. The test binary is both the
   bridge, through a hook that isn't public, and the endpoint, in a process of its own.

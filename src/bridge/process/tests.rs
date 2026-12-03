@@ -40,6 +40,44 @@ fn an_unreachable_endpoint_exits_69_and_other_failures_70() {
     assert_eq!(exit_code(Err(Failure::Wire(1))), PROTOCOL);
 }
 
+#[tokio::test]
+async fn a_tcp_endpoint_is_reached_on_the_loopback_address() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let endpoint = EndpointSpec::Tcp(std::num::NonZeroU16::new(port).unwrap());
+    let (connected, accepted) = tokio::join!(connect(endpoint, None), listener.accept());
+    let Connected::Tcp(stream) = connected.unwrap() else {
+        panic!("not a TCP connection");
+    };
+    assert!(stream.peer_addr().unwrap().ip().is_loopback());
+    assert!(stream.nodelay().unwrap(), "small frames aren't held back");
+    assert_eq!(
+        accepted.unwrap().1.ip(),
+        std::net::Ipv4Addr::LOCALHOST,
+        "IPv4's loopback first"
+    );
+}
+
+#[tokio::test]
+async fn a_tcp_port_nobody_listens_on_fails_naming_both_loopback_addresses() {
+    // A port that was free a moment ago.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let endpoint = EndpointSpec::Tcp(std::num::NonZeroU16::new(port).unwrap());
+    let Err(error) = connect(endpoint, None).await else {
+        panic!("connected to a port nobody listens on");
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains(&format!("127.0.0.1:{port}"))
+            && message.contains(&format!("[::1]:{port}")),
+        "{message}"
+    );
+}
+
 /// The bridge the process tests start: this test binary, run again with only this test, as `<bridge> corridor`
 /// would run. It does nothing unless a process test started it.
 #[test]

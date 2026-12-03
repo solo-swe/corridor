@@ -42,6 +42,23 @@ impl Protocol for NotesV2 {
     type Event = u32;
 }
 
+/// The loopback TCP port of [`NotesTcp`]'s endpoint: below every system's range of ephemeral ports, so an outgoing
+/// connection never holds it.
+pub const TCP_PORT: u16 = 28_473;
+
+/// The same app, its endpoint a loopback TCP port.
+pub struct NotesTcp;
+
+impl Protocol for NotesTcp {
+    const NAME: &'static str = "notes";
+    const VERSION: u32 = 1;
+    const ENDPOINT: Endpoint = Endpoint::tcp(TCP_PORT);
+    type Call = Call;
+    type Reply = String;
+    type Subscribe = Watch;
+    type Event = u32;
+}
+
 /// Another app, whose endpoint is where `notes` listens.
 pub struct Jots;
 
@@ -97,7 +114,10 @@ fn send_error(error: corridor::remote::SendError) -> RemoteError {
     RemoteError::new("send", error.to_string())
 }
 
-impl Handle<Notes> for Handler {
+impl<P> Handle<P> for Handler
+where
+    P: Protocol<Call = Call, Reply = String, Subscribe = Watch, Event = u32>,
+{
     async fn call(&self, call: Call, _ctx: &Ctx) -> Result<String, RemoteError> {
         match call {
             Call::Echo(text) => Ok(text),

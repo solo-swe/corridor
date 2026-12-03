@@ -14,7 +14,7 @@ use std::time::Duration;
 use corridor::{Client, Protocol, State, Target};
 use tokio::time::timeout;
 
-use crate::protocol::{Handler, Notes};
+use crate::protocol::{Handler, Notes, NotesTcp, TCP_PORT};
 
 /// What this binary does when started as the bridge or the endpoint, if it was; `None` when it runs as itself.
 pub fn as_remote() -> Option<ExitCode> {
@@ -22,6 +22,7 @@ pub fn as_remote() -> Option<ExitCode> {
     match args.next().as_deref() {
         Some("corridor" | "--version") => Some(corridor::__private::bridge_main()),
         Some("endpoint") => Some(endpoint_main(&args.next().expect("the socket's path"))),
+        Some("endpoint-tcp") => Some(endpoint_tcp_main()),
         _ => None,
     }
 }
@@ -35,6 +36,23 @@ fn endpoint_main(socket: &str) -> ExitCode {
     runtime.block_on(async {
         let listener = tokio::net::UnixListener::bind(socket).unwrap();
         corridor::remote::serve::<Notes, _>(listener, Handler::default())
+            .await
+            .unwrap();
+    });
+    ExitCode::SUCCESS
+}
+
+/// Serves the suite's protocol on the loopback TCP port [`TCP_PORT`] until killed.
+fn endpoint_tcp_main() -> ExitCode {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", TCP_PORT))
+            .await
+            .unwrap();
+        corridor::remote::serve::<NotesTcp, _>(listener, Handler::default())
             .await
             .unwrap();
     });
@@ -180,6 +198,28 @@ impl Fixture {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the endpoint didn't start listening");
+    }
+
+    /// Starts an endpoint serving the suite's protocol on the loopback TCP port [`TCP_PORT`], and returns once it
+    /// listens. It runs until the fixture is dropped.
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
+    pub fn serve_tcp(&self) {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("endpoint-tcp")
+            .spawn()
+            .unwrap();
+        self.endpoints.lock().unwrap().push(child);
+        for _ in 0..500 {
+            // A connection that closes at once, which the endpoint serves as a client that went away.
+            if std::net::TcpStream::connect(("127.0.0.1", TCP_PORT)).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the TCP endpoint didn't start listening");
     }
 
     /// The process ID of the bridge started last.

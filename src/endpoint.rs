@@ -2,6 +2,7 @@
 //! in its HELLO; the bridge checks it again, since it comes from the client, and reaches it.
 
 use std::fmt;
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -14,12 +15,14 @@ const MAX_PATH: usize = 255;
 ///
 /// - [`Endpoint::unix`]: a Unix socket, where the app's remote side listens with
 ///   [`remote::serve`](crate::remote::serve) (or speaks corridor's wire itself).
+/// - [`Endpoint::tcp`]: a TCP port on the remote's loopback address, the same over TCP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Endpoint(Kind);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Unix(&'static str),
+    Tcp(u16),
 }
 
 impl Endpoint {
@@ -30,10 +33,20 @@ impl Endpoint {
         Self(Kind::Unix(path))
     }
 
+    /// A TCP port on the remote's loopback address: the bridge connects to `127.0.0.1:<port>`, or `[::1]:<port>`,
+    /// and never to another address. The port isn't 0.
+    #[must_use]
+    pub const fn tcp(port: u16) -> Self {
+        Self(Kind::Tcp(port))
+    }
+
     /// The endpoint as the HELLO carries it, once checked.
     pub(crate) fn spec(self) -> Result<EndpointSpec, InvalidEndpoint> {
         match self.0 {
             Kind::Unix(path) => UnixPath::new(path).map(EndpointSpec::Unix),
+            Kind::Tcp(port) => NonZeroU16::new(port)
+                .map(EndpointSpec::Tcp)
+                .ok_or(InvalidEndpoint),
         }
     }
 }
@@ -41,7 +54,8 @@ impl Endpoint {
 /// An endpoint outside its pattern. It doesn't carry the string, which may be the client's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error(
-    "endpoint isn't a Unix-socket path that is absolute or under ~/, of letters, digits, '.', '_', '-' and spaces"
+    "endpoint isn't a Unix-socket path that is absolute or under ~/, of letters, digits, '.', '_', '-' and spaces, \
+     or a TCP port other than 0"
 )]
 pub(crate) struct InvalidEndpoint;
 
@@ -50,12 +64,15 @@ pub(crate) struct InvalidEndpoint;
 #[serde(rename_all = "lowercase")]
 pub(crate) enum EndpointSpec {
     Unix(UnixPath),
+    /// A port on the loopback address.
+    Tcp(NonZeroU16),
 }
 
 impl fmt::Display for EndpointSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unix(path) => write!(f, "the Unix socket {}", path.0),
+            Self::Tcp(port) => write!(f, "the loopback TCP port {port}"),
         }
     }
 }
@@ -86,6 +103,10 @@ impl UnixPath {
     }
 
     /// The path on this machine: `~/` is `home`. `None` for a path under `~/` with no home.
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "a bridge on Windows reaches no Unix socket")
+    )]
     pub(crate) fn resolve(&self, home: Option<&Path>) -> Option<PathBuf> {
         match self.0.strip_prefix("~/") {
             Some(rest) => home
@@ -187,7 +208,39 @@ mod tests {
             r#"{"unix":"~/notes.sock"}"#
         );
         assert!(serde_json::from_str::<EndpointSpec>(r#"{"unix":"../notes.sock"}"#).is_err());
-        assert!(serde_json::from_str::<EndpointSpec>(r#"{"tcp":7340}"#).is_err());
+    }
+
+    #[test]
+    fn a_tcp_port_travels_as_a_number_and_0_or_one_out_of_range_is_refused() {
+        let spec = Endpoint::tcp(7340).spec().unwrap();
+        assert_eq!(serde_json::to_string(&spec).unwrap(), r#"{"tcp":7340}"#);
+        assert_eq!(
+            serde_json::from_str::<EndpointSpec>(r#"{"tcp":65535}"#).unwrap(),
+            EndpointSpec::Tcp(NonZeroU16::MAX)
+        );
+        assert_eq!(Endpoint::tcp(0).spec(), Err(InvalidEndpoint));
+        for refused in [
+            r#"{"tcp":0}"#,
+            r#"{"tcp":65536}"#,
+            r#"{"tcp":-1}"#,
+            r#"{"tcp":"7340"}"#,
+            r#"{"tcp":"127.0.0.1:7340"}"#,
+            r#"{"tcp":7340.5}"#,
+            r#"{"host":"10.0.0.1"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<EndpointSpec>(refused).is_err(),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tcp_endpoint_describes_itself_as_on_the_loopback_address() {
+        assert_eq!(
+            Endpoint::tcp(7340).spec().unwrap().to_string(),
+            "the loopback TCP port 7340"
+        );
     }
 
     #[test]

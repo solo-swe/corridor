@@ -5,8 +5,10 @@ use std::env;
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::relay::{self, Failure};
 use super::{VERSION, prune};
@@ -94,10 +96,7 @@ fn exit_code(relayed: Result<(), Failure>) -> u8 {
 
 /// Reaches the endpoint, `~/` being `home`.
 #[cfg(unix)]
-async fn connect(
-    endpoint: EndpointSpec,
-    home: Option<PathBuf>,
-) -> io::Result<tokio::net::UnixStream> {
+async fn connect(endpoint: EndpointSpec, home: Option<PathBuf>) -> io::Result<Connected> {
     match endpoint {
         EndpointSpec::Unix(path) => {
             let path = path
@@ -105,22 +104,100 @@ async fn connect(
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder for ~/"))?;
             let stream = tokio::net::UnixStream::connect(path).await?;
             crate::endpoint::widen_buffers(&stream);
-            Ok(stream)
+            Ok(Connected::Unix(stream))
+        }
+        EndpointSpec::Tcp(port) => connect_loopback(port.get()).await.map(Connected::Tcp),
+    }
+}
+
+/// Windows remotes reach only a loopback TCP port (the design's §3.4).
+#[cfg(not(unix))]
+async fn connect(endpoint: EndpointSpec, home: Option<PathBuf>) -> io::Result<Connected> {
+    let _ = home;
+    match endpoint {
+        EndpointSpec::Unix(_) => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this bridge reaches Unix sockets only on Unix",
+        )),
+        EndpointSpec::Tcp(port) => connect_loopback(port.get()).await.map(Connected::Tcp),
+    }
+}
+
+/// Connects to `port` on the loopback address, IPv4's and then IPv6's, and never another address.
+async fn connect_loopback(port: u16) -> io::Result<tokio::net::TcpStream> {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+
+    let mut failures = Vec::new();
+    for address in [
+        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
+    ] {
+        match tokio::net::TcpStream::connect(address).await {
+            Ok(stream) => {
+                // Small frames (a call, its reply) go at once, not when a segment fills.
+                if let Err(error) = stream.set_nodelay(true) {
+                    tracing::debug!(%error, "setting TCP_NODELAY failed");
+                }
+                return Ok(stream);
+            }
+            Err(error) => failures.push(format!("{address}: {error}")),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::ConnectionRefused,
+        failures.join("; "),
+    ))
+}
+
+/// The endpoint's connection, a Unix socket's or a TCP one's.
+enum Connected {
+    #[cfg(unix)]
+    Unix(tokio::net::UnixStream),
+    Tcp(tokio::net::TcpStream),
+}
+
+impl AsyncRead for Connected {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            #[cfg(unix)]
+            Self::Unix(stream) => Pin::new(stream).poll_read(cx, buf),
+            Self::Tcp(stream) => Pin::new(stream).poll_read(cx, buf),
         }
     }
 }
 
-/// Windows remotes aren't supported yet (the design's §3.4).
-#[cfg(not(unix))]
-async fn connect(
-    endpoint: EndpointSpec,
-    home: Option<PathBuf>,
-) -> io::Result<tokio::io::DuplexStream> {
-    let _ = (endpoint, home);
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "this bridge reaches Unix sockets only on Unix",
-    ))
+impl AsyncWrite for Connected {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            #[cfg(unix)]
+            Self::Unix(stream) => Pin::new(stream).poll_write(cx, buf),
+            Self::Tcp(stream) => Pin::new(stream).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            #[cfg(unix)]
+            Self::Unix(stream) => Pin::new(stream).poll_flush(cx),
+            Self::Tcp(stream) => Pin::new(stream).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            #[cfg(unix)]
+            Self::Unix(stream) => Pin::new(stream).poll_shutdown(cx),
+            Self::Tcp(stream) => Pin::new(stream).poll_shutdown(cx),
+        }
+    }
 }
 
 /// The client's side of the wire, read.
@@ -142,6 +219,10 @@ fn take_stdout() -> io::Result<std::fs::File> {
 
 /// Windows remotes aren't supported yet (the design's §3.4): the wire is standard output itself.
 #[cfg(not(unix))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as on Unix, where it can fail"
+)]
 fn take_stdout() -> io::Result<Writer> {
     Ok(Box::new(tokio::io::stdout()))
 }
@@ -178,6 +259,10 @@ fn socket(file: std::fs::File) -> io::Result<tokio::net::UnixStream> {
 
 /// Windows remotes aren't supported yet (the design's §3.4).
 #[cfg(not(unix))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as on Unix, where it can fail"
+)]
 fn streams(wire_out: Writer) -> io::Result<(Reader, Writer)> {
     Ok((Box::new(tokio::io::stdin()), wire_out))
 }

@@ -70,22 +70,24 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
     }
 }
 
-/// Serves the protocol on `listener`, the socket at the protocol's [`Endpoint::unix`](crate::Endpoint::unix): each
-/// connection the bridge makes is one client's, served until it ends. Returns only when accepting fails.
+/// Serves the protocol on `listener`, at the protocol's endpoint: a [`UnixListener`](tokio::net::UnixListener) at
+/// its [`Endpoint::unix`](crate::Endpoint::unix), or a [`TcpListener`](tokio::net::TcpListener) on a loopback
+/// address at its [`Endpoint::tcp`](crate::Endpoint::tcp). Each connection the bridge makes is one client's, served
+/// until it ends. Returns only when accepting fails.
 ///
 /// The app makes the listener, with the permissions it wants (a socket only its user can reach, say); corridor
-/// never creates or removes the socket's file.
+/// never creates or removes the socket's file. A TCP listener must be bound to `127.0.0.1` or `::1`: the bridge
+/// connects to nothing else, and a port open to the network would let anyone reach the app's remote side.
 ///
 /// # Errors
 ///
-/// [`io::ErrorKind::InvalidInput`] when the protocol's `NAME` doesn't match `^[a-z0-9][a-z0-9.-]{0,63}$`; the
-/// listener's error when accepting fails.
+/// [`io::ErrorKind::InvalidInput`] when the protocol's `NAME` doesn't match `^[a-z0-9][a-z0-9.-]{0,63}$`, or a TCP
+/// listener isn't on a loopback address; the listener's error when accepting fails.
 ///
 /// # Examples
 ///
 /// The remote side of an imaginary notes app, with a client reaching it through corridor's bridge over
-/// [`Target::local`](crate::Target::local). (This example puts the bridge in the remote's home first, as corridor's
-/// install would.)
+/// [`Target::local`](crate::Target::local). corridor installs its bridge in the remote's home on the first connect.
 ///
 /// ```rust,standalone_crate,ignore-windows
 /// # use serde::{Deserialize, Serialize};
@@ -135,23 +137,99 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
 ///     std::process::ExitCode::SUCCESS
 /// }
 /// ```
-#[cfg(unix)]
 pub async fn serve<P: Protocol, H: Handle<P>>(
-    listener: tokio::net::UnixListener,
+    listener: impl Listener,
     handler: H,
 ) -> io::Result<()> {
     let app = app::<P>()?;
+    listener.check()?;
     let handler = Arc::new(handler);
     loop {
-        let (stream, _) = listener.accept().await?;
-        crate::endpoint::widen_buffers(&stream);
-        let (input, output) = stream.into_split();
+        let (input, output) = listener.accept().await?;
         tokio::spawn(serve_one::<P, H, _, _>(
             handler.clone(),
             app.clone(),
             input,
             output,
         ));
+    }
+}
+
+/// A listener [`serve`] takes: a [`UnixListener`](tokio::net::UnixListener) or a
+/// [`TcpListener`](tokio::net::TcpListener). Implemented by corridor only.
+pub trait Listener: listener::Accept {}
+
+#[cfg(unix)]
+impl Listener for tokio::net::UnixListener {}
+
+impl Listener for tokio::net::TcpListener {}
+
+mod listener {
+    use std::future::Future;
+    use std::io;
+
+    use tokio::io::{AsyncRead, AsyncWrite};
+
+    /// What [`serve`](super::serve) needs of a listener; private, so that only corridor implements
+    /// [`Listener`](super::Listener).
+    pub trait Accept: Send {
+        type Read: AsyncRead + Send + Unpin + 'static;
+        type Write: AsyncWrite + Send + Unpin + 'static;
+
+        /// Refuses a listener the bridge can't reach, or that others could.
+        fn check(&self) -> io::Result<()>;
+
+        /// The next connection, set up for the wire.
+        fn accept(&self) -> impl Future<Output = io::Result<(Self::Read, Self::Write)>> + Send;
+    }
+
+    #[cfg(unix)]
+    impl Accept for tokio::net::UnixListener {
+        type Read = tokio::net::unix::OwnedReadHalf;
+        type Write = tokio::net::unix::OwnedWriteHalf;
+
+        fn check(&self) -> io::Result<()> {
+            Ok(())
+        }
+
+        async fn accept(&self) -> io::Result<(Self::Read, Self::Write)> {
+            let (stream, _) = tokio::net::UnixListener::accept(self).await?;
+            crate::endpoint::widen_buffers(&stream);
+            Ok(stream.into_split())
+        }
+    }
+
+    impl Accept for tokio::net::TcpListener {
+        type Read = tokio::net::tcp::OwnedReadHalf;
+        type Write = tokio::net::tcp::OwnedWriteHalf;
+
+        fn check(&self) -> io::Result<()> {
+            loopback_only(self.local_addr()?)
+        }
+
+        async fn accept(&self) -> io::Result<(Self::Read, Self::Write)> {
+            let (stream, _) = tokio::net::TcpListener::accept(self).await?;
+            // Small frames (a call, its reply) go at once, not when a segment fills.
+            if let Err(error) = stream.set_nodelay(true) {
+                tracing::debug!(%error, "setting TCP_NODELAY failed");
+            }
+            Ok(stream.into_split())
+        }
+    }
+
+    /// Refuses a listener's address that isn't a loopback one.
+    pub(super) fn loopback_only(address: std::net::SocketAddr) -> io::Result<()> {
+        if address.ip().is_loopback() {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "the TCP listener is on {address}, not a loopback address: corridor's bridge reaches only \
+                     127.0.0.1 and ::1, and a port open to the network would let anyone reach the app"
+                ),
+            ))
+        }
     }
 }
 
@@ -179,5 +257,44 @@ where
 {
     if let Err(failure) = connection::serve::<P, H, R, W>(handler, app, input, output).await {
         tracing::warn!(%failure, "a connection failed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+
+    use super::listener::loopback_only;
+
+    #[test]
+    fn a_tcp_listener_on_a_loopback_address_is_served_and_any_other_refused() {
+        for served in ["127.0.0.1:7340", "127.0.0.2:7340", "[::1]:7340"] {
+            assert!(
+                loopback_only(served.parse::<SocketAddr>().unwrap()).is_ok(),
+                "{served}"
+            );
+        }
+        for refused in [
+            "0.0.0.0:7340",
+            "[::]:7340",
+            "192.168.1.20:7340",
+            "10.0.0.1:7340",
+            "[fe80::1]:7340",
+            "[::ffff:127.0.0.1]:7340",
+        ] {
+            let error = loopback_only(refused.parse::<SocketAddr>().unwrap()).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{refused}");
+            assert!(
+                error.to_string().contains("not a loopback address"),
+                "{refused}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tcp_listener_bound_to_loopback_passes_the_check() {
+        // Only loopback is bound, so the test stays off the network; other addresses are refused above.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        assert!(super::listener::Accept::check(&listener).is_ok());
     }
 }

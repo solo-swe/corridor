@@ -22,6 +22,8 @@
 //!   runs.
 //! - **Connection states:** connecting then connected; a lost link reconnecting after the first backoff; offline and
 //!   back; failed, then retried once the user acted; closed for good.
+//! - **A TCP endpoint** on the loopback address: a call, a subscription and a bytes stream; a port nobody listens on
+//!   yet (`EndpointUnavailable`, retried).
 
 #[cfg(unix)]
 #[path = "scenarios/failures.rs"]
@@ -41,6 +43,9 @@ mod protocol;
 #[cfg(unix)]
 #[path = "scenarios/states.rs"]
 mod states;
+#[cfg(unix)]
+#[path = "scenarios/tcp.rs"]
+mod tcp;
 
 use std::process::ExitCode;
 
@@ -101,6 +106,8 @@ fn scenarios() -> Vec<runner::Scenario> {
         states::offline_and_back,
         states::failed_then_retried_once_the_user_acted,
         states::closed_is_offline_for_good,
+        tcp::a_call_a_subscription_and_a_bytes_stream,
+        tcp::a_port_nobody_listens_on_yet,
     ]
 }
 
