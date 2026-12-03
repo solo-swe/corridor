@@ -27,7 +27,7 @@ flowchart LR
     APP["The app"] --> CL["corridor::Client"]
   end
   subgraph remote["Remote machine"]
-    BR["corridor's bridge<br/>(one process per connection)"] --> EP["the app's endpoint:<br/>a Unix socket, a TCP or UDP port,<br/>a command, or a library"]
+    BR["corridor's bridge<br/>(one process per connection)"] --> EP["the app's endpoint:<br/>a Unix socket, a TCP port,<br/>a command, or a library"]
   end
   CL == "SSH exec channel: corridor's wire" ==> BR
 ```
@@ -53,7 +53,7 @@ impl corridor::Protocol for NotesLink {
     const NAME: &'static str = "notes";
     const VERSION: u32 = 1;
     const ENDPOINT: Endpoint = Endpoint::unix("~/.local/share/notes/notes.sock");
-    // or Endpoint::tcp(7340), Endpoint::udp(7340), Endpoint::command(&["notes", "--corridor"]),
+    // or Endpoint::tcp(7340), Endpoint::command(&["notes", "--corridor"]),
     // or Endpoint::library("~/.local/lib/libnotes_remote.so")
     type Call = Call; type Reply = Reply; type Subscribe = Watch; type Event = Change;
 }
@@ -65,7 +65,6 @@ impl corridor::Protocol for NotesLink {
 |---|---|---|---|
 | **Unix socket** (`~/`-relative or absolute path) | connects once per connection, and splices frames both ways | listens, and speaks corridor's wire: a Rust app calls `corridor::remote::serve(listener, handler)` | a daemon that keeps running (herdr's case) |
 | **TCP port**, on the loopback address only | the same, over TCP | the same | a daemon that already listens on a port, or one in another language |
-| **UDP port**, on the loopback address only | one datagram per message | answers each call's datagram, and sends events as datagrams | small messages to an existing UDP service; see its limits below |
 | **Command** (an argument list, no shell) | runs it once per stream: the request as JSON on stdin; a call's reply as JSON on stdout; a subscription's events as JSON lines; a bytes stream's data as raw stdout | is a CLI | wrapping an existing tool |
 | **Library** (a shared library's path) | loads it once per connection, and calls it through corridor's C ABI | exports that ABI: a Rust app with `corridor::remote::export!(NotesLink, Handler)` | an app whose state lives in files or a database its library reads |
 
@@ -80,9 +79,8 @@ impl corridor::Protocol for NotesLink {
 - **Command endpoints:** a failing command (exit other than 0) ends its stream with a `RemoteError`. That error is
   the command's last stderr line if it parses as `{code, message, retryable}`, else `command_failed` with that line.
   A canceled stream sends the process `SIGTERM`. The 64-stream limit bounds the processes.
-- **UDP's limits:** a message is one datagram, so at most 65,507 bytes. There are no bytes streams. A call
-  unanswered in 5 s fails as retryable `timeout`. An event lost on the way is lost, and nothing reports it. It's
-  supported because an app may already have such a service. A new app should take a socket.
+- **No UDP endpoint:** a datagram can't carry a message of up to 4 MiB, a bytes stream or flow control, and TCP
+  serves the same apps. One can be added later, if an app needs it.
 - **Library endpoints** are the only case where the bridge runs app code in its process. The ABI is versioned
   (`corridor_abi_version`), and blocking calls run on threads of their own.
 
@@ -120,7 +118,7 @@ source's reason, or `UnsupportedPlatform` when corridor has no build for the pla
 | What's installed is what was released | stronger: every source is checked against sums compiled into the client |
 | No command built from untrusted strings | kept: the endpoint comes in the HELLO, as data, checked against its pattern; a command endpoint is run as an argument list, never through a shell |
 | The bridge can do only what its handler does | becomes: the bridge only reaches the endpoint the client's protocol names, and runs no app code unless that endpoint is a library |
-| No port forwarding through corridor | **changes:** TCP and UDP endpoints reach a loopback port, which is what a local forward does, outside sshd's `AllowTcpForwarding` (a user with a shell could do the same with `nc`). The loopback-only rule and the port in the protocol keep it narrow. |
+| No port forwarding through corridor | **changes:** a TCP endpoint reaches a loopback port, which is what a local forward does, outside sshd's `AllowTcpForwarding` (a user with a shell could do the same with `nc`). The loopback-only rule and the port in the protocol keep it narrow. |
 | The remote downloads (new) | over HTTPS from corridor's release only, the URL fixed in the client, the file checked against the compiled-in sum |
 
 ## Consequences
@@ -153,4 +151,3 @@ source's reason, or `UnsupportedPlatform` when corridor has no build for the pla
      and tests.
 2. **The embedded builds' size:** about 2 MiB each after stripping, so about 4 MiB in the companion crate, under
    crates.io's 10 MiB. A feature turns them off for apps that don't want the weight.
-3. **UDP:** kept, with the limits above, or left out until an app needs it.
