@@ -1,0 +1,1245 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index c0fe1b2..3200554 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -8,12 +8,27 @@ version = "2.13.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+ 
++[[package]]
++name = "block-buffer"
++version = "0.12.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
++dependencies = [
++ "hybrid-array",
++]
++
+ [[package]]
+ name = "bytes"
+ version = "1.12.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
+ 
++[[package]]
++name = "cfg-if"
++version = "1.0.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
++
+ [[package]]
+ name = "corridor"
+ version = "0.0.0"
+@@ -21,11 +36,40 @@ dependencies = [
+  "rustix",
+  "serde",
+  "serde_json",
++ "sha2",
+  "thiserror",
+  "tokio",
+  "tracing",
+ ]
+ 
++[[package]]
++name = "cpufeatures"
++version = "0.3.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
++dependencies = [
++ "libc",
++]
++
++[[package]]
++name = "crypto-common"
++version = "0.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
++dependencies = [
++ "hybrid-array",
++]
++
++[[package]]
++name = "digest"
++version = "0.11.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
++dependencies = [
++ "block-buffer",
++ "crypto-common",
++]
++
+ [[package]]
+ name = "errno"
+ version = "0.3.15"
+@@ -36,6 +80,15 @@ dependencies = [
+  "windows-sys",
+ ]
+ 
++[[package]]
++name = "hybrid-array"
++version = "0.4.15"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17"
++dependencies = [
++ "typenum",
++]
++
+ [[package]]
+ name = "itoa"
+ version = "1.0.19"
+@@ -157,6 +210,17 @@ dependencies = [
+  "zmij",
+ ]
+ 
++[[package]]
++name = "sha2"
++version = "0.11.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
++dependencies = [
++ "cfg-if",
++ "cpufeatures",
++ "digest",
++]
++
+ [[package]]
+ name = "signal-hook-registry"
+ version = "1.4.8"
+@@ -243,6 +307,12 @@ dependencies = [
+  "once_cell",
+ ]
+ 
++[[package]]
++name = "typenum"
++version = "1.20.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
++
+ [[package]]
+ name = "unicode-ident"
+ version = "1.0.27"
+diff --git a/Cargo.toml b/Cargo.toml
+index 95a5292..3c7012e 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -22,6 +22,7 @@ pedantic = { level = "warn", priority = -1 }
+ [dependencies]
+ serde = { version = "1.0.229", features = ["derive"] }
+ serde_json = "1.0.154"
++sha2 = { version = "0.11.3", default-features = false }
+ thiserror = "2.0.21"
+ tokio = { version = "1.54.1", features = ["fs", "io-std", "io-util", "macros", "process", "rt", "sync", "time"] }
+ tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+diff --git a/docs/design.md b/docs/design.md
+index 9e7c32c..8c4fd82 100644
+--- a/docs/design.md
++++ b/docs/design.md
+@@ -404,11 +404,17 @@ the one for the remote's `uname -sm`:
+ 
+ `HostProgram` says where the binaries come from:
+ 
+-- `bundled(dir)`: in the app's own bundle, one per target. The simplest, but each binary adds a few MB to the app;
++- `bundled(dir)`: in the app's own bundle, one file per target, named for it (`dir/x86_64-unknown-linux-musl`, …;
++  `universal-apple-darwin` serves both Macs). The simplest, but each binary adds a few MB to the app. A remote whose
++  platform has no file is `UnsupportedPlatform`;
+ - `release { base_url, sums }`: downloaded once by the client from the app's release, checked against the release's
+   `SHA256SUMS`, then cached;
+-- `existing { command }`: a program already installed on the remote (from a package manager, say), used when its
+-  `--corridor-version` matches. Nothing is installed.
++- `existing(command)`: a program already installed on the remote (from a package manager, say), started as
++  `exec <command> corridor`. Nothing is installed; its HELLO says whether it speaks the client's protocol (§6.3). The
++  command is a path or a name on the remote's `PATH`, of letters, digits, `_`, `.`, `/` and `-`, optionally after
++  `~/`; one that isn't there (`sh`'s exit 127) is `InstallFailed`.
++
++Without a `HostProgram`, a remote that lacks the host program is `InstallFailed`.
+ 
+ ### 6.2 Installed: uploaded by the client (proposed), not downloaded by the remote
+ 
+@@ -437,6 +443,14 @@ sequenceDiagram
+   match `^[a-z0-9][a-z0-9.-]{0,63}$`. No path or string from the remote side is ever put into a command.
+ - **`.part`, then a rename**, so a cut upload leaves nothing half-installed. Running it once with `--version` before
+   the rename catches a wrong architecture.
++- **The check** is one fixed command: the `.part`'s SHA-256 from `sha256sum`, or `shasum -a 256` on macOS, against
++  the sum the client computed of its copy; then `chmod 700`, `--version` printing exactly the release, and `mv`. A
++  `.part` that fails is deleted, and the client fails with `InstallFailed` saying which check: the sum (66), the run
++  (67), or no tool to sum with (68).
++- **While installing**, the state is `Installing { sent, total }`, updated every 64 KiB. Requests the app makes wait
++  for the connection, as they do while connecting: no host program ran, so the first connection's pipelined requests
++  were never seen, and they go again. A connection that breaks mid-install is retried after a backoff; a host program
++  still missing right after an install is `InstallFailed`.
+ - **The install folder** is `$XDG_DATA_HOME/<app>/corridor/` (default `~/.local/share/<app>/corridor/`), mode 0700,
+   files 0700. On macOS the same path, not `~/Library`: it's a CLI-style tool reached over SSH.
+ 
+diff --git a/src/client.rs b/src/client.rs
+index 2c635a9..c23990c 100644
+--- a/src/client.rs
++++ b/src/client.rs
+@@ -3,6 +3,7 @@
+ 
+ mod backoff;
+ mod error;
++mod install;
+ mod start;
+ mod state;
+ mod supervisor;
+@@ -22,12 +23,14 @@ use tokio::sync::{mpsc, oneshot, watch};
+ 
+ pub(crate) use backoff::random;
+ pub use error::Error;
++pub use install::HostProgram;
+ pub use state::{HostInfo, State};
+ pub use target::Target;
+ 
+ use std::path::PathBuf;
+ 
+-use self::supervisor::{Command, Incoming, Request, Supervisor, Ticket, Timing};
++use self::install::Source;
++use self::supervisor::{Command, Incoming, Request, Start, Supervisor, Ticket, Timing};
+ use self::target::Reach;
+ use crate::Protocol;
+ use crate::names::{AppName, Version};
+@@ -127,6 +130,7 @@ impl<P: Protocol> Client<P> {
+     pub fn builder(target: Target) -> Builder<P> {
+         Builder {
+             target,
++            host_program: None,
+             known_hosts: None,
+             timing: Timing::default(),
+             #[cfg(test)]
+@@ -269,6 +273,7 @@ impl<P: Protocol> Client<P> {
+ #[derive(Debug)]
+ pub struct Builder<P> {
+     target: Target,
++    host_program: Option<HostProgram>,
+     known_hosts: Option<PathBuf>,
+     timing: Timing,
+     /// The `ssh` and `ssh-keygen` to run, in place of those on `PATH`.
+@@ -287,13 +292,22 @@ impl<P: Protocol> Builder<P> {
+         self
+     }
+ 
++    /// Where the host program comes from when the remote doesn't have this release ([`HostProgram`]). Without one, a
++    /// remote that doesn't have it is [`Error::InstallFailed`].
++    #[must_use]
++    pub fn host_program(mut self, program: HostProgram) -> Self {
++        self.host_program = Some(program);
++        self
++    }
++
+     /// Starts connecting, in the background, and returns the client at once.
+     ///
+     /// # Errors
+     ///
+     /// [`Error::ProtocolMismatch`] when the protocol's `NAME` or `RELEASE` don't match `^[a-z0-9][a-z0-9.-]{0,63}$`;
+     /// [`Error::AuthFailed`] for an ssh destination that is empty, starts with `-` or has spaces or control
+-    /// characters, or when there is no home folder for the known-hosts file and none was given.
++    /// characters, or when there is no home folder for the known-hosts file and none was given;
++    /// [`Error::InstallFailed`] for an [`existing`](HostProgram::existing) command that can't be started as it is.
+     ///
+     /// # Panics
+     ///
+@@ -341,7 +355,30 @@ impl<P: Protocol> Builder<P> {
+             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
+         let release = Version::new(P::RELEASE)
+             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
+-        let command = start::command(&name, &release);
++        let start = match self.host_program.map(|program| program.0) {
++            Some(Source::Existing(program)) => {
++                install::check_existing(&program)?;
++                Start {
++                    command: start::existing(&program),
++                    missing: start::NOT_FOUND,
++                    builds: None,
++                    absent: format!("the host program {program} isn't on the remote"),
++                    release,
++                }
++            }
++            builds => Start {
++                command: start::command(&name, &release),
++                missing: start::MISSING,
++                absent: "the host program isn't installed on the remote, and the client has no \
++                         builds to install"
++                    .into(),
++                builds: match builds {
++                    Some(Source::Bundled(dir)) => Some(dir),
++                    _ => None,
++                },
++                release,
++            },
++        };
+         let (commands, commands_rx) = mpsc::unbounded_channel();
+         let (state_tx, state) = watch::channel(State::Connecting);
+         let app = App {
+@@ -349,7 +386,7 @@ impl<P: Protocol> Builder<P> {
+             version: P::VERSION,
+         };
+         tokio::spawn(
+-            Supervisor::new(transport, command, app, self.timing, commands_rx, state_tx).run(),
++            Supervisor::new(transport, start, app, self.timing, commands_rx, state_tx).run(),
+         );
+         Ok(Client {
+             shared: Arc::new(Shared {
+diff --git a/src/client/install.rs b/src/client/install.rs
+new file mode 100644
+index 0000000..4684c79
+--- /dev/null
++++ b/src/client/install.rs
+@@ -0,0 +1,280 @@
++//! Installing the host program (the design's §6.1 and §6.2): on the start command's exit 65, the client finds the
++//! remote's platform with `uname -sm`, picks the app's build for it, and uploads it with fixed commands: to a `.part`
++//! file, checked against its SHA-256 on the remote, run once with `--version`, then renamed into place.
++
++use std::io;
++use std::path::{Path, PathBuf};
++
++use sha2::{Digest, Sha256};
++use tokio::io::{AsyncReadExt, AsyncWriteExt};
++use tokio::sync::watch;
++
++use super::{Error, State, start};
++use crate::names::{AppName, Version};
++use crate::transport::Transport;
++
++/// The most of a command's output or errors kept.
++const MAX_OUTPUT: u64 = 64 * 1024;
++
++/// The size of each write of the upload, and so of each step of [`State::Installing`].
++const CHUNK: usize = 64 * 1024;
++
++/// The check command's exit codes, beyond its commands' own.
++const BAD_SUM: i32 = 66;
++const DOESNT_RUN: i32 = 67;
++const NO_SHA256: i32 = 68;
++
++/// Where the host program comes from (the design's §6.1).
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct HostProgram(pub(super) Source);
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(super) enum Source {
++    Bundled(PathBuf),
++    Existing(String),
++}
++
++impl HostProgram {
++    /// The app's builds, in its own bundle: one file per remote platform in `dir`, named for its Rust target:
++    /// `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, or
++    /// `universal-apple-darwin` for both Macs. A remote without its build is [`Error::UnsupportedPlatform`].
++    pub fn bundled(dir: impl Into<PathBuf>) -> Self {
++        Self(Source::Bundled(dir.into()))
++    }
++
++    /// A host program already on the remote (from a package manager, say), started as `<command> corridor`. Nothing
++    /// is installed; its HELLO says whether it speaks the client's protocol. `command` is a path or a program on the
++    /// remote's `PATH`: letters, digits, `_`, `.`, `/` and `-`, optionally after `~/`.
++    pub fn existing(command: impl Into<String>) -> Self {
++        Self(Source::Existing(command.into()))
++    }
++}
++
++/// Whether `command` may go into the start command as it is.
++pub(super) fn check_existing(command: &str) -> Result<(), Error> {
++    let path = command.strip_prefix("~/").unwrap_or(command);
++    let fits = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-');
++    if path.is_empty() || path.starts_with('-') || !path.chars().all(fits) {
++        return Err(Error::InstallFailed {
++            reason: format!("{command:?} can't be started as an existing host program"),
++        });
++    }
++    Ok(())
++}
++
++/// How an install ended.
++#[derive(Debug, PartialEq, Eq)]
++pub(super) enum Installed {
++    Done,
++    /// The connection to the remote broke: try again later.
++    Lost,
++    Failed(Error),
++}
++
++/// Installs the build from `dir` for the remote's platform, reporting the upload as [`State::Installing`].
++pub(super) async fn install<T: Transport>(
++    transport: &T,
++    dir: &Path,
++    name: &AppName,
++    release: &Version,
++    state: &watch::Sender<State>,
++) -> Installed {
++    match try_install(transport, dir, name, release, state).await {
++        Ok(()) => Installed::Done,
++        Err(Step::Lost(error)) => {
++            tracing::warn!(%error, "the install was cut off");
++            Installed::Lost
++        }
++        Err(Step::Failed(error)) => Installed::Failed(error),
++    }
++}
++
++/// Why a step stopped the install.
++enum Step {
++    Lost(io::Error),
++    Failed(Error),
++}
++
++fn failed(reason: impl Into<String>) -> Step {
++    Step::Failed(Error::InstallFailed {
++        reason: reason.into(),
++    })
++}
++
++async fn try_install<T: Transport>(
++    transport: &T,
++    dir: &Path,
++    name: &AppName,
++    release: &Version,
++    state: &watch::Sender<State>,
++) -> Result<(), Step> {
++    let uname = run(transport, "uname -sm", &[], |_| {}).await?;
++    if uname.code != Some(0) {
++        return Err(failed(format!("uname -sm failed: {}", uname.errors_text())));
++    }
++    let uname = String::from_utf8_lossy(&uname.output);
++    let build = find_build(dir, &uname)?;
++    let program = tokio::fs::read(&build).await.map_err(|error| {
++        failed(format!(
++            "the build {} couldn't be read: {error}",
++            build.display()
++        ))
++    })?;
++    let sum = hex(&Sha256::digest(&program));
++    let total = program.len() as u64;
++    tracing::info!(build = %build.display(), total, "installing the host program");
++    state.send_replace(State::Installing { sent: 0, total });
++    let upload = run(
++        transport,
++        &upload_command(name, release),
++        &program,
++        |sent| {
++            state.send_replace(State::Installing { sent, total });
++        },
++    )
++    .await?;
++    if upload.code != Some(0) {
++        return Err(failed(format!(
++            "the upload failed: {}",
++            upload.errors_text()
++        )));
++    }
++    let check = run(transport, &check_command(name, release, &sum), &[], |_| {}).await?;
++    match check.code {
++        Some(0) => Ok(()),
++        Some(BAD_SUM) => Err(failed("the uploaded host program's checksum didn't match")),
++        Some(DOESNT_RUN) => Err(failed(format!(
++            "the uploaded host program didn't run on the remote as release {release} (a build for another platform?)"
++        ))),
++        Some(NO_SHA256) => Err(failed("the remote has neither sha256sum nor shasum")),
++        _ => Err(failed(format!(
++            "checking the upload failed: {}",
++            check.errors_text()
++        ))),
++    }
++}
++
++/// The build in `dir` for the platform `uname -sm` printed.
++fn find_build(dir: &Path, uname: &str) -> Result<PathBuf, Step> {
++    let mut words = uname.split_whitespace();
++    let (os, arch) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
++    let unsupported = || {
++        Step::Failed(Error::UnsupportedPlatform {
++            os: os.chars().take(64).collect(),
++            arch: arch.chars().take(64).collect(),
++        })
++    };
++    targets(os, arch)
++        .iter()
++        .map(|target| dir.join(target))
++        .find(|path| path.is_file())
++        .ok_or_else(unsupported)
++}
++
++/// The Rust targets that run on a remote whose `uname -sm` is `os arch`, the preferred first.
++fn targets(os: &str, arch: &str) -> &'static [&'static str] {
++    match (os, arch) {
++        ("Linux", "x86_64" | "amd64") => &["x86_64-unknown-linux-musl"],
++        ("Linux", "aarch64" | "arm64") => &["aarch64-unknown-linux-musl"],
++        ("Darwin", "arm64" | "aarch64") => &["aarch64-apple-darwin", "universal-apple-darwin"],
++        ("Darwin", "x86_64") => &["x86_64-apple-darwin", "universal-apple-darwin"],
++        _ => &[],
++    }
++}
++
++/// Receives the build on stdin into `<name>-<release>.part` in the install folder, made 0700 by the umask.
++fn upload_command(name: &AppName, release: &Version) -> String {
++    format!(
++        "umask 077; {}; mkdir -p \"$d\" && cat > \"$d/{name}-{release}.part\"",
++        start::folder(name)
++    )
++}
++
++/// Checks the `.part` file's SHA-256 against `sum`, runs it once with `--version` expecting `release`, and renames
++/// it into place. A `.part` that fails a check is deleted.
++fn check_command(name: &AppName, release: &Version, sum: &str) -> String {
++    debug_assert!(sum.bytes().all(|b| b.is_ascii_hexdigit()));
++    format!(
++        "umask 077; {folder}; p=$d/{name}-{release}; \
++         if command -v sha256sum >/dev/null 2>&1; then s=$(sha256sum \"$p.part\"); \
++         elif command -v shasum >/dev/null 2>&1; then s=$(shasum -a 256 \"$p.part\"); \
++         else rm -f \"$p.part\"; exit {NO_SHA256}; fi; \
++         [ \"${{s%% *}}\" = {sum} ] || {{ rm -f \"$p.part\"; exit {BAD_SUM}; }}; \
++         chmod 700 \"$p.part\" && [ \"$(\"$p.part\" --version 2>/dev/null)\" = {release} ] \
++         || {{ rm -f \"$p.part\"; exit {DOESNT_RUN}; }}; \
++         mv -f \"$p.part\" \"$p\"",
++        folder = start::folder(name)
++    )
++}
++
++fn hex(bytes: &[u8]) -> String {
++    use std::fmt::Write;
++    bytes.iter().fold(String::new(), |mut hex, byte| {
++        let _ = write!(hex, "{byte:02x}");
++        hex
++    })
++}
++
++/// What a command did: the start of its output and errors, and its exit code.
++struct Ran {
++    output: Vec<u8>,
++    errors: Vec<u8>,
++    code: Option<i32>,
++}
++
++impl Ran {
++    fn errors_text(&self) -> String {
++        let text = String::from_utf8_lossy(&self.errors);
++        let text = text.trim();
++        if text.is_empty() {
++            format!("exit {:?}", self.code)
++        } else {
++            text.chars().take(500).collect()
++        }
++    }
++}
++
++/// Runs `command` on the remote with `input` on its stdin, `sent` told after each chunk. A transport that fails, or
++/// an `ssh` that fails itself (exit 255), is a lost connection.
++async fn run<T: Transport>(
++    transport: &T,
++    command: &str,
++    input: &[u8],
++    mut sent: impl FnMut(u64),
++) -> Result<Ran, Step> {
++    let channel = transport.open(command).await.map_err(Step::Lost)?;
++    let mut stdin = channel.input;
++    let writing = async {
++        let mut done = 0_u64;
++        for chunk in input.chunks(CHUNK) {
++            stdin.write_all(chunk).await?;
++            done += chunk.len() as u64;
++            sent(done);
++        }
++        stdin.shutdown().await?;
++        drop(stdin);
++        io::Result::Ok(())
++    };
++    let mut output = Vec::new();
++    let mut errors = Vec::new();
++    let mut stdout = channel.output.take(MAX_OUTPUT);
++    let mut stderr = channel.errors.take(MAX_OUTPUT);
++    let reading = stdout.read_to_end(&mut output);
++    let reading_errors = stderr.read_to_end(&mut errors);
++    let (written, read, read_errors) = tokio::join!(writing, reading, reading_errors);
++    written.and(read).and(read_errors).map_err(Step::Lost)?;
++    let code = channel.exit.await.map_err(Step::Lost)?;
++    if code == Some(255) {
++        return Err(Step::Lost(io::Error::other(
++            String::from_utf8_lossy(&errors).trim().to_owned(),
++        )));
++    }
++    Ok(Ran {
++        output,
++        errors,
++        code,
++    })
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/src/client/install/tests.rs b/src/client/install/tests.rs
+new file mode 100644
+index 0000000..524b816
+--- /dev/null
++++ b/src/client/install/tests.rs
+@@ -0,0 +1,256 @@
++use super::*;
++
++#[test]
++fn each_remote_platform_has_its_rust_targets() {
++    assert_eq!(targets("Linux", "x86_64"), ["x86_64-unknown-linux-musl"]);
++    assert_eq!(targets("Linux", "aarch64"), ["aarch64-unknown-linux-musl"]);
++    assert_eq!(targets("Linux", "arm64"), ["aarch64-unknown-linux-musl"]);
++    assert_eq!(
++        targets("Darwin", "arm64"),
++        ["aarch64-apple-darwin", "universal-apple-darwin"]
++    );
++    assert_eq!(
++        targets("Darwin", "x86_64"),
++        ["x86_64-apple-darwin", "universal-apple-darwin"]
++    );
++    for (os, arch) in [
++        ("Linux", "armv7l"),
++        ("FreeBSD", "amd64"),
++        ("MINGW64_NT", "x86_64"),
++        ("", ""),
++    ] {
++        assert!(targets(os, arch).is_empty(), "{os} {arch}");
++    }
++}
++
++#[test]
++fn the_sum_is_lowercase_hex() {
++    assert_eq!(
++        hex(&Sha256::digest(b"abc")),
++        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
++    );
++}
++
++#[test]
++fn the_commands_are_fixed_but_for_the_name_release_and_sum() {
++    let (name, release) = (
++        AppName::new("notes").unwrap(),
++        Version::new("1.4.0").unwrap(),
++    );
++    let folder = "d=${XDG_DATA_HOME:-}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; d=$d/notes/corridor";
++    assert_eq!(
++        upload_command(&name, &release),
++        format!("umask 077; {folder}; mkdir -p \"$d\" && cat > \"$d/notes-1.4.0.part\"")
++    );
++    let check = check_command(&name, &release, "ab12");
++    assert!(
++        check.starts_with(&format!("umask 077; {folder}; p=$d/notes-1.4.0; ")),
++        "{check}"
++    );
++    assert!(check.contains("[ \"${s%% *}\" = ab12 ]"), "{check}");
++    assert!(
++        check.contains("--version 2>/dev/null)\" = 1.4.0 ]"),
++        "{check}"
++    );
++    assert!(check.ends_with("mv -f \"$p.part\" \"$p\""), "{check}");
++}
++
++#[test]
++fn an_existing_program_is_a_plain_path_or_name() {
++    for good in [
++        "notes-host",
++        "/usr/local/bin/notes-host",
++        "~/bin/notes_host.2",
++        "./x",
++    ] {
++        assert_eq!(check_existing(good), Ok(()), "{good}");
++    }
++    for bad in [
++        "", "-x", "~/", "a b", "a;b", "$(x)", "a'b", "a\"b", "~user/x", "a\nb",
++    ] {
++        assert!(check_existing(bad).is_err(), "{bad:?}");
++    }
++}
++
++#[cfg(unix)]
++mod over_local {
++    use std::fs;
++    use std::os::unix::fs::PermissionsExt;
++
++    use super::*;
++    use crate::testing::TempDir;
++    use crate::transport::local::Local;
++
++    fn names() -> (AppName, Version) {
++        (
++            AppName::new("notes").unwrap(),
++            Version::new("1.4.0").unwrap(),
++        )
++    }
++
++    /// A build that says it is `release` when asked for its version.
++    fn build(release: &str) -> String {
++        format!("#!/bin/sh\n[ \"$1\" = --version ] && echo {release}\n")
++    }
++
++    /// A folder of builds with `script` for every platform the tests may run on.
++    fn builds(script: &str) -> TempDir {
++        let dir = TempDir::new("builds");
++        for target in [
++            "x86_64-unknown-linux-musl",
++            "aarch64-unknown-linux-musl",
++            "universal-apple-darwin",
++        ] {
++            fs::write(dir.path().join(target), script).unwrap();
++        }
++        dir
++    }
++
++    fn program(home: &TempDir) -> std::path::PathBuf {
++        home.path().join(".local/share/notes/corridor/notes-1.4.0")
++    }
++
++    async fn installing(home: &TempDir, builds: &TempDir) -> (Installed, State) {
++        let (name, release) = names();
++        let (state, watching) = watch::channel(State::Connecting);
++        let installed = install(
++            &Local::new(home.path()),
++            builds.path(),
++            &name,
++            &release,
++            &state,
++        )
++        .await;
++        let last = watching.borrow().clone();
++        (installed, last)
++    }
++
++    fn mode(path: &Path) -> u32 {
++        fs::metadata(path).unwrap().permissions().mode() & 0o777
++    }
++
++    #[tokio::test]
++    async fn a_missing_program_is_uploaded_checked_and_put_in_place() {
++        let home = TempDir::new("install");
++        let builds = builds(&build("1.4.0"));
++        let total = build("1.4.0").len() as u64;
++        assert_eq!(
++            installing(&home, &builds).await,
++            (Installed::Done, State::Installing { sent: total, total })
++        );
++        let program = program(&home);
++        assert_eq!(fs::read_to_string(&program).unwrap(), build("1.4.0"));
++        assert_eq!(mode(&program), 0o700);
++        assert_eq!(mode(program.parent().unwrap()), 0o700);
++        assert!(!program.with_extension("0.part").exists());
++        assert_eq!(fs::read_dir(program.parent().unwrap()).unwrap().count(), 1);
++    }
++
++    #[tokio::test]
++    async fn a_build_for_another_platform_is_caught_by_its_version_and_removed() {
++        let home = TempDir::new("install");
++        for script in [build("1.3.9"), "\u{7f}ELF not for this machine".to_owned()] {
++            let builds = builds(&script);
++            let (installed, _) = installing(&home, &builds).await;
++            assert!(
++                matches!(&installed, Installed::Failed(Error::InstallFailed { reason }) if reason.contains("didn't run")),
++                "{installed:?}"
++            );
++            assert_eq!(
++                fs::read_dir(program(&home).parent().unwrap())
++                    .unwrap()
++                    .count(),
++                0,
++                "nothing is left behind"
++            );
++        }
++    }
++
++    #[tokio::test]
++    async fn a_remote_without_its_build_is_unsupported() {
++        let home = TempDir::new("install");
++        let empty = TempDir::new("builds");
++        let (installed, state) = installing(&home, &empty).await;
++        let Installed::Failed(Error::UnsupportedPlatform { os, arch }) = installed else {
++            panic!("{installed:?}");
++        };
++        assert!(!os.is_empty() && !arch.is_empty());
++        assert_eq!(state, State::Connecting, "nothing was uploaded");
++    }
++
++    /// Runs `command` in `home` with `input`; its exit code.
++    async fn run_in(home: &TempDir, command: &str, input: &[u8]) -> Option<i32> {
++        let Ok(ran) = run(&Local::new(home.path()), command, input, |_| {}).await else {
++            panic!("{command} didn't run");
++        };
++        ran.code
++    }
++
++    #[tokio::test]
++    async fn an_upload_whose_sum_doesnt_match_is_removed() {
++        let home = TempDir::new("install");
++        let (name, release) = names();
++        let other = hex(&Sha256::digest(b"something else"));
++        assert_eq!(
++            run_in(
++                &home,
++                &upload_command(&name, &release),
++                build("1.4.0").as_bytes()
++            )
++            .await,
++            Some(0)
++        );
++        assert_eq!(
++            run_in(&home, &check_command(&name, &release, &other), &[]).await,
++            Some(BAD_SUM)
++        );
++        assert_eq!(
++            fs::read_dir(program(&home).parent().unwrap())
++                .unwrap()
++                .count(),
++            0
++        );
++    }
++
++    #[tokio::test]
++    async fn a_cut_upload_leaves_only_a_part_file_which_the_next_install_replaces() {
++        let home = TempDir::new("install");
++        let (name, release) = names();
++        let whole = build("1.4.0");
++        let cut = &whole.as_bytes()[..10];
++        assert_eq!(
++            run_in(&home, &upload_command(&name, &release), cut).await,
++            Some(0)
++        );
++        let folder = program(&home).parent().unwrap().to_owned();
++        let names: Vec<_> = fs::read_dir(&folder)
++            .unwrap()
++            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
++            .collect();
++        assert_eq!(names, ["notes-1.4.0.part"]);
++        assert_eq!(
++            run_in(&home, &start::command(&name, &release), &[]).await,
++            Some(start::MISSING),
++            "a .part is never started"
++        );
++
++        let builds = builds(&whole);
++        assert_eq!(installing(&home, &builds).await.0, Installed::Done);
++        assert_eq!(fs::read_to_string(program(&home)).unwrap(), whole);
++        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
++    }
++
++    #[tokio::test]
++    async fn the_install_folder_follows_an_absolute_xdg_data_home() {
++        let home = TempDir::new("install");
++        let (name, release) = names();
++        let data = home.path().join("data");
++        let command = format!(
++            "XDG_DATA_HOME='{}'; {}",
++            data.display(),
++            upload_command(&name, &release)
++        );
++        assert_eq!(run_in(&home, &command, b"x").await, Some(0));
++        assert!(data.join("notes/corridor/notes-1.4.0.part").is_file());
++    }
++}
+diff --git a/src/client/start.rs b/src/client/start.rs
+index 47562df..ae13312 100644
+--- a/src/client/start.rs
++++ b/src/client/start.rs
+@@ -16,6 +16,22 @@ pub(crate) fn command(name: &AppName, release: &Version) -> String {
+     )
+ }
+ 
++/// Sets `d` to the install folder, as [`command`] finds it.
++pub(crate) fn folder(name: &AppName) -> String {
++    format!(
++        "d=${{XDG_DATA_HOME:-}}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; d=$d/{name}/corridor"
++    )
++}
++
++/// What a command that is missing exits with in `sh`.
++pub(crate) const NOT_FOUND: i32 = 127;
++
++/// Starts an existing host program, checked with `install::check_existing`, as `<program> corridor`: exits
++/// [`NOT_FOUND`] when it isn't there.
++pub(crate) fn existing(program: &str) -> String {
++    format!("exec {program} corridor")
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src/client/supervisor.rs b/src/client/supervisor.rs
+index 1913d4d..1db8fb3 100644
+--- a/src/client/supervisor.rs
++++ b/src/client/supervisor.rs
+@@ -5,12 +5,15 @@ mod link;
+ 
+ use std::collections::BTreeMap;
+ use std::io;
++use std::path::PathBuf;
+ use std::time::Duration;
+ 
+ use tokio::sync::{mpsc, oneshot, watch};
+ use tokio::time::Instant;
+ 
++use super::install::{self, Installed};
+ use super::{Error, State, backoff};
++use crate::names::Version;
+ use crate::transport::{Transport, no_key_waiting};
+ use crate::wire::messages::{App, StreamKind};
+ 
+@@ -98,11 +101,36 @@ impl Wanted {
+ #[derive(Debug)]
+ enum Outcome {
+     Lost,
++    /// The start command said the host program isn't there.
++    Missing,
+     Offline,
+     Failed(Error),
+     Closed(Option<oneshot::Sender<()>>),
+ }
+ 
++/// How the host program is started, and installed when it isn't there.
++#[derive(Debug)]
++pub(crate) struct Start {
++    /// The start command.
++    pub(crate) command: String,
++    /// Its exit code when the host program isn't there.
++    pub(crate) missing: i32,
++    /// The app's builds to install from, if it has any.
++    pub(crate) builds: Option<PathBuf>,
++    /// The client's release, which the install names and checks.
++    pub(crate) release: Version,
++    /// Why the client fails when the host program isn't there and it has no builds to install.
++    pub(crate) absent: String,
++}
++
++/// How an install between connections ended.
++enum Installing {
++    Done,
++    Lost,
++    Failed(Error),
++    Stopped(Next),
++}
++
+ /// What comes after a wait between connections.
+ #[derive(Debug)]
+ enum Next {
+@@ -113,7 +141,7 @@ enum Next {
+ 
+ pub(crate) struct Supervisor<T> {
+     transport: T,
+-    command: String,
++    start: Start,
+     app: App,
+     timing: Timing,
+     commands: mpsc::UnboundedReceiver<Command>,
+@@ -124,7 +152,7 @@ pub(crate) struct Supervisor<T> {
+ impl<T: Transport> Supervisor<T> {
+     pub(crate) fn new(
+         transport: T,
+-        command: String,
++        start: Start,
+         app: App,
+         timing: Timing,
+         commands: mpsc::UnboundedReceiver<Command>,
+@@ -132,7 +160,7 @@ impl<T: Transport> Supervisor<T> {
+     ) -> Self {
+         Self {
+             transport,
+-            command,
++            start,
+             app,
+             timing,
+             commands,
+@@ -143,17 +171,32 @@ impl<T: Transport> Supervisor<T> {
+ 
+     pub(crate) async fn run(mut self) {
+         let mut attempt = 0_u32;
++        // Whether the host program was installed since the last connection that reached the HELLO.
++        let mut installed = false;
+         let reply = loop {
+             self.state.send_replace(State::Connecting);
+             let (outcome, connected) = self.connection().await;
+             if connected {
+                 attempt = 0;
++                installed = false;
+             }
+             let mut next = match outcome {
+                 Outcome::Lost => {
+                     attempt = attempt.saturating_add(1);
+                     self.backoff(attempt).await
+                 }
++                Outcome::Missing => match self.install(&mut installed).await {
++                    Installing::Done => Next::Connect,
++                    Installing::Lost => {
++                        attempt = attempt.saturating_add(1);
++                        self.backoff(attempt).await
++                    }
++                    Installing::Failed(error) => {
++                        attempt = 0;
++                        self.stopped(State::Failed(error.clone()), &error).await
++                    }
++                    Installing::Stopped(next) => next,
++                },
+                 Outcome::Offline => Next::Offline,
+                 Outcome::Failed(error) => {
+                     attempt = 0;
+@@ -180,6 +223,54 @@ impl<T: Transport> Supervisor<T> {
+         }
+     }
+ 
++    /// Installs the host program from the app's builds, as [`State::Installing`], once between connections that
++    /// reach the HELLO. Streams the app opens meanwhile wait for the connection.
++    async fn install(&mut self, installed: &mut bool) -> Installing {
++        let Some(builds) = &self.start.builds else {
++            return Installing::Failed(Error::InstallFailed {
++                reason: self.start.absent.clone(),
++            });
++        };
++        if *installed {
++            return Installing::Failed(Error::InstallFailed {
++                reason: "the host program is still missing after it was installed".into(),
++            });
++        }
++        let work = install::install(
++            &self.transport,
++            builds,
++            &self.app.name,
++            &self.start.release,
++            &self.state,
++        );
++        tokio::pin!(work);
++        loop {
++            tokio::select! {
++                done = &mut work => return match done {
++                    Installed::Done => {
++                        *installed = true;
++                        Installing::Done
++                    }
++                    Installed::Lost => Installing::Lost,
++                    Installed::Failed(error) => Installing::Failed(error),
++                },
++                command = self.commands.recv() => match command {
++                    None => return Installing::Stopped(Next::Closed(None)),
++                    Some(Command::Close(reply)) => return Installing::Stopped(Next::Closed(Some(reply))),
++                    Some(Command::GoOffline) => return Installing::Stopped(Next::Offline),
++                    Some(Command::Retry | Command::Consumed(..)) => {}
++                    Some(Command::Open(request)) => want(&mut self.wanted, request),
++                    Some(Command::Cancel(ticket)) => {
++                        self.wanted.remove(&ticket);
++                    }
++                    Some(Command::Trust(_, reply)) => {
++                        let _ = reply.send(Err(no_key_waiting()));
++                    }
++                },
++            }
++        }
++    }
++
+     /// Waits before attempt `attempt`, as [`State::Reconnecting`]. Streams the app opens meanwhile wait for the
+     /// connection.
+     async fn backoff(&mut self, attempt: u32) -> Next {
+@@ -265,14 +356,18 @@ impl<T: Transport> Supervisor<T> {
+     }
+ 
+     fn want(&mut self, request: Request) {
+-        self.wanted.insert(
+-            request.ticket,
+-            Wanted {
+-                kind: request.kind,
+-                payload: request.payload,
+-                to_app: request.to_app,
+-                resubscribe: false,
+-            },
+-        );
++        want(&mut self.wanted, request);
+     }
+ }
++
++fn want(wanted: &mut BTreeMap<Ticket, Wanted>, request: Request) {
++    wanted.insert(
++        request.ticket,
++        Wanted {
++            kind: request.kind,
++            payload: request.payload,
++            to_app: request.to_app,
++            resubscribe: false,
++        },
++    );
++}
+diff --git a/src/client/supervisor/link.rs b/src/client/supervisor/link.rs
+index 81a6065..b872802 100644
+--- a/src/client/supervisor/link.rs
++++ b/src/client/supervisor/link.rs
+@@ -11,7 +11,6 @@ use tokio::time::{Instant, timeout};
+ 
+ use super::{Command, Error, Incoming, Outcome, State, Supervisor, Ticket};
+ use crate::RemoteError;
+-use crate::client::start::MISSING;
+ use crate::transport::{Channel, Transport};
+ use crate::wire::flow::RecvWindow;
+ use crate::wire::frame::{Frame, Kind};
+@@ -157,7 +156,7 @@ impl Link {
+ impl<T: Transport> Supervisor<T> {
+     /// Runs one connection, to its end; and whether it got as far as the host's HELLO.
+     pub(super) async fn connection(&mut self) -> (Outcome, bool) {
+-        let channel = match self.transport.open(&self.command).await {
++        let channel = match self.transport.open(&self.start.command).await {
+             Ok(channel) => channel,
+             Err(error) => {
+                 tracing::warn!(%error, "starting the host program failed");
+@@ -267,10 +266,8 @@ impl<T: Transport> Supervisor<T> {
+                 tracing::debug!(?code, stderr = %tail.escape_ascii(), "the host program ended");
+                 if link.hello {
+                     Outcome::Lost
+-                } else if code == Some(MISSING) {
+-                    Outcome::Failed(Error::InstallFailed {
+-                        reason: "the host program isn't installed on the remote".into(),
+-                    })
++                } else if code == Some(self.start.missing) {
++                    Outcome::Missing
+                 } else if let Some(error) = self.transport.explain(code, &tail).await {
+                     Outcome::Failed(error)
+                 } else {
+@@ -279,6 +276,8 @@ impl<T: Transport> Supervisor<T> {
+             }
+         };
+         let error = match &outcome {
++            // No host program ran, so nothing the client sent was seen: its streams wait for the next connection.
++            Outcome::Missing => return outcome,
+             Outcome::Failed(error) => error.clone(),
+             _ => Error::LinkLost,
+         };
+diff --git a/src/client/tests/over_local.rs b/src/client/tests/over_local.rs
+index ceb5e06..67d61ae 100644
+--- a/src/client/tests/over_local.rs
++++ b/src/client/tests/over_local.rs
+@@ -7,26 +7,116 @@ use std::os::unix::fs::PermissionsExt;
+ use super::*;
+ use crate::testing::TempDir;
+ 
++/// The test host program: a script that runs this test binary as the process tests' `host_program`. It answers
++/// `--version` itself, since the test harness prints its own lines.
++fn host_script() -> String {
++    let exe = std::env::current_exe().unwrap();
++    let exe = exe.to_str().unwrap();
++    assert!(!exe.contains('\''), "the test binary's path has a quote");
++    format!(
++        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.4.0; exit 0; fi\n\
++         CORRIDOR_TEST_HOST=\"$1\" exec '{exe}' host::process::tests::host_program --exact --ignored --nocapture --test-threads=1\n"
++    )
++}
++
++fn write_program(path: &std::path::Path) {
++    fs::write(path, host_script()).unwrap();
++    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
++}
++
+ /// A home folder with the test host program installed in it.
+ pub(super) fn home_with_host_program() -> TempDir {
+     let home = TempDir::new("client");
+     let folder = home.path().join(".local/share/notes/corridor");
+     fs::create_dir_all(&folder).unwrap();
+-    let exe = std::env::current_exe().unwrap();
+-    let exe = exe.to_str().unwrap();
+-    assert!(!exe.contains('\''), "the test binary's path has a quote");
+-    let program = folder.join("notes-1.4.0");
+-    fs::write(
+-        &program,
+-        format!(
+-            "#!/bin/sh\nCORRIDOR_TEST_HOST=\"$1\" exec '{exe}' host::process::tests::host_program --exact --ignored --nocapture --test-threads=1\n"
+-        ),
+-    )
+-    .unwrap();
+-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
++    write_program(&folder.join("notes-1.4.0"));
+     home
+ }
+ 
++/// A folder of builds holding the test host program for every platform the tests may run on.
++fn builds() -> TempDir {
++    let dir = TempDir::new("builds");
++    for target in [
++        "x86_64-unknown-linux-musl",
++        "aarch64-unknown-linux-musl",
++        "universal-apple-darwin",
++    ] {
++        fs::write(dir.path().join(target), host_script()).unwrap();
++    }
++    dir
++}
++
++fn connect_with_program(home: &TempDir, program: HostProgram) -> Client<Notes> {
++    Client::<Notes>::builder(Target::local(home.path()))
++        .host_program(program)
++        .timing(quick())
++        .connect()
++        .unwrap()
++}
++
++#[tokio::test]
++async fn a_missing_host_program_is_installed_from_the_apps_builds_and_connected() {
++    let home = TempDir::new("client");
++    let builds = builds();
++    let client = connect_with_program(&home, HostProgram::bundled(builds.path()));
++    assert_eq!(
++        client.call(Call::Echo("hi".into())).await,
++        Ok("hi".into()),
++        "a call made at once waits through the install"
++    );
++    assert!(matches!(*client.state().borrow(), State::Connected(_)));
++    let installed = home.path().join(".local/share/notes/corridor/notes-1.4.0");
++    assert_eq!(fs::read_to_string(installed).unwrap(), host_script());
++    client.close().await;
++}
++
++#[tokio::test]
++async fn a_remote_without_a_build_for_it_is_unsupported() {
++    let home = TempDir::new("client");
++    let empty = TempDir::new("builds");
++    let client = connect_with_program(&home, HostProgram::bundled(empty.path()));
++    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
++    assert!(
++        matches!(failed, State::Failed(Error::UnsupportedPlatform { .. })),
++        "{failed:?}"
++    );
++}
++
++#[tokio::test]
++async fn an_existing_host_program_is_started_where_it_is_and_nothing_is_installed() {
++    let home = TempDir::new("client");
++    let elsewhere = TempDir::new("existing");
++    let program = elsewhere.path().join("notes-host");
++    write_program(&program);
++    let client = connect_with_program(&home, HostProgram::existing(program.to_str().unwrap()));
++    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
++    assert!(!home.path().join(".local").exists());
++    client.close().await;
++}
++
++#[tokio::test]
++async fn an_existing_host_program_that_isnt_there_fails_as_not_installed() {
++    let home = TempDir::new("client");
++    let client = connect_with_program(&home, HostProgram::existing("corridor-test-no-such-host"));
++    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
++    assert_eq!(
++        failed,
++        State::Failed(Error::InstallFailed {
++            reason: "the host program corridor-test-no-such-host isn't on the remote".into()
++        })
++    );
++}
++
++#[tokio::test]
++async fn an_existing_host_program_that_cant_be_started_as_it_is_is_refused() {
++    let home = TempDir::new("client");
++    let error = Client::<Notes>::builder(Target::local(home.path()))
++        .host_program(HostProgram::existing("notes; rm -rf ~"))
++        .connect()
++        .unwrap_err();
++    assert!(matches!(error, Error::InstallFailed { .. }), "{error:?}");
++}
++
+ pub(super) fn quick() -> Timing {
+     Timing {
+         first_backoff: Duration::from_millis(20),
+diff --git a/src/lib.rs b/src/lib.rs
+index 6dbe5b7..0cec284 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -16,7 +16,7 @@ mod transport;
+ mod wire;
+ 
+ pub use client::{
+-    Builder, ByteStream, Client, Error, HostInfo, State, Subscription, Target, Update,
++    Builder, ByteStream, Client, Error, HostInfo, HostProgram, State, Subscription, Target, Update,
+ };
+ pub use protocol::Protocol;
+ pub use remote_error::RemoteError;
