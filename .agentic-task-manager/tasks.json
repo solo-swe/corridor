@@ -698,13 +698,13 @@
       "description": "Decide what corridor measures and what counts as good, before any benchmark is written. Agreed in CR-2.\n\n## Change\n`docs/adr/0001-kpis.md`, the repository's first ADR (context, decision, consequences). For each KPI: what it measures, how (which fixture and payload sizes, cold or warm), the unit, and a target or budget per transport where one can be set now (`Local` first; `SystemSsh` against the CI container later). Candidates to decide on:\n- time to connect: cold, and with a pipelined first call;\n- call round trip, p50 and p99, small and 1 MiB payloads;\n- bytes-stream throughput;\n- call latency while a download runs (interactive before bulk, [the design](docs/design.md) §5);\n- subscription events per second;\n- the cost of an open stream, up to the 64 limit;\n- memory per connection;\n- time to reconnect after a drop, and to `Resubscribed`;\n- time to install a bridge of a few MB;\n- frame encode and decode throughput (the wire alone).\n\nAlso which of them CI checks against a budget, and which are only recorded.\n\n## Review\nWith the user: commit the draft, open its review with `atm review create --file docs/adr/0001-kpis.md`, and settle it there.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "in_progress",
       "dependencies": [],
       "files": [
         "docs/adr/0001-kpis.md"
       ],
       "created_at": "2026-12-02T16:43:13Z",
-      "updated_at": "2026-12-03T06:18:39Z",
+      "updated_at": "2026-12-03T06:27:31Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -716,23 +716,34 @@
       "sprint": "Corridor on SSH",
       "with": "user",
       "number": 11,
-      "started_at": "2026-12-03T06:17:27Z",
+      "started_at": "2026-12-03T06:27:31Z",
       "started_by": "claude:3d78b292",
-      "commit": "001737072a4ef585e5da30191369d9617163ec84",
+      "commit": "a3e8c6b69cfef151ea462277d9c934afcb9c9f5b",
       "code_reviews": [
         {
           "id": "01a23a8e-126c-7730-b7ef-8d37bf515f00",
           "ref": "CR-10"
         }
       ],
-      "review_requested_at": "2026-12-03T06:18:39Z",
-      "review_state": "waiting",
       "notes": [
         {
           "at": "2026-12-03T06:18:39Z",
           "kind": "review",
           "text": "CR-10: ADR 0001: corridor’s KPIs",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T06:27:17Z",
+          "kind": "note",
+          "text": "Approved: in CR-10 (round 2)",
+          "by": "Hakan Serce"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-03T06:18:39Z",
+          "to": "2026-12-03T06:27:17Z",
+          "outcome": "approved"
         }
       ]
     },
