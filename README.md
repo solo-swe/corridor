@@ -16,6 +16,13 @@ The app declares the messages it exchanges with its remote side, and corridor ta
 > **Status:** 0.0.0 is a placeholder that holds the name. The design is in [docs/design.md](docs/design.md); 0.1.0
 > brings the library.
 
+## Examples
+
+Small apps in [examples/](examples/), each runnable on one machine with `--local`:
+
+- [chat](examples/chat/): one binary as the client, the bridge and the person on the remote side. A message goes out
+  as a call and comes back with an ACK, and the client subscribes to the other side's messages.
+
 ## License
 
 Apache-2.0, see [LICENSE](LICENSE).

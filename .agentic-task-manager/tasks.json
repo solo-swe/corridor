@@ -1113,7 +1113,7 @@
       "description": "A bytes stream runs at 68–76% of `cat` streaming the same bytes over `Local` ([ADR 0001](docs/adr/0001-kpis.md), KPI 4), under its 80% target. The KPI benchmark (`benches/kpis.rs`) reports the miss as known, citing this task, and doesn't fail `--check` on it.\n\n## Change\n- Profile the bytes path on both sides: the bridge's `ByteSink` writes and frame encoding, the outgoing queue, `CREDIT` round trips, and the client's reader with its copies into the app's buffer.\n- Fix what costs the most, without changing the wire (or changing it as a versioned wire change, with the user's agreement).\n- Once the share is over 80% in three runs, remove the known miss from `benches/kpis/measure.rs`, so CI gates on it.\n\n## Tests\nThe scenario suite and the unit tests still pass; `cargo bench --bench kpis -- --check` passes with the gate enforced.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "todo",
       "dependencies": [
         "01a237a3-87a0-7533-8ac9-bb2fc96e4a1e"
       ],
@@ -1122,7 +1122,7 @@
         "benches/kpis/measure.rs"
       ],
       "created_at": "2026-12-03T06:54:59Z",
-      "updated_at": "2026-12-03T07:26:07Z",
+      "updated_at": "2026-12-03T07:43:38Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1133,8 +1133,22 @@
       ],
       "sprint": "Corridor on SSH",
       "number": 19,
-      "started_at": "2026-12-03T07:26:07Z",
-      "started_by": "claude:3d78b292"
+      "commit": "b4b6e2ed1c6a51e469764688137ba240d5f95dd6",
+      "attempts": [
+        {
+          "from": "2026-12-03T07:26:07Z",
+          "to": "2026-12-03T07:43:38Z",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "notes": [
+        {
+          "at": "2026-12-03T07:43:38Z",
+          "kind": "handoff",
+          "text": "Partial (b4b6e2e): lazier reader compaction with 32 KiB reads (idle heap 49 KiB), and a read takes every chunk already there. About 70% of cat, up from 64-65%. Ruled out: smaller bridge flushes, a 4 MiB window, bridge stdout as a non-blocking pipe. Untested: stdin as a pipe (needs tokio net, which adds socket2). Left: the bridge copies each DATA payload 3 times (to_vec, encode, tokio File); an owned-buffer writer would drop one. Measure on a quiet machine.",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a23aaf-5906-71f0-8376-efcdbe277e12",
@@ -1213,7 +1227,7 @@
       "description": "A small chat app in `examples/chat/` that shows a call, a subscription and the bridge relaying to the app's own remote side ([the design](docs/design.md) §3.4, \"relays to a daemon's local socket\").\n\n## Behavior\n- **One binary, three roles:**\n  - `chat <target>`: the client;\n  - `chat corridor`: the bridge, started by corridor over SSH;\n  - `chat serve`: the person on the remote machine, in their own terminal.\n- **A message the client types** goes out as a call, `Send(text)`, which the bridge relays to `chat serve`. `chat serve` prints it and answers, and the client shows the **ACK** (✓, with the round trip's time).\n- **The client subscribes** to the remote person's messages: what they type in `chat serve` arrives as events and is printed as it comes.\n- **The connection's states** (connecting, installing, reconnecting, offline) show as a status line. A dropped link shows `Resubscribed` as \"(reconnected; messages may have been missed)\".\n- **The relay:** `chat serve` listens on a Unix socket in the app's folder on the remote (mode 0600). The bridge connects to it, and when no one is serving, its handler answers with a retryable `RemoteError` (\"no one is on the other side\").\n- **Targets:** `Target::ssh` from the command line, and `--local` for trying both sides on one machine (`Target::local` with a temporary home). The bridge is installed with `Bridge::bundled`, from a folder of builds that a README line says how to make for the remote's platform; with `--local`, the running binary itself.\n\n## Done when\n- `cargo run --example chat -- --local` lets two terminals chat on one machine, as the example's README shows.\n- It builds in CI (`cargo build --all-targets` already builds examples), with no new dependency beyond what corridor and its dev dependencies have, or one proposed first.\n- The README has a short section pointing to the examples.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [],
       "files": [
         "examples/chat/",
@@ -1221,7 +1235,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T07:29:10Z",
-      "updated_at": "2026-12-03T07:29:10Z",
+      "updated_at": "2026-12-03T07:43:42Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1231,7 +1245,9 @@
         }
       ],
       "sprint": "Corridor on SSH",
-      "number": 21
+      "number": 21,
+      "started_at": "2026-12-03T07:43:42Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23ace-a2f6-7062-88ea-c39f1dfe09c1",
