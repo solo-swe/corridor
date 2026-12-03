@@ -404,11 +404,17 @@ the one for the remote's `uname -sm`:
 
 `HostProgram` says where the binaries come from:
 
-- `bundled(dir)`: in the app's own bundle, one per target. The simplest, but each binary adds a few MB to the app;
+- `bundled(dir)`: in the app's own bundle, one file per target, named for it (`dir/x86_64-unknown-linux-musl`, …;
+  `universal-apple-darwin` serves both Macs). The simplest, but each binary adds a few MB to the app. A remote whose
+  platform has no file is `UnsupportedPlatform`;
 - `release { base_url, sums }`: downloaded once by the client from the app's release, checked against the release's
   `SHA256SUMS`, then cached;
-- `existing { command }`: a program already installed on the remote (from a package manager, say), used when its
-  `--corridor-version` matches. Nothing is installed.
+- `existing(command)`: a program already installed on the remote (from a package manager, say), started as
+  `exec <command> corridor`. Nothing is installed; its HELLO says whether it speaks the client's protocol (§6.3). The
+  command is a path or a name on the remote's `PATH`, of letters, digits, `_`, `.`, `/` and `-`, optionally after
+  `~/`; one that isn't there (`sh`'s exit 127) is `InstallFailed`.
+
+Without a `HostProgram`, a remote that lacks the host program is `InstallFailed`.
 
 ### 6.2 Installed: uploaded by the client (proposed), not downloaded by the remote
 
@@ -437,6 +443,14 @@ sequenceDiagram
   match `^[a-z0-9][a-z0-9.-]{0,63}$`. No path or string from the remote side is ever put into a command.
 - **`.part`, then a rename**, so a cut upload leaves nothing half-installed. Running it once with `--version` before
   the rename catches a wrong architecture.
+- **The check** is one fixed command: the `.part`'s SHA-256 from `sha256sum`, or `shasum -a 256` on macOS, against
+  the sum the client computed of its copy; then `chmod 700`, `--version` printing exactly the release, and `mv`. A
+  `.part` that fails is deleted, and the client fails with `InstallFailed` saying which check: the sum (66), the run
+  (67), or no tool to sum with (68).
+- **While installing**, the state is `Installing { sent, total }`, updated every 64 KiB. Requests the app makes wait
+  for the connection, as they do while connecting: no host program ran, so the first connection's pipelined requests
+  were never seen, and they go again. A connection that breaks mid-install is retried after a backoff; a host program
+  still missing right after an install is `InstallFailed`.
 - **The install folder** is `$XDG_DATA_HOME/<app>/corridor/` (default `~/.local/share/<app>/corridor/`), mode 0700,
   files 0700. On macOS the same path, not `~/Library`: it's a CLI-style tool reached over SSH.
 

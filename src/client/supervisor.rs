@@ -5,12 +5,15 @@ mod link;
 
 use std::collections::BTreeMap;
 use std::io;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
+use super::install::{self, Installed};
 use super::{Error, State, backoff};
+use crate::names::Version;
 use crate::transport::{Transport, no_key_waiting};
 use crate::wire::messages::{App, StreamKind};
 
@@ -98,9 +101,34 @@ impl Wanted {
 #[derive(Debug)]
 enum Outcome {
     Lost,
+    /// The start command said the host program isn't there.
+    Missing,
     Offline,
     Failed(Error),
     Closed(Option<oneshot::Sender<()>>),
+}
+
+/// How the host program is started, and installed when it isn't there.
+#[derive(Debug)]
+pub(crate) struct Start {
+    /// The start command.
+    pub(crate) command: String,
+    /// Its exit code when the host program isn't there.
+    pub(crate) missing: i32,
+    /// The app's builds to install from, if it has any.
+    pub(crate) builds: Option<PathBuf>,
+    /// The client's release, which the install names and checks.
+    pub(crate) release: Version,
+    /// Why the client fails when the host program isn't there and it has no builds to install.
+    pub(crate) absent: String,
+}
+
+/// How an install between connections ended.
+enum Installing {
+    Done,
+    Lost,
+    Failed(Error),
+    Stopped(Next),
 }
 
 /// What comes after a wait between connections.
@@ -113,7 +141,7 @@ enum Next {
 
 pub(crate) struct Supervisor<T> {
     transport: T,
-    command: String,
+    start: Start,
     app: App,
     timing: Timing,
     commands: mpsc::UnboundedReceiver<Command>,
@@ -124,7 +152,7 @@ pub(crate) struct Supervisor<T> {
 impl<T: Transport> Supervisor<T> {
     pub(crate) fn new(
         transport: T,
-        command: String,
+        start: Start,
         app: App,
         timing: Timing,
         commands: mpsc::UnboundedReceiver<Command>,
@@ -132,7 +160,7 @@ impl<T: Transport> Supervisor<T> {
     ) -> Self {
         Self {
             transport,
-            command,
+            start,
             app,
             timing,
             commands,
@@ -143,17 +171,32 @@ impl<T: Transport> Supervisor<T> {
 
     pub(crate) async fn run(mut self) {
         let mut attempt = 0_u32;
+        // Whether the host program was installed since the last connection that reached the HELLO.
+        let mut installed = false;
         let reply = loop {
             self.state.send_replace(State::Connecting);
             let (outcome, connected) = self.connection().await;
             if connected {
                 attempt = 0;
+                installed = false;
             }
             let mut next = match outcome {
                 Outcome::Lost => {
                     attempt = attempt.saturating_add(1);
                     self.backoff(attempt).await
                 }
+                Outcome::Missing => match self.install(&mut installed).await {
+                    Installing::Done => Next::Connect,
+                    Installing::Lost => {
+                        attempt = attempt.saturating_add(1);
+                        self.backoff(attempt).await
+                    }
+                    Installing::Failed(error) => {
+                        attempt = 0;
+                        self.stopped(State::Failed(error.clone()), &error).await
+                    }
+                    Installing::Stopped(next) => next,
+                },
                 Outcome::Offline => Next::Offline,
                 Outcome::Failed(error) => {
                     attempt = 0;
@@ -177,6 +220,54 @@ impl<T: Transport> Supervisor<T> {
         tracing::debug!("client closed");
         if let Some(reply) = reply {
             let _ = reply.send(());
+        }
+    }
+
+    /// Installs the host program from the app's builds, as [`State::Installing`], once between connections that
+    /// reach the HELLO. Streams the app opens meanwhile wait for the connection.
+    async fn install(&mut self, installed: &mut bool) -> Installing {
+        let Some(builds) = &self.start.builds else {
+            return Installing::Failed(Error::InstallFailed {
+                reason: self.start.absent.clone(),
+            });
+        };
+        if *installed {
+            return Installing::Failed(Error::InstallFailed {
+                reason: "the host program is still missing after it was installed".into(),
+            });
+        }
+        let work = install::install(
+            &self.transport,
+            builds,
+            &self.app.name,
+            &self.start.release,
+            &self.state,
+        );
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                done = &mut work => return match done {
+                    Installed::Done => {
+                        *installed = true;
+                        Installing::Done
+                    }
+                    Installed::Lost => Installing::Lost,
+                    Installed::Failed(error) => Installing::Failed(error),
+                },
+                command = self.commands.recv() => match command {
+                    None => return Installing::Stopped(Next::Closed(None)),
+                    Some(Command::Close(reply)) => return Installing::Stopped(Next::Closed(Some(reply))),
+                    Some(Command::GoOffline) => return Installing::Stopped(Next::Offline),
+                    Some(Command::Retry | Command::Consumed(..)) => {}
+                    Some(Command::Open(request)) => want(&mut self.wanted, request),
+                    Some(Command::Cancel(ticket)) => {
+                        self.wanted.remove(&ticket);
+                    }
+                    Some(Command::Trust(_, reply)) => {
+                        let _ = reply.send(Err(no_key_waiting()));
+                    }
+                },
+            }
         }
     }
 
@@ -265,14 +356,18 @@ impl<T: Transport> Supervisor<T> {
     }
 
     fn want(&mut self, request: Request) {
-        self.wanted.insert(
-            request.ticket,
-            Wanted {
-                kind: request.kind,
-                payload: request.payload,
-                to_app: request.to_app,
-                resubscribe: false,
-            },
-        );
+        want(&mut self.wanted, request);
     }
+}
+
+fn want(wanted: &mut BTreeMap<Ticket, Wanted>, request: Request) {
+    wanted.insert(
+        request.ticket,
+        Wanted {
+            kind: request.kind,
+            payload: request.payload,
+            to_app: request.to_app,
+            resubscribe: false,
+        },
+    );
 }

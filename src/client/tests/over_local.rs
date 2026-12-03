@@ -7,24 +7,114 @@ use std::os::unix::fs::PermissionsExt;
 use super::*;
 use crate::testing::TempDir;
 
+/// The test host program: a script that runs this test binary as the process tests' `host_program`. It answers
+/// `--version` itself, since the test harness prints its own lines.
+fn host_script() -> String {
+    let exe = std::env::current_exe().unwrap();
+    let exe = exe.to_str().unwrap();
+    assert!(!exe.contains('\''), "the test binary's path has a quote");
+    format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.4.0; exit 0; fi\n\
+         CORRIDOR_TEST_HOST=\"$1\" exec '{exe}' host::process::tests::host_program --exact --ignored --nocapture --test-threads=1\n"
+    )
+}
+
+fn write_program(path: &std::path::Path) {
+    fs::write(path, host_script()).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
 /// A home folder with the test host program installed in it.
 pub(super) fn home_with_host_program() -> TempDir {
     let home = TempDir::new("client");
     let folder = home.path().join(".local/share/notes/corridor");
     fs::create_dir_all(&folder).unwrap();
-    let exe = std::env::current_exe().unwrap();
-    let exe = exe.to_str().unwrap();
-    assert!(!exe.contains('\''), "the test binary's path has a quote");
-    let program = folder.join("notes-1.4.0");
-    fs::write(
-        &program,
-        format!(
-            "#!/bin/sh\nCORRIDOR_TEST_HOST=\"$1\" exec '{exe}' host::process::tests::host_program --exact --ignored --nocapture --test-threads=1\n"
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    write_program(&folder.join("notes-1.4.0"));
     home
+}
+
+/// A folder of builds holding the test host program for every platform the tests may run on.
+fn builds() -> TempDir {
+    let dir = TempDir::new("builds");
+    for target in [
+        "x86_64-unknown-linux-musl",
+        "aarch64-unknown-linux-musl",
+        "universal-apple-darwin",
+    ] {
+        fs::write(dir.path().join(target), host_script()).unwrap();
+    }
+    dir
+}
+
+fn connect_with_program(home: &TempDir, program: HostProgram) -> Client<Notes> {
+    Client::<Notes>::builder(Target::local(home.path()))
+        .host_program(program)
+        .timing(quick())
+        .connect()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_missing_host_program_is_installed_from_the_apps_builds_and_connected() {
+    let home = TempDir::new("client");
+    let builds = builds();
+    let client = connect_with_program(&home, HostProgram::bundled(builds.path()));
+    assert_eq!(
+        client.call(Call::Echo("hi".into())).await,
+        Ok("hi".into()),
+        "a call made at once waits through the install"
+    );
+    assert!(matches!(*client.state().borrow(), State::Connected(_)));
+    let installed = home.path().join(".local/share/notes/corridor/notes-1.4.0");
+    assert_eq!(fs::read_to_string(installed).unwrap(), host_script());
+    client.close().await;
+}
+
+#[tokio::test]
+async fn a_remote_without_a_build_for_it_is_unsupported() {
+    let home = TempDir::new("client");
+    let empty = TempDir::new("builds");
+    let client = connect_with_program(&home, HostProgram::bundled(empty.path()));
+    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
+    assert!(
+        matches!(failed, State::Failed(Error::UnsupportedPlatform { .. })),
+        "{failed:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_existing_host_program_is_started_where_it_is_and_nothing_is_installed() {
+    let home = TempDir::new("client");
+    let elsewhere = TempDir::new("existing");
+    let program = elsewhere.path().join("notes-host");
+    write_program(&program);
+    let client = connect_with_program(&home, HostProgram::existing(program.to_str().unwrap()));
+    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
+    assert!(!home.path().join(".local").exists());
+    client.close().await;
+}
+
+#[tokio::test]
+async fn an_existing_host_program_that_isnt_there_fails_as_not_installed() {
+    let home = TempDir::new("client");
+    let client = connect_with_program(&home, HostProgram::existing("corridor-test-no-such-host"));
+    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
+    assert_eq!(
+        failed,
+        State::Failed(Error::InstallFailed {
+            reason: "the host program corridor-test-no-such-host isn't on the remote".into()
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_existing_host_program_that_cant_be_started_as_it_is_is_refused() {
+    let home = TempDir::new("client");
+    let error = Client::<Notes>::builder(Target::local(home.path()))
+        .host_program(HostProgram::existing("notes; rm -rf ~"))
+        .connect()
+        .unwrap_err();
+    assert!(matches!(error, Error::InstallFailed { .. }), "{error:?}");
 }
 
 pub(super) fn quick() -> Timing {

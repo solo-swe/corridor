@@ -11,7 +11,6 @@ use tokio::time::{Instant, timeout};
 
 use super::{Command, Error, Incoming, Outcome, State, Supervisor, Ticket};
 use crate::RemoteError;
-use crate::client::start::MISSING;
 use crate::transport::{Channel, Transport};
 use crate::wire::flow::RecvWindow;
 use crate::wire::frame::{Frame, Kind};
@@ -157,7 +156,7 @@ impl Link {
 impl<T: Transport> Supervisor<T> {
     /// Runs one connection, to its end; and whether it got as far as the host's HELLO.
     pub(super) async fn connection(&mut self) -> (Outcome, bool) {
-        let channel = match self.transport.open(&self.command).await {
+        let channel = match self.transport.open(&self.start.command).await {
             Ok(channel) => channel,
             Err(error) => {
                 tracing::warn!(%error, "starting the host program failed");
@@ -267,10 +266,8 @@ impl<T: Transport> Supervisor<T> {
                 tracing::debug!(?code, stderr = %tail.escape_ascii(), "the host program ended");
                 if link.hello {
                     Outcome::Lost
-                } else if code == Some(MISSING) {
-                    Outcome::Failed(Error::InstallFailed {
-                        reason: "the host program isn't installed on the remote".into(),
-                    })
+                } else if code == Some(self.start.missing) {
+                    Outcome::Missing
                 } else if let Some(error) = self.transport.explain(code, &tail).await {
                     Outcome::Failed(error)
                 } else {
@@ -279,6 +276,8 @@ impl<T: Transport> Supervisor<T> {
             }
         };
         let error = match &outcome {
+            // No host program ran, so nothing the client sent was seen: its streams wait for the next connection.
+            Outcome::Missing => return outcome,
             Outcome::Failed(error) => error.clone(),
             _ => Error::LinkLost,
         };

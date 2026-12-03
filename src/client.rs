@@ -3,6 +3,7 @@
 
 mod backoff;
 mod error;
+mod install;
 mod start;
 mod state;
 mod supervisor;
@@ -22,12 +23,14 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 pub(crate) use backoff::random;
 pub use error::Error;
+pub use install::HostProgram;
 pub use state::{HostInfo, State};
 pub use target::Target;
 
 use std::path::PathBuf;
 
-use self::supervisor::{Command, Incoming, Request, Supervisor, Ticket, Timing};
+use self::install::Source;
+use self::supervisor::{Command, Incoming, Request, Start, Supervisor, Ticket, Timing};
 use self::target::Reach;
 use crate::Protocol;
 use crate::names::{AppName, Version};
@@ -127,6 +130,7 @@ impl<P: Protocol> Client<P> {
     pub fn builder(target: Target) -> Builder<P> {
         Builder {
             target,
+            host_program: None,
             known_hosts: None,
             timing: Timing::default(),
             #[cfg(test)]
@@ -269,6 +273,7 @@ impl<P: Protocol> Client<P> {
 #[derive(Debug)]
 pub struct Builder<P> {
     target: Target,
+    host_program: Option<HostProgram>,
     known_hosts: Option<PathBuf>,
     timing: Timing,
     /// The `ssh` and `ssh-keygen` to run, in place of those on `PATH`.
@@ -287,13 +292,22 @@ impl<P: Protocol> Builder<P> {
         self
     }
 
+    /// Where the host program comes from when the remote doesn't have this release ([`HostProgram`]). Without one, a
+    /// remote that doesn't have it is [`Error::InstallFailed`].
+    #[must_use]
+    pub fn host_program(mut self, program: HostProgram) -> Self {
+        self.host_program = Some(program);
+        self
+    }
+
     /// Starts connecting, in the background, and returns the client at once.
     ///
     /// # Errors
     ///
     /// [`Error::ProtocolMismatch`] when the protocol's `NAME` or `RELEASE` don't match `^[a-z0-9][a-z0-9.-]{0,63}$`;
     /// [`Error::AuthFailed`] for an ssh destination that is empty, starts with `-` or has spaces or control
-    /// characters, or when there is no home folder for the known-hosts file and none was given.
+    /// characters, or when there is no home folder for the known-hosts file and none was given;
+    /// [`Error::InstallFailed`] for an [`existing`](HostProgram::existing) command that can't be started as it is.
     ///
     /// # Panics
     ///
@@ -341,7 +355,30 @@ impl<P: Protocol> Builder<P> {
             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
         let release = Version::new(P::RELEASE)
             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
-        let command = start::command(&name, &release);
+        let start = match self.host_program.map(|program| program.0) {
+            Some(Source::Existing(program)) => {
+                install::check_existing(&program)?;
+                Start {
+                    command: start::existing(&program),
+                    missing: start::NOT_FOUND,
+                    builds: None,
+                    absent: format!("the host program {program} isn't on the remote"),
+                    release,
+                }
+            }
+            builds => Start {
+                command: start::command(&name, &release),
+                missing: start::MISSING,
+                absent: "the host program isn't installed on the remote, and the client has no \
+                         builds to install"
+                    .into(),
+                builds: match builds {
+                    Some(Source::Bundled(dir)) => Some(dir),
+                    _ => None,
+                },
+                release,
+            },
+        };
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let (state_tx, state) = watch::channel(State::Connecting);
         let app = App {
@@ -349,7 +386,7 @@ impl<P: Protocol> Builder<P> {
             version: P::VERSION,
         };
         tokio::spawn(
-            Supervisor::new(transport, command, app, self.timing, commands_rx, state_tx).run(),
+            Supervisor::new(transport, start, app, self.timing, commands_rx, state_tx).run(),
         );
         Ok(Client {
             shared: Arc::new(Shared {

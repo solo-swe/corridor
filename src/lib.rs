@@ -16,7 +16,7 @@ mod transport;
 mod wire;
 
 pub use client::{
-    Builder, ByteStream, Client, Error, HostInfo, State, Subscription, Target, Update,
+    Builder, ByteStream, Client, Error, HostInfo, HostProgram, State, Subscription, Target, Update,
 };
 pub use protocol::Protocol;
 pub use remote_error::RemoteError;

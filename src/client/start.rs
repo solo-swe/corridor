@@ -16,6 +16,22 @@ pub(crate) fn command(name: &AppName, release: &Version) -> String {
     )
 }
 
+/// Sets `d` to the install folder, as [`command`] finds it.
+pub(crate) fn folder(name: &AppName) -> String {
+    format!(
+        "d=${{XDG_DATA_HOME:-}}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; d=$d/{name}/corridor"
+    )
+}
+
+/// What a command that is missing exits with in `sh`.
+pub(crate) const NOT_FOUND: i32 = 127;
+
+/// Starts an existing host program, checked with `install::check_existing`, as `<program> corridor`: exits
+/// [`NOT_FOUND`] when it isn't there.
+pub(crate) fn existing(program: &str) -> String {
+    format!("exec {program} corridor")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

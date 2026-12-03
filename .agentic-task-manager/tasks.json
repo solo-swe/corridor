@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 17,
+    "next_number": 18,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -397,7 +397,7 @@
       "description": "From [the design](docs/design.md) §4.1–§4.4.\n\n## Change\n- `SystemSsh`: the system's `ssh` as a child process with `-T`, `BatchMode=yes`, keep-alives and `StrictHostKeyChecking=yes`; the fixed start command.\n- The `Route` trait (finding machines, trusting host keys, logging in, reading stderr) and `OpenSsh`: errors mapped from `ssh`'s exit and stderr to `AuthFailed`, `HostKeyUnknown { fingerprint }` (read with `ssh-keyscan`), `HostKeyChanged`; corridor's own known-hosts file as a second `UserKnownHostsFile`, written only after the app confirms; the user's `~/.ssh/known_hosts` never edited.\n\n## Tests\nThe built command for each option; the error mapping from recorded stderr; the known-hosts file written only on confirmation. Real SSH is the SSH test job's task.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9ca920b0d4"
       ],
@@ -405,7 +405,7 @@
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-03T02:15:39Z",
+      "updated_at": "2026-12-03T02:35:18Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -423,10 +423,25 @@
           "kind": "note",
           "text": "From COR-5: `Target` (`src/client/target.rs`) has only `Target::local` so far; `Target::ssh` and its `Reach` variant come here, matched in `Builder::connect`. Early ends are classified in `wrap_up` (`src/client/supervisor/link.rs`): the stderr tail and exit code are there for mapping `ssh` errors to `AuthFailed` and the host-key errors. The start command is `start::command`.",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T02:35:18Z",
+          "kind": "review",
+          "text": "CR-6: SystemSsh and the OpenSsh route",
+          "by": "claude:3d78b292"
         }
       ],
       "started_at": "2026-12-03T02:15:39Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "7f6e968e8b54c30a0d6fb53e8caed5c5531d1678",
+      "code_reviews": [
+        {
+          "id": "01a239c1-998b-74ca-b950-8cc50dba1f5e",
+          "ref": "CR-6"
+        }
+      ],
+      "review_requested_at": "2026-12-03T02:35:18Z",
+      "review_state": "waiting"
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9e2961d990",
@@ -484,7 +499,7 @@
       "description": "From [the design](docs/design.md) §6.1–§6.3.\n\n## Change\n- On exit 65: `uname -sm`, the matching build from `HostProgram` (`bundled`, `release` with `SHA256SUMS`, `existing` with `--corridor-version`).\n- The upload: fixed commands only (the version and app name matching `^[a-z0-9][a-z0-9.-]{0,63}$`), `umask 077`, the binary on stdin to `<app>-<version>.part`, its sha256 checked on the remote, `chmod 700`, `--version` run, then the rename. The folder `$XDG_DATA_HOME/<app>/corridor/`.\n- `Installing` with its progress.\n\n## Tests\nOver `Local` with a temporary home: missing then installed, a wrong checksum refused, a cut upload leaving only a `.part`, a wrong architecture caught by `--version`, a name or version outside the pattern refused before any command, `existing` used when its version matches.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9b7d4968cd",
         "01a23587-2d96-73e1-9956-ae9ca920b0d4"
@@ -493,7 +508,7 @@
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-02T20:55:38Z",
+      "updated_at": "2026-12-03T02:35:19Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -512,7 +527,9 @@
           "text": "From COR-5: `HostProgram` and `Builder::host_program` come here (COR-5 left them out, as they mean nothing without installing). Until this task, the client treats exit 65 before the HELLO as `Failed(InstallFailed)` (`src/client/supervisor/link.rs`, `wrap_up`); here it becomes `Installing`, then `Connecting` again. The start command is `src/client/start.rs`.",
           "by": "claude:3d78b292"
         }
-      ]
+      ],
+      "started_at": "2026-12-03T02:35:19Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23587-2d96-73e1-9956-aea071ed3c27",
@@ -778,6 +795,29 @@
       "updated_by": "claude:3d78b292",
       "with": "user",
       "number": 16
+    },
+    {
+      "id": "01a23a42-31b7-7557-b264-f13fcd4a6508",
+      "name": "HostProgram::release: builds downloaded from the app's release",
+      "type": "feature",
+      "priority": "P2",
+      "description": "Split from COR-8, which does `bundled(dir)` and `existing`. From [the design](docs/design.md) §6.1.\n\n## Change\n- `HostProgram::release { base_url, sums }`: the client downloads the build for the remote's target once from the app's release, checks it against the release's `SHA256SUMS`, caches it on the local machine, then installs it as COR-8 does.\n- Needs an HTTP client with TLS: **propose the crate first** (for example `ureq` with rustls, or `reqwest`), and `cargo deny check` passes.\n\n## Tests\nAgainst a local HTTP server in the test: a download checked and cached, a wrong sum refused, a missing target, the cache reused without a download.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23587-2d96-73e1-9956-ae9f8282d4bc"
+      ],
+      "files": [
+        "src/client/install.rs",
+        "Cargo.toml",
+        "docs/design.md"
+      ],
+      "created_at": "2026-12-03T04:55:46Z",
+      "updated_at": "2026-12-03T04:55:46Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "number": 17
     }
   ]
 }
