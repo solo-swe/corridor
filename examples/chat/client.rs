@@ -13,7 +13,7 @@ use crate::link::{Call, ChatLink, Listen};
 
 /// Where the other side is.
 pub enum Remote {
-    /// This machine, under the temporary folder, with the workspace's build of corridor's bridge.
+    /// This machine, under the temporary folder.
     Local,
     /// An SSH destination.
     Ssh(String),

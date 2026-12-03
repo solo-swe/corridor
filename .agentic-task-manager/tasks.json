@@ -1255,7 +1255,7 @@
       "description": "A small chat app in `examples/chat/` that shows a call, a subscription and the bridge relaying to the app's own remote side ([the design](docs/design.md) §3.4, \"relays to a daemon's local socket\").\n\n## Behavior\n- **One binary, three roles:**\n  - `chat <target>`: the client;\n  - `chat corridor`: the bridge, started by corridor over SSH;\n  - `chat serve`: the person on the remote machine, in their own terminal.\n- **A message the client types** goes out as a call, `Send(text)`, which the bridge relays to `chat serve`. `chat serve` prints it and answers, and the client shows the **ACK** (✓, with the round trip's time).\n- **The client subscribes** to the remote person's messages: what they type in `chat serve` arrives as events and is printed as it comes.\n- **The connection's states** (connecting, installing, reconnecting, offline) show as a status line. A dropped link shows `Resubscribed` as \"(reconnected; messages may have been missed)\".\n- **The relay:** `chat serve` listens on a Unix socket in the app's folder on the remote (mode 0600). The bridge connects to it, and when no one is serving, its handler answers with a retryable `RemoteError` (\"no one is on the other side\").\n- **Targets:** `Target::ssh` from the command line, and `--local` for trying both sides on one machine (`Target::local` with a temporary home). The bridge is installed with `Bridge::bundled`, from a folder of builds that a README line says how to make for the remote's platform; with `--local`, the running binary itself.\n\n## Done when\n- `cargo run --example chat -- --local` lets two terminals chat on one machine, as the example's README shows.\n- It builds in CI (`cargo build --all-targets` already builds examples), with no new dependency beyond what corridor and its dev dependencies have, or one proposed first.\n- The README has a short section pointing to the examples.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9"
       ],
@@ -1265,7 +1265,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T07:29:10Z",
-      "updated_at": "2026-12-03T09:59:24Z",
+      "updated_at": "2026-12-03T10:23:20Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1278,7 +1278,7 @@
       "number": 21,
       "started_at": "2026-12-03T09:59:24Z",
       "started_by": "claude:3d78b292",
-      "commit": "950cffa253b2243b57a24ed11a41fe7705a6c5cf",
+      "commit": "15f1630b804fbd5f4fe0f2bbe432a333da3d7231",
       "code_reviews": [
         {
           "id": "01a23adf-9736-7238-b3b2-848638a30a22",
@@ -1303,6 +1303,12 @@
           "kind": "rejection",
           "text": "CR-14 round 1: 4 open comments",
           "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T10:23:20Z",
+          "kind": "review",
+          "text": "CR-14: round 2",
+          "by": "claude:3d78b292"
         }
       ],
       "reviews": [
@@ -1311,7 +1317,9 @@
           "to": "2026-12-03T09:52:18Z",
           "outcome": "changes_requested"
         }
-      ]
+      ],
+      "review_requested_at": "2026-12-03T10:23:20Z",
+      "review_state": "waiting"
     },
     {
       "id": "01a23ace-a2f6-7062-88ea-c39f1dfe09c1",
@@ -1324,7 +1332,7 @@
       "description": "A small app in `examples/fetch/` that shows what the chat example doesn't: a bytes stream with flow control, the install's progress, and a drop in the middle of a download.\n\n## Behavior\n- **One binary:** `fetch <target> ls [dir]`, `fetch <target> get <remote path> [local path]`, and `fetch corridor` as the bridge.\n- **`ls`** is a call that answers with a remote folder's entries: name, size, and whether it's a folder.\n- **`get`** is a bytes stream of the file, written to disk as it comes, with a progress line (bytes, rate). A slow disk holds the remote back by flow control, not by memory.\n- **Paths are the app's own rules, in its handler:** only under the remote user's home, no `..` out of it; a refused path is a `RemoteError` the client prints.\n- **The install shows:** on a first connect, `State::Installing { sent, total }` drives a progress line.\n- **A drop mid-download** fails the stream with `LinkLost`. The example says so and tells the user to run `get` again, since corridor never resends by itself.\n- **Targets:** `Target::ssh`, and `--local` (`Target::local` on a temporary home seeded with a few files, so the example runs on one machine).\n\n## Done when\n- `cargo run --example fetch -- --local ls` and `… get` work on one machine, as the example's README shows.\n- It builds in CI, with no new dependency, or one proposed first.\n- The README's examples section lists it.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "in_progress",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9"
       ],
@@ -1334,9 +1342,9 @@
         "README.md"
       ],
       "created_at": "2026-12-03T07:29:10Z",
-      "updated_at": "2026-12-03T09:51:56Z",
+      "updated_at": "2026-12-03T10:23:23Z",
       "created_by": "claude:3d78b292",
-      "updated_by": "Hakan Serce",
+      "updated_by": "claude:3d78b292",
       "sprint_history": [
         {
           "sprint": "Corridor on SSH",
@@ -1345,7 +1353,7 @@
       ],
       "sprint": "Corridor on SSH",
       "number": 22,
-      "started_at": "2026-12-03T07:47:46Z",
+      "started_at": "2026-12-03T10:23:23Z",
       "started_by": "claude:3d78b292",
       "commit": "863ee8379a24c4500dfd06529b427d41e21506b7",
       "code_reviews": [
@@ -1354,8 +1362,6 @@
           "ref": "CR-15"
         }
       ],
-      "review_requested_at": "2026-12-03T07:50:05Z",
-      "review_state": "changes_requested",
       "notes": [
         {
           "at": "2026-12-03T07:50:05Z",
@@ -1376,7 +1382,13 @@
           "by": "Hakan Serce"
         }
       ],
-      "reviewed_at": "2026-12-03T09:51:56Z"
+      "reviews": [
+        {
+          "from": "2026-12-03T07:50:05Z",
+          "to": "2026-12-03T09:51:56Z",
+          "outcome": "changes_requested"
+        }
+      ]
     },
     {
       "id": "01a23b05-c31f-72c2-aed7-aabad05e7825",
