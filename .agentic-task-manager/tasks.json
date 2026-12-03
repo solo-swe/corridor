@@ -859,7 +859,7 @@
       "description": "Measure the KPIs that [the KPI ADR](docs/adr/0001-kpis.md) settles, over the scenario suite's fixtures, so each transport gets the same numbers. Agreed in CR-2.\n\n## Change\n- **Propose the dev dependency first** (criterion, with its default features trimmed, against alternatives such as divan), as the Rust guide asks; add it only once agreed, and `cargo deny check` passes.\n- `benches/`: one benchmark per KPI, reusing the fixtures from `tests/scenarios/` (shared through a module both include, not a public API), plus the wire's encode and decode alone.\n- CI: run the benchmarks where the ADR says a budget is checked; elsewhere only build them (`cargo bench --no-run`), so they never break. A CI change needs the user's agreement in the review.\n\n## Done when\nEach KPI in the ADR has a benchmark, and a first set of numbers on `Local` is recorded in the ADR or beside it.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a237a3-87a0-7533-8ac9-bb2d70084454",
         "01a237a3-87a0-7533-8ac9-bb2e74b09c05"
@@ -870,7 +870,7 @@
         ".github/workflows/ci.yml"
       ],
       "created_at": "2026-12-02T16:43:13Z",
-      "updated_at": "2026-12-03T06:32:46Z",
+      "updated_at": "2026-12-03T07:24:44Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -887,10 +887,45 @@
           "kind": "note",
           "text": "From COR-11 (ADR 0001, accepted): four KPIs, round trip (cold, warm), memory, subscriptions, bulk. Every timing runs beside a baseline (the same bytes echoed by `cat` over the same transport) and is reported minus it. Latency p99s need a sampling loop of their own (criterion has none). CI gates only on the counted heap and the same-run ratios.",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T06:58:23Z",
+          "kind": "review",
+          "text": "CR-12: Benchmarks of the KPIs, the first numbers, and a KPI job in CI",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T07:23:49Z",
+          "kind": "note",
+          "text": "Approved: in CR-12 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T07:24:44Z",
+          "kind": "outcome",
+          "text": "Approved in CR-12: benches/kpis.rs (gated, JSON) and benches/throughput.rs (criterion); first numbers in ADR 0001; bulk a known miss for COR-19; a KPIs job in CI.",
+          "by": "claude:3d78b292"
         }
       ],
       "started_at": "2026-12-03T06:32:46Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "8752a17df95b3b4eb56668ffb80cdceb965643dd",
+      "code_reviews": [
+        {
+          "id": "01a23ab2-746e-732b-8471-1570d11efa04",
+          "ref": "CR-12"
+        }
+      ],
+      "review_requested_at": "2026-12-03T06:58:23Z",
+      "reviews": [
+        {
+          "from": "2026-12-03T06:58:23Z",
+          "to": "2026-12-03T07:23:49Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-03T07:24:44Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a237a5-0a47-7650-a429-548a4e63d861",
@@ -1107,16 +1142,14 @@
       "description": "proptest is a dev dependency (added with COR-13), and the Rust guide asks for property tests where the code is algebraic. The wire is: what it encodes, it decodes back.\n\n## Change\n- The guide's Tests section: property tests with proptest for algebraic code (the wire's encoding, the preamble search).\n- Properties for `src/wire/`: any frame within the limits encodes and decodes back to itself, whatever the read sizes it arrives in; any frame past a limit is refused from its header alone; the preamble is found behind any noise up to 64 KiB, and refused past it; the flow-control window never goes negative and gives credit back as the design's §5 says.\n- Next to the unit tests they extend (`src/wire/<module>/tests.rs`), with the default case count, and fixed regressions kept in `proptest-regressions/`.\n\n## Tests\nThese are the tests; `cargo test` stays under a few seconds more.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
-      "dependencies": [
-        "01a237a3-87a0-7533-8ac9-bb2fc96e4a1e"
-      ],
+      "status": "in_progress",
+      "dependencies": [],
       "files": [
         "src/wire/",
         "docs/guides/rust.md"
       ],
       "created_at": "2026-12-03T06:54:59Z",
-      "updated_at": "2026-12-03T06:54:59Z",
+      "updated_at": "2026-12-03T07:23:25Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1126,7 +1159,9 @@
         }
       ],
       "sprint": "Corridor on SSH",
-      "number": 20
+      "number": 20,
+      "started_at": "2026-12-03T07:23:25Z",
+      "started_by": "claude:3d78b292"
     }
   ]
 }

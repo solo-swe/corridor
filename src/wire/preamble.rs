@@ -100,4 +100,46 @@ mod tests {
             Scan::TooMuchNoise
         );
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::*;
+
+        /// Noise of a length in `len` that can't hold a preamble, which starts with `0xFF`: a short random pattern,
+        /// repeated, since generating 64 KiB byte by byte is slow.
+        fn noise(len: std::ops::RangeInclusive<usize>) -> impl Strategy<Value = Vec<u8>> {
+            (len, prop::collection::vec(0_u8..0xFF, 1..64))
+                .prop_map(|(len, pattern)| pattern.into_iter().cycle().take(len).collect())
+        }
+
+        proptest! {
+            #[test]
+            fn the_preamble_is_found_behind_any_noise_up_to_the_limit(
+                noise in noise(0..=MAX_NOISE),
+                frames in prop::collection::vec(any::<u8>(), 0..64),
+            ) {
+                let buf = [&noise[..], PREAMBLE, &frames].concat();
+                prop_assert_eq!(scan(&buf), Scan::Found { end: noise.len() + PREAMBLE.len() });
+            }
+
+            #[test]
+            fn the_preamble_behind_more_noise_than_the_limit_is_refused(
+                noise in noise(MAX_NOISE + 1..=MAX_NOISE + 1024),
+            ) {
+                let buf = [&noise[..], PREAMBLE].concat();
+                prop_assert_eq!(scan(&buf), Scan::TooMuchNoise);
+            }
+
+            #[test]
+            fn any_cut_before_the_preamble_ends_waits_for_more(
+                noise in noise(0..=1024),
+                cut in any::<prop::sample::Index>(),
+            ) {
+                let buf = [&noise[..], PREAMBLE].concat();
+                let cut = cut.index(buf.len());
+                prop_assert_eq!(scan(&buf[..cut]), Scan::NeedMore);
+            }
+        }
+    }
 }

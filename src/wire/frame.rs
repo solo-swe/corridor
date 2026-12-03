@@ -468,4 +468,122 @@ mod tests {
         );
         assert_eq!(frame.into_payload(), b"1");
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::*;
+        use super::{encoded, header};
+
+        /// The largest payload generated for the JSON kinds: the 4 MiB limit itself is a unit test's.
+        const JSON_PAYLOAD: usize = 16 * 1024;
+
+        fn stream() -> impl Strategy<Value = StreamId> {
+            (1..=u32::MAX).prop_map(StreamId::from_wire)
+        }
+
+        fn payload(max: usize) -> impl Strategy<Value = Vec<u8>> {
+            prop::collection::vec(any::<u8>(), 0..=max)
+        }
+
+        /// Any valid frame, of every kind.
+        fn frame() -> impl Strategy<Value = Frame> {
+            prop_oneof![
+                payload(JSON_PAYLOAD).prop_map(|payload| Frame::new(
+                    Kind::Hello,
+                    StreamId::CONNECTION,
+                    payload
+                )
+                .unwrap()),
+                (
+                    prop::sample::select(vec![Kind::Open, Kind::Msg, Kind::End]),
+                    stream(),
+                    payload(JSON_PAYLOAD)
+                )
+                    .prop_map(|(kind, stream, payload)| Frame::new(kind, stream, payload).unwrap()),
+                (stream(), payload(MAX_DATA)).prop_map(|(stream, payload)| Frame::new(
+                    Kind::Data,
+                    stream,
+                    payload
+                )
+                .unwrap()),
+                (stream(), any::<u32>())
+                    .prop_map(|(stream, amount)| Frame::credit(stream, amount).unwrap()),
+                stream().prop_map(|stream| Frame::reset(stream).unwrap()),
+            ]
+        }
+
+        proptest! {
+            #[test]
+            fn any_frame_decodes_back_to_itself(frame in frame()) {
+                let bytes = encoded(&frame);
+                prop_assert_eq!(Frame::decode(&bytes), Ok(Some((frame, bytes.len()))));
+            }
+
+            #[test]
+            fn frames_decode_the_same_whatever_pieces_they_arrive_in(
+                frames in prop::collection::vec(frame(), 1..8),
+                pieces in prop::collection::vec(1_usize..4096, 1..64),
+            ) {
+                let all: Vec<u8> = frames.iter().flat_map(encoded).collect();
+                let mut buffer = Vec::new();
+                let mut decoded = Vec::new();
+                let mut at = 0;
+                for size in pieces.iter().cycle() {
+                    if at == all.len() {
+                        break;
+                    }
+                    let end = (at + size).min(all.len());
+                    buffer.extend_from_slice(&all[at..end]);
+                    at = end;
+                    while let Some((frame, used)) = Frame::decode(&buffer).unwrap() {
+                        decoded.push(frame);
+                        buffer.drain(..used);
+                    }
+                }
+                prop_assert_eq!(decoded, frames);
+                prop_assert!(buffer.is_empty());
+            }
+
+            #[test]
+            fn a_length_past_the_limit_is_refused_from_its_4_bytes(
+                len in u32::try_from(MAX_MSG + HEADER_LEN + 1).unwrap()..=u32::MAX,
+            ) {
+                prop_assert_eq!(
+                    Frame::decode(&len.to_le_bytes()),
+                    Err(FrameError::TooLarge {
+                        len: usize::try_from(len).unwrap() - HEADER_LEN,
+                        max: MAX_MSG,
+                    })
+                );
+            }
+
+            #[test]
+            fn a_payload_size_its_kind_refuses_is_refused_from_the_header(
+                (kind, byte, len) in prop_oneof![
+                    (MAX_DATA + 1..=MAX_MSG).prop_map(|len| (Kind::Data, 4, len)),
+                    (0..=MAX_MSG)
+                        .prop_filter("not a credit's 4 bytes", |len| *len != 4)
+                        .prop_map(|len| (Kind::Credit, 5, len)),
+                    (1..=MAX_MSG).prop_map(|len| (Kind::Reset, 7, len)),
+                ],
+                stream in 1..=u32::MAX,
+            ) {
+                let (min, max) = kind.payload_sizes();
+                prop_assert_eq!(
+                    Frame::decode(&header(len, byte, stream)),
+                    Err(FrameError::WrongSize { kind, len, min, max })
+                );
+            }
+
+            #[test]
+            fn any_bytes_decode_without_panicking_and_a_frame_found_encodes_to_them(
+                bytes in payload(64),
+            ) {
+                if let Ok(Some((frame, used))) = Frame::decode(&bytes) {
+                    prop_assert_eq!(encoded(&frame), &bytes[..used]);
+                }
+            }
+        }
+    }
 }

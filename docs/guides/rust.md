@@ -79,6 +79,10 @@ Written in American English, names, messages and comments alike: `canceled`, `be
   a threshold; tables of cases may be longer, in files of their own.
 - **Integration tests** in `tests/`, one file per area (`tests/wire.rs`, `tests/install.rs`, `tests/ssh.rs`).
 - **Golden vectors** fix the wire's encoding; changing one is a wire version change.
+- **Property tests** with proptest where the code is algebraic: the wire's encoding and decoding, the preamble's
+  search, flow control. They sit in a `properties` module inside the unit tests they extend, run proptest's default
+  number of cases, and keep the regressions proptest finds in `proptest-regressions/`, committed. A strategy that is
+  slow to generate (megabytes byte by byte) is made cheaper, never the case count lowered.
 - **No real network in the default test run.** Real SSH runs in CI's container job only (the design's §10).
 - **Time is controlled:** backoff and keep-alive tests use tokio's paused clock, never real sleeps.
 - **Benchmarks** use criterion, as a dev dependency with its default features trimmed, in `benches/`; they measure

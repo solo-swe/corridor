@@ -201,4 +201,60 @@ mod tests {
             moved += n;
         }
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::*;
+
+        /// A step of a stream: the sender wants to send up to `.0` bytes, then the app reads up to `.1`.
+        fn steps() -> impl Strategy<Value = Vec<(usize, usize)>> {
+            prop::collection::vec((0..=64 * 1024_usize, 0..=64 * 1024_usize), 1..300)
+        }
+
+        proptest! {
+            #[test]
+            fn credit_is_never_lost_overspent_or_held_back(steps in steps()) {
+                let (mut send, mut recv) = (SendCredit::new(), RecvWindow::new());
+                for (wanted, read) in steps {
+                    let sent = send.take(wanted);
+                    prop_assert!(sent <= wanted);
+                    prop_assert_eq!(recv.receive(sent), Ok(()));
+                    if let Some(grant) = recv.consume(read) {
+                        prop_assert!(grant >= GRANT_AT);
+                        prop_assert_eq!(send.grant(grant), Ok(()));
+                    }
+                    // The window's parts add up, the sender sees exactly the receiver's credit, and less than half
+                    // a window read is ever held back.
+                    prop_assert_eq!(recv.credit + recv.unread + recv.to_grant, WINDOW);
+                    prop_assert_eq!(send.available, recv.credit);
+                    prop_assert!(recv.to_grant < GRANT_AT);
+                }
+            }
+
+            #[test]
+            fn a_reader_that_keeps_up_never_stalls_the_sender(
+                pieces in prop::collection::vec(1..=32 * 1024_usize, 1..500),
+            ) {
+                let (mut send, mut recv) = (SendCredit::new(), RecvWindow::new());
+                for wanted in pieces {
+                    let sent = send.take(wanted);
+                    prop_assert_eq!(sent, wanted);
+                    recv.receive(sent).unwrap();
+                    if let Some(grant) = recv.consume(sent) {
+                        send.grant(grant).unwrap();
+                    }
+                }
+            }
+
+            #[test]
+            fn more_data_than_the_credit_is_refused(credit_used in 0..=WINDOW, extra in 1..=u32::MAX) {
+                let mut recv = RecvWindow::new();
+                recv.receive(usize::try_from(credit_used).unwrap()).unwrap();
+                let left = WINDOW - credit_used;
+                let len = usize::try_from(u64::from(left) + u64::from(extra)).unwrap();
+                prop_assert_eq!(recv.receive(len), Err(FlowError::OverCredit { len, credit: left }));
+            }
+        }
+    }
 }
