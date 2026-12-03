@@ -1820,7 +1820,7 @@
       "description": "`Endpoint::library(path)` ([ADR 0002](docs/adr/0002-corridor-owned-bridge.md), open question 1, accepted).\n\n## Change\n- **`libloading`**, a dependency of `corridor-bridge` only (ISC, added to `deny.toml`).\n- **All `unsafe` in `bridge/src/library/ffi.rs`**, under `#![allow(unsafe_code)]` with its reason; every other module keeps `forbid`. It offers a safe interface: `Library::open`, and `call`, `subscribe` and `read` with byte slices in and owned buffers out. It does the ABI-version check, the null checks and the freeing through `corridor_free`.\n- **The C ABI**, versioned with `corridor_abi_version`, documented in the design, with a C header.\n- **`corridor::remote::export!(P, Handler)`** generates the app's side.\n\n## Tests\nA test cdylib exported with `export!`: each stream kind, a wrong ABI version, a library that isn't there, and a handler error.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf4bd2e947e"
       ],
@@ -1832,7 +1832,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T19:24:39Z",
+      "updated_at": "2026-12-03T19:58:29Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1863,10 +1863,25 @@
           "kind": "answer",
           "text": "C ABI shape: (a) per-stream functions, corridor_open(kind, request JSON) → stream, corridor_next (blocking: reply, event, data chunk or end with error), corridor_close to cancel, corridor_free; easy for C. Or (b) a byte pipe carrying corridor’s wire, export! running remote::serve inside; tiny ABI, but C must speak the wire. I recommend (a). OK? → a: per-stream functions.; libloading stays in corridor-bridge: the program passes a library opener into corridor’s relay (__private::bridge_main_with(opener)), so corridor has no unsafe or libloading. The library tests run the real corridor-bridge, with a cdylib test library. OK? → libloading stays in corridor-bridge; add an in-memory route (beside Local and SSH) and test the library endpoint over it.",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T19:58:29Z",
+          "kind": "review",
+          "text": "CR-25: The library endpoint: C ABI, export!, the bridge’s loader",
+          "by": "claude:3d78b292"
         }
       ],
       "started_at": "2026-12-03T19:24:39Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "3551ab7ba74ea6cbaa5e7b843c619c01d30c6f40",
+      "code_reviews": [
+        {
+          "id": "01a23d7c-a798-751d-86a0-e5442a12cf56",
+          "ref": "CR-25"
+        }
+      ],
+      "review_requested_at": "2026-12-03T19:58:29Z",
+      "review_state": "waiting"
     },
     {
       "id": "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9",
@@ -2193,7 +2208,7 @@
       "description": "Asked in CR-22 (c3): allow some version difference between an app's client and its remote side, and report a mismatch so the app can tell the user what to update.\n\n## Change\n- **Design first**, reviewed before the code: `docs/design.md` §3.1 and §5.\n- `Protocol` gains the oldest peer version it still works with (e.g. `const COMPATIBLE: u32 = VERSION` by default), beside `VERSION`.\n- Both HELLOs carry `VERSION` and `COMPATIBLE`; each side accepts the other when the other's version is within its range, and the client and `remote::serve` agree on the result.\n- A mismatch is a typed error, `Error::VersionMismatch { client, remote, upgrade }` with `Upgrade::Client` or `Upgrade::Remote`, instead of `ProtocolMismatch` with a sentence; another app (`NAME`) stays `ProtocolMismatch`.\n- Command endpoints: the app's version is the command's to check, as today.\n- The wire: if the HELLO's encoding changes, the preamble's version and its golden vectors change with it.\n\n## Tests\nUnit and scenario tests: equal versions, an older client in range, an older remote in range, each side too old (which side to upgrade), and another app's name.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [],
       "files": [
         "src/protocol.rs",
@@ -2204,7 +2219,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T16:16:28Z",
-      "updated_at": "2026-12-03T16:16:28Z",
+      "updated_at": "2026-12-03T19:58:36Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2214,7 +2229,9 @@
         }
       ],
       "sprint": "Corridor on SSH",
-      "number": 32
+      "number": 32,
+      "started_at": "2026-12-03T19:58:36Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23d62-132a-71e9-80cc-c1065a3b9cac",
