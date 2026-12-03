@@ -144,10 +144,11 @@ fn open(stream: u32, kind: &str, body: &Value) -> (Kind, u32, String) {
     )
 }
 
-/// A client of the `notes` protocol over [`Fake`], and the remotes it opens.
+/// A client of the `notes` protocol over [`Fake`], with no builds to install, and the remotes it opens.
 fn client() -> (Client<Notes>, mpsc::UnboundedReceiver<Remote>) {
     let (remotes, opened) = mpsc::unbounded_channel();
     let client = Builder::new(Target::local("/unused"))
+        .builds(install::Builds::new(Vec::new(), install::Sums::default()))
         .connect_with(Fake { remotes })
         .unwrap();
     (client, opened)

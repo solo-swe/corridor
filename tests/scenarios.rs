@@ -10,12 +10,13 @@
 //! The scenarios:
 //!
 //! - **Happy paths:** a call; 200 calls at once; a subscription with its events; a bytes stream of several windows; a
-//!   first call pipelined behind the HELLO; `close` ending the bridge; a bridge run from the install folder keeping
-//!   the 3 most recently used versions.
+//!   first call pipelined behind the HELLO; `close` ending the bridge; a missing bridge installed from the build
+//!   embedded for this machine; a bridge run from the install folder keeping the 3 most recently used versions.
 //! - **Failures:** a handler error (`Remote`); the bridge killed mid-call (`LinkLost`) and mid-subscription
-//!   (`Resubscribed`); another protocol version, and another app's name (`ProtocolMismatch`); no bridge (exit
-//!   65, `InstallFailed`); nothing listening at the endpoint yet (`EndpointUnavailable`, retried); the preamble behind a 60 KiB banner, and lost behind 70 KiB (`ProtocolMismatch`); a call
-//!   canceled by dropping it, the connection kept.
+//!   (`Resubscribed`); another protocol version, and another app's name (`ProtocolMismatch`); an install folder that
+//!   can't be made (`InstallFailed`); nothing listening at the endpoint yet (`EndpointUnavailable`, retried); the
+//!   preamble behind a 60 KiB banner, and lost behind 70 KiB (`ProtocolMismatch`); a call canceled by dropping it, the
+//!   connection kept.
 //! - **Limits:** a request of 4 MiB and one byte more (`TooLarge`); a reply of 4 MiB and one byte more; 64 open streams
 //!   and the 65th waiting for a slot; a slow reader holding the bridge to one window; a call answered while a download
 //!   runs.
@@ -79,12 +80,13 @@ fn scenarios() -> Vec<runner::Scenario> {
         happy::a_bytes_stream_of_several_windows,
         happy::a_pipelined_first_call,
         happy::close_ends_the_bridge,
+        happy::a_missing_bridge_installed_from_the_embedded_build,
         happy::an_installed_bridge_keeps_the_three_most_recently_used_versions,
         failures::a_handler_error,
         failures::a_bridge_killed_mid_call_and_mid_subscription,
         failures::a_version_mismatch,
         failures::a_name_mismatch,
-        failures::a_missing_bridge,
+        failures::an_install_folder_that_cant_be_made,
         failures::an_endpoint_that_isnt_listening_yet,
         failures::the_preamble_behind_a_banner,
         failures::the_preamble_lost_behind_too_much_noise,

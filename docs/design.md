@@ -504,14 +504,19 @@ the next, and so does one whose build fails a check (its reason is kept):
 
 1. **Embedded:** the Linux builds, x86-64 and arm64, ship inside the client, in the companion crate
    `corridor-bridges`, behind the default feature `embedded-bridges` (about 2 MiB each). An app that doesn't want
-   their weight turns the feature off.
+   their weight turns the feature off. Built inside corridor's repository, the crate also embeds **a build for the
+   machine doing the build**: its build script builds the workspace's `corridor-bridge` with a nested `cargo build`,
+   into a target folder of its own, so a developer's client installs a bridge on that machine (`Target::local`) and
+   on remotes of the same platform, with nothing to set up. A release build for the same platform takes its place;
+   the crate from crates.io has no workspace to build from, and embeds only the release's.
 2. Downloaded on the remote, then downloaded by the client and uploaded: planned (ADR 0002).
 
-A build whose sum doesn't match the compiled-in one, or that has none, is never uploaded. When no source has a build
-for the platform, the client fails with `UnsupportedPlatform`; when sources had one and each failed,
-`InstallFailed`, giving each source's reason; and a client with no builds at all (a build of corridor from the
-repository, or one with the feature off and no other source) fails with `InstallFailed` before asking the remote
-anything. corridor's own tests and examples put the workspace's bridge build in place through a hidden hook.
+A build whose sum doesn't match the one the client carries, or that has none, is never uploaded. The release's
+builds are checked against the compiled-in `SHA256SUMS`; the build for the building machine against its own sum,
+taken when the client starts: it was compiled into the client in the same build, as the sums are, so it is as
+trusted as they are. When no source has a build for the platform, the client fails with `UnsupportedPlatform`; when
+sources had one and each failed, `InstallFailed`, giving each source's reason; and a client with no builds at all
+(the feature off and no other source) fails with `InstallFailed` before asking the remote anything.
 
 ### 6.2 Installed: uploaded by the client (proposed), not downloaded by the remote
 
@@ -542,9 +547,12 @@ sequenceDiagram
 - **`.part`, then a rename**, so a cut upload leaves nothing half-installed. Running it once with `--version` before
   the rename catches a wrong architecture.
 - **The check** is one fixed command: the `.part`'s SHA-256 from `sha256sum`, or `shasum -a 256` on macOS, against
-  the compiled-in sum, which the client's copy already matched; then `chmod 700`, `--version` printing exactly corridor's version, and `mv`. A
-  `.part` that fails is deleted, and the client fails with `InstallFailed` saying which check: the sum (66), the run
-  (67), or no tool to sum with (68).
+  the client's sum, which its copy already matched; then `chmod 700`, `--version` printing exactly corridor's
+  version, and `mv`. A `.part` that fails is deleted, and the client fails with `InstallFailed` saying which check:
+  the sum (66), the run (67), or no tool to sum with (68).
+- **A command that fails before reading its input** (an upload whose folder can't be made) is judged by its exit
+  code: the broken pipe the client then writes into is no lost connection, so it fails with `InstallFailed` instead
+  of retrying.
 - **While installing**, the state is `Installing { sent, total }`, updated every 64 KiB. Requests the app makes wait
   for the connection, as they do while connecting: no bridge ran, so the first connection's pipelined requests
   were never seen, and they go again. A connection that breaks mid-install is retried after a backoff; a bridge
@@ -629,7 +637,7 @@ further. Its answers are data.
 | Output of `tailscale status` is data | a machine name goes into the `ssh` command only if it matches a host-name pattern (letters, digits, `-`, `.`), as one argument and never through a shell; the rest is handed to the app as data |
 | The approval URL is only handed over | `https:` only; corridor never fetches it, and the app opens it on the user's click |
 | No command built from untrusted strings | the install and start commands are fixed; only corridor's version, which matches a strict pattern, goes in (§6.2). The endpoint travels in the HELLO, as data |
-| What's installed is what was released | every build, whatever its source, is checked against the SHA-256 sums compiled into the client before it is uploaded, and again on the remote; a build without a compiled-in sum is never installed; `--version` run before the rename; a `.part` file until then (§6.1, §6.2) |
+| What's installed is what was released | every build, whatever its source, is checked against the SHA-256 sums the client carries before it is uploaded, and again on the remote: the release's against the compiled-in `SHA256SUMS`, and a repository build's own bridge, compiled into the same client, against its own sum; a build without a sum is never installed; `--version` run before the rename; a `.part` file until then (§6.1, §6.2) |
 | The bridge reaches only the endpoint the client's protocol names | the endpoint is checked against its pattern by the client and again by the bridge: a Unix socket's path starts with `/` or `~/` and has no empty, `.` or `..` part and nothing but letters, digits, `.`, `_`, `-` and spaces (§3.4). corridor adds no generic exec, file or network service on the remote |
 | The bridge runs as the SSH user, opens no port, stays only as long as its channel | §6.4. It can open only what the SSH user could: the app's socket is as private as the app makes it, and corridor's examples make it the user's alone |
 | The bridge treats the endpoint's HELLO as untrusted | it must decode as a HELLO within the frame limits, or the client is told `bad_endpoint`; after the HELLOs the bridge passes bytes and interprets none |
@@ -665,8 +673,10 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
 - **Installing**, over `Local` with a temporary home: missing, installed from the embedded builds, checked, a build
   whose sum doesn't match the compiled-in one (or has none) never uploaded, a source without a build for the platform
   or with a failing one giving way to the next, no build anywhere (`UnsupportedPlatform`), a client with no builds at
-  all, a wrong checksum on the remote refused, a cut upload leaving only a `.part`, and a bridge run from the install
-  folder pruning it to 3 versions. The compiled-in sums parse, and every embedded build has one.
+  all, a wrong checksum on the remote refused, an upload that fails before reading its input (`InstallFailed`, not a
+  lost link), a cut upload leaving only a `.part`, and a bridge run from the install folder pruning it to 3 versions.
+  The compiled-in sums parse, and every embedded build has one. The scenarios install the build embedded for the
+  test machine end to end, through the public API alone.
 - **Real SSH:** an OpenSSH server in a container (a pinned image, by digest), on Linux CI only. Covered: an unknown
   key gives a fingerprint, a confirmed key connects, a changed key stops, a password-only account fails with
   `AuthFailed`, the install over real `ssh`, a dropped connection (stopping the container) reconnects. macOS and

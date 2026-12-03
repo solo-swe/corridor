@@ -56,9 +56,10 @@ pub async fn offline_and_back(transport: Transport) {
 
 pub async fn failed_then_retried_once_the_user_acted(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Missing);
+    fixture.block_install_folder();
     let client = fixture.client::<Notes>();
     wait_for(&client, |s| matches!(s, State::Failed(_))).await;
-    fixture.install("");
+    fixture.unblock_install_folder();
     client.retry();
     wait_for(&client, |s| matches!(s, State::Connected(_))).await;
     assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));

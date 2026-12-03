@@ -118,11 +118,8 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
 /// }
 ///
 /// fn main() -> std::process::ExitCode {
-/// #   if std::env::args().nth(1).as_deref() == Some("corridor") {
-/// #       return corridor::__private::bridge_main();
-/// #   }
 /// #   let home = std::env::temp_dir().join(format!("notes-remote-example-{}", std::process::id()));
-/// #   corridor::__private::put_bridge(&home, &std::env::current_exe().unwrap()).unwrap();
+/// #   std::fs::create_dir_all(&home).unwrap();
 ///     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 ///     runtime.block_on(async {
 ///         // The remote side, listening at the endpoint.

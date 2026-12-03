@@ -51,8 +51,8 @@ use crate::wire::messages::{App, Hello, Open, StreamKind, WIRE_VERSION, from_pay
 ///
 /// # Examples
 ///
-/// A client over [`Target::local`], with the app's remote side listening at its endpoint in the same program. (This
-/// example puts corridor's bridge in the remote's home first, as corridor's install would.)
+/// A client over [`Target::local`], with the app's remote side listening at its endpoint in the same program. corridor
+/// installs its bridge in the remote's home on the first connect.
 ///
 /// ```rust,standalone_crate,ignore-windows
 /// # use serde::{Deserialize, Serialize};
@@ -77,11 +77,8 @@ use crate::wire::messages::{App, Hello, Open, StreamKind, WIRE_VERSION, from_pay
 /// use corridor::{Client, State, Target};
 ///
 /// fn main() -> std::process::ExitCode {
-/// #   if std::env::args().nth(1).as_deref() == Some("corridor") {
-/// #       return corridor::__private::bridge_main();
-/// #   }
 /// #   let home = std::env::temp_dir().join(format!("notes-example-{}", std::process::id()));
-/// #   corridor::__private::put_bridge(&home, &std::env::current_exe().unwrap()).unwrap();
+/// #   std::fs::create_dir_all(&home).unwrap();
 ///     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 ///     runtime.block_on(async {
 ///         let listener = tokio::net::UnixListener::bind(home.join("notes.sock")).unwrap();

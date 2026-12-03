@@ -40,22 +40,30 @@ pub(crate) struct Builds {
 }
 
 impl Builds {
-    /// A release's: the embedded builds, when the `embedded-bridges` feature is on, checked against the compiled-in
-    /// sums.
+    /// The client's own: the embedded builds, when the `embedded-bridges` feature is on. The release's are checked
+    /// against the compiled-in sums; the one built for this machine with this client, in a build from corridor's
+    /// repository, against its own sum, taken when the client starts, since it was compiled into the client as the
+    /// sums are.
     pub(crate) fn release() -> Self {
+        #[cfg_attr(not(feature = "embedded-bridges"), allow(unused_mut))]
+        let mut sums = Sums::parse(COMPILED_IN_SUMS).expect("the compiled-in sums parse");
         let sources = vec![
             #[cfg(feature = "embedded-bridges")]
             Source::new(
                 "the embedded builds",
                 corridor_bridges::BUILDS
                     .iter()
+                    .chain(corridor_bridges::BUILT_HERE)
                     .map(|(target, build)| ((*target).to_owned(), Cow::Borrowed(*build))),
             ),
         ];
-        Self {
-            sources,
-            sums: Sums::parse(COMPILED_IN_SUMS).expect("the compiled-in sums parse"),
+        #[cfg(feature = "embedded-bridges")]
+        for (target, build) in corridor_bridges::BUILT_HERE {
+            sums.0
+                .entry((*target).to_owned())
+                .or_insert_with(|| sha256(build));
         }
+        Self { sources, sums }
     }
 
     #[cfg(test)]
@@ -365,8 +373,19 @@ async fn run<T: Transport>(
     let reading = stdout.read_to_end(&mut output);
     let reading_errors = stderr.read_to_end(&mut errors);
     let (written, read, read_errors) = tokio::join!(writing, reading, reading_errors);
-    written.and(read).and(read_errors).map_err(Step::Lost)?;
+    read.and(read_errors).map_err(Step::Lost)?;
     let code = channel.exit.await.map_err(Step::Lost)?;
+    match written {
+        // A command that ended before reading all its input (an upload whose folder can't be made, say) is judged
+        // by its exit code, not by the broken pipe.
+        Err(error)
+            if error.kind() == io::ErrorKind::BrokenPipe
+                && code.is_some_and(|code| code != 255) =>
+        {
+            tracing::debug!(%error, ?code, "the command ended before reading its input");
+        }
+        written => written.map_err(Step::Lost)?,
+    }
     if code == Some(255) {
         return Err(Step::Lost(io::Error::other(
             String::from_utf8_lossy(&errors).trim().to_owned(),

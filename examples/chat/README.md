@@ -29,12 +29,6 @@ Type `/offline` to disconnect, `/retry` to connect again, and Ctrl-D to quit.
 
 ## Both sides on one machine
 
-Build corridor's bridge first; the client puts the workspace's build where corridor starts it:
-
-```sh
-cargo build -p corridor-bridge
-```
-
 In one terminal, the remote's person:
 
 ```sh
@@ -47,26 +41,18 @@ In another, the client:
 cargo run --example chat -- --local
 ```
 
-`--local` puts the remote's home in your temporary folder and uses no SSH.
+`--local` puts the remote's home in your temporary folder and uses no SSH. On the first run corridor installs its
+bridge there, and you see the install's progress.
 
 ## Over SSH
 
-A released corridor installs its bridge on the first connect, from the builds embedded in it. A build of corridor
-from this repository carries none, so put the bridge on the server yourself, where corridor starts it. For a Linux
-server on x86-64, with the musl target installed (`rustup target add x86_64-unknown-linux-musl`):
-
-```sh
-cargo build --release -p corridor-bridge --target x86_64-unknown-linux-musl
-ssh you@build-box 'mkdir -p ~/.local/share/corridor'
-scp target/x86_64-unknown-linux-musl/release/corridor-bridge you@build-box:.local/share/corridor/bridge-0.0.0
-```
-
-(`0.0.0` is the workspace's corridor version.) Build the chat for the server the same way
-(`cargo build --release --example chat --target …`), copy it there, and run `chat serve` in a terminal of its own.
-Then, on your machine:
+Build the chat for the server (`cargo build --release --example chat`, with `--target …` for another platform), copy
+it there, and run `chat serve` in a terminal of its own. Then, on your machine:
 
 ```sh
 cargo run --example chat -- you@build-box
 ```
 
-The host must already be in your `known_hosts` (connect once with `ssh` to check its key).
+corridor installs its bridge on the first connect. A released corridor carries builds for Linux on x86-64 and arm64;
+a build from this repository carries one for the machine it was built on, so it installs on servers of the same
+platform. The host must already be in your `known_hosts` (connect once with `ssh` to check its key).

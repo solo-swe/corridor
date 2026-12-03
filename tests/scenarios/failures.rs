@@ -66,12 +66,13 @@ pub async fn a_name_mismatch(transport: Transport) {
     );
 }
 
-pub async fn a_missing_bridge(transport: Transport) {
+pub async fn an_install_folder_that_cant_be_made(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Missing);
+    fixture.block_install_folder();
     let client = fixture.client::<Notes>();
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
     assert!(
-        matches!(failed, State::Failed(Error::InstallFailed { .. })),
+        matches!(&failed, State::Failed(Error::InstallFailed { reason }) if reason.contains("the upload failed")),
         "{failed:?}"
     );
 }

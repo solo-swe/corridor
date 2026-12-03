@@ -1113,7 +1113,7 @@
       "description": "A bytes stream runs at 68–76% of `cat` streaming the same bytes over `Local` ([ADR 0001](docs/adr/0001-kpis.md), KPI 4), under its 80% target. The KPI benchmark (`benches/kpis.rs`) reports the miss as known, citing this task, and doesn't fail `--check` on it.\n\n## Change\n- Profile the bytes path on both sides: the bridge's `ByteSink` writes and frame encoding, the outgoing queue, `CREDIT` round trips, and the client's reader with its copies into the app's buffer.\n- Fix what costs the most, without changing the wire (or changing it as a versioned wire change, with the user's agreement).\n- Once the share is over 80% in three runs, remove the known miss from `benches/kpis/measure.rs`, so CI gates on it.\n\n## Tests\nThe scenario suite and the unit tests still pass; `cargo bench --bench kpis -- --check` passes with the gate enforced.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "todo",
       "dependencies": [
         "01a237a3-87a0-7533-8ac9-bb2fc96e4a1e"
       ],
@@ -1122,7 +1122,7 @@
         "benches/kpis/measure.rs"
       ],
       "created_at": "2026-12-03T06:54:59Z",
-      "updated_at": "2026-12-03T09:55:50Z",
+      "updated_at": "2026-12-03T09:57:28Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1133,7 +1133,7 @@
       ],
       "sprint": "Corridor on SSH",
       "number": 19,
-      "commit": "b4b6e2ed1c6a51e469764688137ba240d5f95dd6",
+      "commit": "c3b3ac27bb04cbbfaa7db98ed5edc080aad05bf8",
       "attempts": [
         {
           "from": "2026-12-03T07:26:07Z",
@@ -1143,6 +1143,11 @@
         {
           "from": "2026-12-03T09:31:29Z",
           "to": "2026-12-03T09:34:06Z",
+          "by": "claude:3d78b292"
+        },
+        {
+          "from": "2026-12-03T09:55:50Z",
+          "to": "2026-12-03T09:57:15Z",
           "by": "claude:3d78b292"
         }
       ],
@@ -1158,10 +1163,20 @@
           "kind": "handoff",
           "text": "Unchanged: load was 13, no usable measurement (cat fell from ~6 to ~1.5 GiB/s). Since COR-24 the bridge splices; share 72–74% when quiet. Next, reverted unmeasured: drive the bridge’s stdin/stdout as non-blocking pipes (tokio::net::unix::pipe when a FIFO, UnixStream when a socket, else today’s Stdin/File), set up inside the runtime: the splice flushes per chunk, and each flush on tokio’s File is a blocking-pool hop. A/B against HEAD on a quiet machine.",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T09:57:15Z",
+          "kind": "handoff",
+          "text": "Partial (c3b3ac2): the bridge now polls its stdin/stdout as non-blocking pipes or sockets (blocking pool only for other fds). Same Mac, load 3: share 65% at HEAD vs 75, 75, 82% after; events/s 2.1M to 4.2M (now passes); warm small p50 33 to 25 µs. Not 3 runs over 80%, so the known miss stays. Next: the client side (its reader of ssh/Local stdout is a tokio ChildStdout, probably the same blocking-pool hop).",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T09:57:28Z",
+          "kind": "note",
+          "text": "Correction to the last handoff: tokio’s ChildStdout/ChildStdin are already reactor-driven pipes on Unix, so the client side has no blocking-pool hop to remove. Profile the client’s reader and the remaining copies instead.",
+          "by": "claude:3d78b292"
         }
-      ],
-      "started_at": "2026-12-03T09:55:50Z",
-      "started_by": "claude:3d78b292"
+      ]
     },
     {
       "id": "01a23aaf-5906-71f0-8376-efcdbe277e12",
@@ -1240,7 +1255,7 @@
       "description": "A small chat app in `examples/chat/` that shows a call, a subscription and the bridge relaying to the app's own remote side ([the design](docs/design.md) §3.4, \"relays to a daemon's local socket\").\n\n## Behavior\n- **One binary, three roles:**\n  - `chat <target>`: the client;\n  - `chat corridor`: the bridge, started by corridor over SSH;\n  - `chat serve`: the person on the remote machine, in their own terminal.\n- **A message the client types** goes out as a call, `Send(text)`, which the bridge relays to `chat serve`. `chat serve` prints it and answers, and the client shows the **ACK** (✓, with the round trip's time).\n- **The client subscribes** to the remote person's messages: what they type in `chat serve` arrives as events and is printed as it comes.\n- **The connection's states** (connecting, installing, reconnecting, offline) show as a status line. A dropped link shows `Resubscribed` as \"(reconnected; messages may have been missed)\".\n- **The relay:** `chat serve` listens on a Unix socket in the app's folder on the remote (mode 0600). The bridge connects to it, and when no one is serving, its handler answers with a retryable `RemoteError` (\"no one is on the other side\").\n- **Targets:** `Target::ssh` from the command line, and `--local` for trying both sides on one machine (`Target::local` with a temporary home). The bridge is installed with `Bridge::bundled`, from a folder of builds that a README line says how to make for the remote's platform; with `--local`, the running binary itself.\n\n## Done when\n- `cargo run --example chat -- --local` lets two terminals chat on one machine, as the example's README shows.\n- It builds in CI (`cargo build --all-targets` already builds examples), with no new dependency beyond what corridor and its dev dependencies have, or one proposed first.\n- The README has a short section pointing to the examples.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "in_progress",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9"
       ],
@@ -1250,9 +1265,9 @@
         "README.md"
       ],
       "created_at": "2026-12-03T07:29:10Z",
-      "updated_at": "2026-12-03T09:52:18Z",
+      "updated_at": "2026-12-03T09:59:24Z",
       "created_by": "claude:3d78b292",
-      "updated_by": "Hakan Serce",
+      "updated_by": "claude:3d78b292",
       "sprint_history": [
         {
           "sprint": "Corridor on SSH",
@@ -1261,7 +1276,7 @@
       ],
       "sprint": "Corridor on SSH",
       "number": 21,
-      "started_at": "2026-12-03T07:43:42Z",
+      "started_at": "2026-12-03T09:59:24Z",
       "started_by": "claude:3d78b292",
       "commit": "950cffa253b2243b57a24ed11a41fe7705a6c5cf",
       "code_reviews": [
@@ -1270,8 +1285,6 @@
           "ref": "CR-14"
         }
       ],
-      "review_requested_at": "2026-12-03T07:47:41Z",
-      "review_state": "changes_requested",
       "notes": [
         {
           "at": "2026-12-03T07:47:41Z",
@@ -1292,7 +1305,13 @@
           "by": "Hakan Serce"
         }
       ],
-      "reviewed_at": "2026-12-03T09:52:18Z"
+      "reviews": [
+        {
+          "from": "2026-12-03T07:47:41Z",
+          "to": "2026-12-03T09:52:18Z",
+          "outcome": "changes_requested"
+        }
+      ]
     },
     {
       "id": "01a23ace-a2f6-7062-88ea-c39f1dfe09c1",
@@ -1621,7 +1640,7 @@
       "description": "[ADR 0002](docs/adr/0002-corridor-owned-bridge.md), installing.\n\n## Change\n- **One bridge per corridor version per machine:** `~/.local/share/corridor/bridge-<version>`, pruned to 3. The start command and the install commands stay fixed strings, with only corridor's version in them.\n- **The bridge builds' SHA-256 sums are compiled into the client.** An install checks every source against them.\n- **The embedded builds** (Linux x86-64 and arm64, musl), in a companion crate behind a default feature, uploaded as today.\n- **Out of the public API:** `Bridge`, `Builder::bridge` and `Builder::known_hosts`. `Client::<P>::connect(target)` replaces the builder.\n- **`docs/design.md`** §6 and §8 are rewritten.\n\n## Tests\nOver `Local`: an embedded build installed, a wrong sum refused, a platform with no build going on to the next source, and pruning.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf4bd2e947e"
       ],
@@ -1633,7 +1652,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T09:55:44Z",
+      "updated_at": "2026-12-03T09:59:22Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1654,15 +1673,35 @@
         }
       ],
       "review_requested_at": "2026-12-03T09:55:44Z",
-      "review_state": "waiting",
       "notes": [
         {
           "at": "2026-12-03T09:55:44Z",
           "kind": "review",
           "text": "CR-18: Installing corridor’s bridge: embedded builds, compiled-in sums, Client::connect",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T09:59:14Z",
+          "kind": "note",
+          "text": "Approved: in CR-18 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T09:59:22Z",
+          "kind": "outcome",
+          "text": "Approved in CR-18: Client::connect(target); embedded builds in corridor-bridges behind embedded-bridges; every source checked against compiled-in sums; sources tried in order.",
+          "by": "claude:3d78b292"
         }
-      ]
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-03T09:55:44Z",
+          "to": "2026-12-03T09:59:14Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-03T09:59:22Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23b1f-1dc7-72c0-a6c6-7bf986db0601",

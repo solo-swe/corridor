@@ -89,6 +89,34 @@ pub async fn close_ends_the_bridge(transport: Transport) {
     panic!("the bridge {pid} still runs after close");
 }
 
+pub async fn a_missing_bridge_installed_from_the_embedded_build(transport: Transport) {
+    let fixture = Fixture::new(transport, Remote::Missing);
+    let client = fixture.client::<Notes>();
+    let mut states = client.state();
+    let mut installed = false;
+    let reply = client.call(Call::Echo("hi".into()));
+    tokio::pin!(reply);
+    let reply = loop {
+        tokio::select! {
+            reply = &mut reply => break reply,
+            changed = states.changed() => {
+                changed.unwrap();
+                installed |= matches!(*states.borrow_and_update(), State::Installing { .. });
+            }
+        }
+    };
+    assert_eq!(
+        reply,
+        Ok("hi".into()),
+        "a call made at once waits through the install"
+    );
+    assert!(installed, "the install showed as Installing");
+    let program = fixture
+        .install_folder()
+        .join(format!("bridge-{}", corridor::__private::BRIDGE_VERSION));
+    assert!(program.is_file(), "{} is installed", program.display());
+}
+
 pub async fn an_installed_bridge_keeps_the_three_most_recently_used_versions(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Missing);
     fixture.install_copy();

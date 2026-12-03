@@ -10,8 +10,9 @@ Written in American English: code, docs, messages and comments (color, behavior,
 
 - `src/` — the library crate `corridor` (the [Rust guide](docs/guides/rust.md) has its rules)
 - `bridge/` — the `corridor-bridge` program, the bridge corridor installs on remotes; `bridges/` — the companion crate
-  `corridor-bridges` of its embedded builds, which release CI puts in `bridges/builds/`; their sums go in
-  `src/client/install/SHA256SUMS`
+  `corridor-bridges` of its embedded builds: the release's, which release CI puts in `bridges/builds/` (their sums go
+  in `src/client/install/SHA256SUMS`), and one for this machine, which its build script builds with a nested
+  `cargo build` (so a change under `src/` or `bridge/src/` rebuilds the bridge too)
 - `tests/` — integration tests, one file per area
 - `docs/design.md` — the design: the API, the routes, the wire, the host program, the states, security, tests
 - `docs/guides/rust.md` — the coding guide

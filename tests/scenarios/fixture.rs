@@ -130,6 +130,26 @@ impl Fixture {
         self.home.path().join(".local/share/corridor")
     }
 
+    /// Puts a file where the install folder goes, so an install can't make it.
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
+    pub fn block_install_folder(&self) {
+        let folder = self.install_folder();
+        fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        fs::write(folder, "in the way").unwrap();
+    }
+
+    /// Removes the file [`block_install_folder`](Self::block_install_folder) put there, as the user would.
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
+    pub fn unblock_install_folder(&self) {
+        fs::remove_file(self.install_folder()).unwrap();
+    }
+
     /// Installs the bridge as corridor does, a program in the install folder, so it runs from there as an installed
     /// bridge does and prunes the folder: a copy of this binary.
     #[allow(

@@ -242,6 +242,20 @@ mod over_local {
     }
 
     #[tokio::test]
+    async fn an_upload_that_fails_before_reading_its_input_is_a_failed_install_not_a_lost_link() {
+        let home = TempDir::new("install");
+        fs::create_dir_all(home.path().join(".local/share")).unwrap();
+        fs::write(home.path().join(".local/share/corridor"), "in the way").unwrap();
+        // Larger than a pipe's buffer, so writing it breaks once the command has ended.
+        let large = format!("{}#{}\n", build("0.4.0"), "x".repeat(1024 * 1024));
+        let (installed, _) = installing(&home, &builds(&large)).await;
+        assert!(
+            failed_with(&installed, "the upload failed"),
+            "{installed:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn a_client_with_no_builds_at_all_fails_before_asking_the_remote() {
         let home = TempDir::new("install");
         for none in [
