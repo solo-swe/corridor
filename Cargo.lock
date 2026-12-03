@@ -203,6 +203,15 @@ name = "corridor-bridges"
 version = "0.0.0"
 
 [[package]]
+name = "corridor-example-chat-library"
+version = "0.0.0"
+dependencies = [
+ "corridor",
+ "serde",
+ "tokio",
+]
+
+[[package]]
 name = "corridor-test-library"
 version = "0.0.0"
 dependencies = [

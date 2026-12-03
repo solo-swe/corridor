@@ -1,41 +1,29 @@
-//! What the client and the chat's remote side say to each other, and where the remote side listens.
+//! What the client and the chat's remote side say to each other: the same for every endpoint kind. Each example's
+//! protocol type adds only where its remote side is (its `ENDPOINT`).
 
-use std::path::{Path, PathBuf};
-
-use corridor::Endpoint;
 use serde::{Deserialize, Serialize};
 
-/// The chat's protocol.
-pub struct ChatLink;
-
-impl corridor::Protocol for ChatLink {
-    const NAME: &'static str = "chat";
-    const VERSION: u32 = 1;
-    const ENDPOINT: Endpoint = Endpoint::unix("~/.local/share/chat/chat.sock");
-    type Call = Call;
-    /// The other side's ACK.
-    type Reply = ();
-    type Subscribe = Listen;
-    /// A message the other side typed.
-    type Event = String;
+/// A chat protocol: any protocol with these messages, whatever its endpoint.
+pub trait Chat:
+    corridor::Protocol<Call = Call, Reply = (), Subscribe = Listen, Event = String>
+{
 }
+
+impl<P> Chat for P where
+    P: corridor::Protocol<Call = Call, Reply = (), Subscribe = Listen, Event = String>
+{
+}
+
+/// The chat's name and version, the same for every endpoint kind.
+pub const NAME: &str = "chat";
+pub const VERSION: u32 = 1;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Call {
-    /// A message for the other side.
+    /// A message for the other side; its reply is the other side's ACK.
     Send(String),
 }
 
-/// Asks for the other side's messages.
+/// Asks for the other side's messages, each an event.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Listen;
-
-/// The Unix socket `chat serve` listens on under `home`: the endpoint's path.
-pub fn socket(home: &Path) -> PathBuf {
-    home.join(".local/share/chat/chat.sock")
-}
-
-/// The remote's home with `--local`: both sides on this machine, under the temporary folder.
-pub fn local_home() -> PathBuf {
-    std::env::temp_dir().join("corridor-chat-example")
-}

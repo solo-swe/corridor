@@ -1,0 +1,25 @@
+[package]
+name = "corridor-example-chat-library"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "The chat example's remote side as a library endpoint, exported with corridor::remote::export!"
+license = "Apache-2.0"
+repository = "https://github.com/solo-swe/corridor"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+[dependencies]
+corridor = { path = "../..", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+tokio = { version = "1.54.1", features = ["time"] }

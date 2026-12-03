@@ -1,7 +1,17 @@
 # chat
 
 A small chat over corridor, for an imaginary chat app. It shows a call, a subscription, and the app's remote side
-serving its protocol with `corridor::remote::serve`. One binary plays both parts:
+serving its protocol with `corridor::remote::serve` on a **Unix socket**: the endpoint for a daemon that keeps
+running. The same chat comes with each other endpoint kind, sharing this folder's client and messages:
+
+| Example | Endpoint | Fits | The remote side |
+|---|---|---|---|
+| `chat` (this one) | `Endpoint::unix` | a daemon that keeps running | `chat serve`, listening on a Unix socket |
+| [chat-tcp](../chat-tcp/) | `Endpoint::tcp` | a daemon that already listens on a port, or one in another language | `chat-tcp serve`, listening on `127.0.0.1` |
+| [chat-cli](../chat-cli/) | `Endpoint::command` | wrapping an existing tool | a CLI the bridge runs once per stream |
+| [chat-lib](../chat-lib/) | `Endpoint::library` | an app whose state lives in files or a database its library reads | a shared library the bridge loads |
+
+One binary plays both parts:
 
 | Command | Part |
 |---|---|
@@ -41,7 +51,8 @@ In another, the client:
 cargo run --example chat -- --local
 ```
 
-`--local` puts the remote's home in your temporary folder and uses no SSH. On the first run corridor installs its
+`--local` puts the remote's home in your temporary folder and uses no SSH (`--home DIR` on both sides puts it in
+`DIR` instead). On the first run corridor installs its
 bridge there, and you see the install's progress.
 
 ## Over SSH

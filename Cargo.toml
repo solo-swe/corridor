@@ -1,7 +1,8 @@
 [workspace]
-members = [".", "bridge", "bridges", "bridge/test-library"]
-# So plain `cargo build`, `test`, `clippy` and `doc` cover the bridge, its embedded builds and its tests' library too.
-default-members = [".", "bridge", "bridges", "bridge/test-library"]
+members = [".", "bridge", "bridges", "bridge/test-library", "examples/chat-library"]
+# So plain `cargo build`, `test`, `clippy` and `doc` cover the bridge, its embedded builds, its tests' library and the
+# chat example's library too.
+default-members = [".", "bridge", "bridges", "bridge/test-library", "examples/chat-library"]
 
 [package]
 name = "corridor"

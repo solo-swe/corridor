@@ -1820,7 +1820,7 @@
       "description": "`Endpoint::library(path)` ([ADR 0002](docs/adr/0002-corridor-owned-bridge.md), open question 1, accepted).\n\n## Change\n- **`libloading`**, a dependency of `corridor-bridge` only (ISC, added to `deny.toml`).\n- **All `unsafe` in `bridge/src/library/ffi.rs`**, under `#![allow(unsafe_code)]` with its reason; every other module keeps `forbid`. It offers a safe interface: `Library::open`, and `call`, `subscribe` and `read` with byte slices in and owned buffers out. It does the ABI-version check, the null checks and the freeing through `corridor_free`.\n- **The C ABI**, versioned with `corridor_abi_version`, documented in the design, with a C header.\n- **`corridor::remote::export!(P, Handler)`** generates the app's side.\n\n## Tests\nA test cdylib exported with `export!`: each stream kind, a wrong ABI version, a library that isn't there, and a handler error.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf4bd2e947e"
       ],
@@ -1832,7 +1832,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T19:58:29Z",
+      "updated_at": "2026-12-03T20:03:32Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1869,6 +1869,18 @@
           "kind": "review",
           "text": "CR-25: The library endpoint: C ABI, export!, the bridge’s loader",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T20:03:24Z",
+          "kind": "note",
+          "text": "Approved: in CR-25 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T20:03:32Z",
+          "kind": "outcome",
+          "text": "Library endpoint: C ABI v1 (docs/corridor.h), remote::export!, the bridge’s libloading loader (its only unsafe), an in-memory route for tests, tests against a real cdylib. CR-25 approved.",
+          "by": "claude:3d78b292"
         }
       ],
       "started_at": "2026-12-03T19:24:39Z",
@@ -1881,7 +1893,15 @@
         }
       ],
       "review_requested_at": "2026-12-03T19:58:29Z",
-      "review_state": "waiting"
+      "reviews": [
+        {
+          "from": "2026-12-03T19:58:29Z",
+          "to": "2026-12-03T20:03:24Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-03T20:03:32Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9",
@@ -2208,7 +2228,7 @@
       "description": "Asked in CR-22 (c3): allow some version difference between an app's client and its remote side, and report a mismatch so the app can tell the user what to update.\n\n## Change\n- **Design first**, reviewed before the code: `docs/design.md` §3.1 and §5.\n- `Protocol` gains the oldest peer version it still works with (e.g. `const COMPATIBLE: u32 = VERSION` by default), beside `VERSION`.\n- Both HELLOs carry `VERSION` and `COMPATIBLE`; each side accepts the other when the other's version is within its range, and the client and `remote::serve` agree on the result.\n- A mismatch is a typed error, `Error::VersionMismatch { client, remote, upgrade }` with `Upgrade::Client` or `Upgrade::Remote`, instead of `ProtocolMismatch` with a sentence; another app (`NAME`) stays `ProtocolMismatch`.\n- Command endpoints: the app's version is the command's to check, as today.\n- The wire: if the HELLO's encoding changes, the preamble's version and its golden vectors change with it.\n\n## Tests\nUnit and scenario tests: equal versions, an older client in range, an older remote in range, each side too old (which side to upgrade), and another app's name.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [],
       "files": [
         "src/protocol.rs",
@@ -2219,7 +2239,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T16:16:28Z",
-      "updated_at": "2026-12-03T19:58:36Z",
+      "updated_at": "2026-12-03T20:00:47Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2231,7 +2251,24 @@
       "sprint": "Corridor on SSH",
       "number": 32,
       "started_at": "2026-12-03T19:58:36Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "4de7cccdd5696efab1ee8b17b7ecb51e2d2d3fa4",
+      "code_reviews": [
+        {
+          "id": "01a23d7e-c23e-76f7-9182-68535e07474e",
+          "ref": "CR-26"
+        }
+      ],
+      "review_requested_at": "2026-12-03T20:00:47Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-03T20:00:47Z",
+          "kind": "review",
+          "text": "CR-26: Design: protocol version ranges, and which side to update",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a23d62-132a-71e9-80cc-c1065a3b9cac",
@@ -2244,7 +2281,7 @@
       "description": "Show every endpoint kind with the same imaginary chat app, so an app author can compare them side by side. Today `examples/chat` uses only the Unix socket.\n\n## Change\nOne chat example per endpoint kind, sharing the client and the protocol's types where they can (the protocol's `ENDPOINT` differs, so each has its own `Protocol` type or a small module per kind):\n\n| Example | Endpoint | The chat's remote side |\n|---|---|---|\n| `chat` (today's) | `Endpoint::unix` | `chat serve`, a process listening with `remote::serve` on a `UnixListener` |\n| `chat-tcp` | `Endpoint::tcp` | the same, with a `TcpListener` on `127.0.0.1` |\n| `chat-cli` | `Endpoint::command` | a CLI the bridge runs once per stream: `call` appends the message to a file under the user's home, `subscribe` follows the other side's file and prints each message as a JSON line |\n| `chat-lib` | `Endpoint::library` | a cdylib exported with `corridor::remote::export!`, keeping the messages in files as the CLI does |\n\n- Each README says when to pick that kind (ADR 0002's *Fits* column), how to run both sides on one machine (`--local`) and over SSH, and what the remote person runs or installs.\n- The CLI and the library keep no process running, so what the other side types comes from a small `chat-*-say` command, or `chat serve` writing the file; the README says which.\n- An imaginary app only; no code from herdr mobile.\n- The library example needs its own crate (crate type `cdylib`): a workspace member that `cargo build` doesn't build by default, unless COR-27's test library already sets a pattern for it.\n\n## Tests\nEach example builds in CI (`cargo build --examples`, plus the library crate), and a scenario or doc test runs one message and one subscribed message through each kind over `Target::local`.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf79a836072"
       ],
@@ -2254,7 +2291,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T19:29:27Z",
-      "updated_at": "2026-12-03T19:29:27Z",
+      "updated_at": "2026-12-03T20:03:38Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2264,7 +2301,9 @@
         }
       ],
       "sprint": "Corridor on SSH",
-      "number": 33
+      "number": 33,
+      "started_at": "2026-12-03T20:03:38Z",
+      "started_by": "claude:3d78b292"
     }
   ]
 }

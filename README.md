@@ -22,7 +22,10 @@ socket, a TCP port on the loopback address, or a command run once per stream), a
 Small apps in [examples/](examples/), each runnable on one machine with `--local`:
 
 - [chat](examples/chat/): one binary as the client and the person on the remote side. A message goes out
-  as a call and comes back with an ACK, and the client subscribes to the other side's messages.
+  as a call and comes back with an ACK, and the client subscribes to the other side's messages. Its remote side
+  listens on a Unix socket; the same chat comes with each other endpoint kind, to compare them side by side:
+  [chat-tcp](examples/chat-tcp/) (a loopback TCP port), [chat-cli](examples/chat-cli/) (a command run once per
+  stream) and [chat-lib](examples/chat-lib/) (a shared library the bridge loads).
 - [fetch](examples/fetch/): lists a remote folder and downloads a remote file as a bytes stream, with flow control,
   the install's progress, and the app's own rules for paths.
 

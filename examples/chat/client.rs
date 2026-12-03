@@ -1,25 +1,25 @@
 //! The client: connects to the remote, shows the connection's state, prints the other side's messages, and sends
-//! what the user types, showing each ACK.
+//! what the user types, showing each ACK. The same for every endpoint kind.
 
-use std::fs;
 use std::io;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use corridor::{BuildSource, Client, State, Target, Update};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::link::{Call, ChatLink, Listen};
+use crate::link::{Call, Chat, Listen};
 
 /// Where the other side is.
 pub enum Remote {
-    /// This machine, under the temporary folder.
-    Local,
+    /// This machine, with no SSH: the remote's home in this folder.
+    Local(PathBuf),
     /// An SSH destination.
     Ssh(String),
 }
 
-pub fn run(remote: Remote) -> ExitCode {
+pub fn run<P: Chat>(remote: Remote) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -30,7 +30,7 @@ pub fn run(remote: Remote) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(chat(remote)) {
+    match runtime.block_on(chat::<P>(remote)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("chat: {error}");
@@ -39,16 +39,15 @@ pub fn run(remote: Remote) -> ExitCode {
     }
 }
 
-async fn chat(remote: Remote) -> io::Result<()> {
+async fn chat<P: Chat>(remote: Remote) -> io::Result<()> {
     let target = match remote {
-        Remote::Local => {
-            let home = crate::link::local_home();
-            fs::create_dir_all(&home)?;
+        Remote::Local(home) => {
+            std::fs::create_dir_all(&home)?;
             Target::local(&home)
         }
         Remote::Ssh(destination) => Target::ssh(destination),
     };
-    let client = Client::<ChatLink>::connect(target).map_err(io::Error::other)?;
+    let client = Client::<P>::connect(target).map_err(io::Error::other)?;
     println!("type to send; /retry to connect again, /offline to disconnect, Ctrl-D to quit");
     tokio::select! {
         () = type_messages(&client) => {}
@@ -60,7 +59,7 @@ async fn chat(remote: Remote) -> io::Result<()> {
 }
 
 /// Sends each line the user types, and shows its ACK and the round trip's time.
-async fn type_messages(client: &Client<ChatLink>) {
+async fn type_messages<P: Chat>(client: &Client<P>) {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         match line.trim() {
@@ -79,7 +78,7 @@ async fn type_messages(client: &Client<ChatLink>) {
 }
 
 /// Prints the connection's state as it changes.
-async fn show_states(client: &Client<ChatLink>) {
+async fn show_states<P: Chat>(client: &Client<P>) {
     let mut states = client.state();
     let mut shown = String::new();
     loop {
@@ -127,7 +126,7 @@ async fn show_states(client: &Client<ChatLink>) {
 }
 
 /// Prints the other side's messages, subscribing again whenever the subscription ends.
-async fn listen(client: &Client<ChatLink>) {
+async fn listen<P: Chat>(client: &Client<P>) {
     let mut last_error = String::new();
     loop {
         let error = match client.subscribe(Listen) {

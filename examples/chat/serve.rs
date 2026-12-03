@@ -1,30 +1,24 @@
-//! `chat serve`: the chat's remote side, run by the person on the remote machine in a terminal of their own. It serves
-//! the chat's protocol on its endpoint, a Unix socket in the app's folder, where corridor's bridge reaches it: it
-//! prints the messages that come, answers each, and sends what the person types to every listening client.
+//! `serve`: the chat's remote side, run by the person on the remote machine in a terminal of their own, for the
+//! endpoints that keep a process running (a Unix socket, a TCP port). It serves the chat's protocol where corridor's
+//! bridge reaches it: it prints the messages that come, answers each, and sends what the person types to every
+//! listening client.
 
-use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use corridor::RemoteError;
-use corridor::remote::{Ctx, EventSink, Handle};
+use corridor::remote::{Ctx, EventSink, Handle, Listener};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::broadcast;
 
-use crate::link::{Call, ChatLink, Listen};
+use crate::link::{Call, Chat, Listen};
 
-pub fn run(local: bool) -> ExitCode {
-    let home = if local {
-        crate::link::local_home()
-    } else {
-        std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from)
-    };
+/// Runs `serve` to its end, on a runtime of its own.
+pub fn run(serve: impl Future<Output = io::Result<()>>) -> ExitCode {
     let served = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .and_then(|runtime| runtime.block_on(serve(&crate::link::socket(&home))));
+        .and_then(|runtime| runtime.block_on(serve));
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -34,27 +28,14 @@ pub fn run(local: bool) -> ExitCode {
     }
 }
 
-async fn serve(socket: &Path) -> io::Result<()> {
-    let folder = socket
-        .parent()
-        .ok_or_else(|| io::Error::other("the socket has no folder"))?;
-    fs::create_dir_all(folder)?;
-    // Only this user may reach the socket: its folder is theirs alone.
-    fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
-    // A socket left by an earlier run that ended without cleaning up.
-    let _ = fs::remove_file(socket);
-    let listener = tokio::net::UnixListener::bind(socket)?;
-    fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
-    println!(
-        "serving on {}; type to send, Ctrl-D to stop",
-        socket.display()
-    );
-
+/// Serves the protocol `P` on `listener`, `place` saying where, until the person ends their input.
+pub async fn serve<P: Chat>(listener: impl Listener + 'static, place: &str) -> io::Result<()> {
+    println!("serving on {place}; type to send, Ctrl-D to stop");
     let (typed, _) = broadcast::channel(64);
-    let chat = Chat {
+    let talk = Talk {
         typed: typed.clone(),
     };
-    let serving = tokio::spawn(corridor::remote::serve::<ChatLink, _>(listener, chat));
+    let serving = tokio::spawn(corridor::remote::serve::<P, _>(listener, talk));
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = lines.next_line().await? {
         if typed.send(line).is_err() {
@@ -62,16 +43,16 @@ async fn serve(socket: &Path) -> io::Result<()> {
         }
     }
     serving.abort();
-    fs::remove_file(socket)
+    Ok(())
 }
 
 /// The handler: each client's calls and subscriptions, on its own connection.
-struct Chat {
+struct Talk {
     /// What the person types, for every listening client.
     typed: broadcast::Sender<String>,
 }
 
-impl Handle<ChatLink> for Chat {
+impl<P: Chat> Handle<P> for Talk {
     fn call(&self, call: Call, _ctx: &Ctx) -> impl Future<Output = Result<(), RemoteError>> {
         let Call::Send(text) = call;
         println!("them: {text}");
