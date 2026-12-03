@@ -522,7 +522,10 @@ corridor finds the build for the remote's `uname -sm`:
 | macOS | `aarch64-apple-darwin`, `x86_64-apple-darwin` (or one universal binary) | signed |
 | Windows | not in the first version | (Q5) |
 
-corridor's release builds them and publishes their SHA-256 sums, `SHA256SUMS`. **The sums are compiled into the
+corridor's release builds them and publishes their SHA-256 sums, `SHA256SUMS`: a workflow started by hand with the
+version builds each target (stripped, with link-time optimization, embedding no builds itself), runs it once with
+`--version` where the runner can, and makes a draft GitHub release `v<version>` with the builds, named
+`corridor-bridge-<target>`, and `SHA256SUMS`. The sums are committed into the client before the tag and the crates. **The sums are compiled into the
 client** of that release (`src/client/install/SHA256SUMS`), so every build is checked against what the client itself
 expects, never against what a server says.
 

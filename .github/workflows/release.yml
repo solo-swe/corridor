@@ -1,0 +1,125 @@
+# Release (AGENTS.md, design §6.1): builds corridor's bridge for every remote platform corridor installs on, writes
+# their SHA256SUMS, and makes a draft GitHub release v<version> with them, which the client downloads from. Started by
+# hand (or through the API) with the version, on main, before the crates are published, since the sums go into the
+# client: the maintainer then commits SHA256SUMS into src/client/install/, puts the Linux builds in bridges/builds/,
+# tags v<version>, publishes the release, and publishes the crates.
+#
+# Actions are pinned by commit SHA, runners by version; the token is read-only but for the step that makes the
+# release; checkouts keep no credentials.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "corridor's version, without the v; it must be Cargo.toml's"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+            runs: true
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            runs: true
+          - target: aarch64-apple-darwin
+            os: macos-15
+            runs: true
+          # Built on Apple silicon, where it isn't run.
+          - target: x86_64-apple-darwin
+            os: macos-15
+            runs: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the version
+        shell: bash
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "not a version: $VERSION"; exit 1; }
+          declared=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          [ "$declared" = "$VERSION" ] || { echo "Cargo.toml is at $declared, not $VERSION"; exit 1; }
+      # Installs the toolchain rust-toolchain.toml pins, then the target.
+      - run: rustup toolchain install
+      - run: rustup target add ${{ matrix.target }}
+      # The bridge embeds no builds (CORRIDOR_BRIDGES_NESTED, as the companion crate's own nested build), and is
+      # stripped, with link-time optimization and one codegen unit for its size; opt-level stays 3, for throughput.
+      - name: Build
+        shell: bash
+        env:
+          CORRIDOR_BRIDGES_NESTED: "1"
+          CARGO_PROFILE_RELEASE_LTO: "true"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: |
+          cargo build --release --locked --package corridor-bridge --target ${{ matrix.target }}
+          mkdir dist
+          cp target/${{ matrix.target }}/release/corridor-bridge dist/corridor-bridge-${{ matrix.target }}
+          ls -l dist
+      - name: Run it once
+        if: matrix.runs
+        shell: bash
+        run: |
+          printed=$(dist/corridor-bridge-${{ matrix.target }} --version)
+          [ "$printed" = "$VERSION" ] || { echo "it says $printed, not $VERSION"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: corridor-bridge-${{ matrix.target }}
+          path: dist/corridor-bridge-${{ matrix.target }}
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: corridor-bridge-*
+          path: dist
+          merge-multiple: true
+      # As the client reads them (src/client/install/SHA256SUMS): the sum, two spaces, and the build's target.
+      - name: Write SHA256SUMS
+        shell: bash
+        run: |
+          cd dist
+          for build in corridor-bridge-*; do
+            sum=$(sha256sum "$build" | cut -d ' ' -f 1)
+            printf '%s  %s\n' "$sum" "${build#corridor-bridge-}"
+          done | sort -k 2 > SHA256SUMS
+          cat SHA256SUMS
+          [ "$(wc -l < SHA256SUMS)" -eq 4 ] || { echo "expected 4 builds"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ inputs.version }}
+          path: dist/
+          if-no-files-found: error
+      - name: Make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" dist/corridor-bridge-* dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --draft --title "corridor $VERSION" \
+            --notes "corridor $VERSION. The bridge's builds and their SHA-256 sums, as the client compiles them in."
+    permissions:
+      contents: write
