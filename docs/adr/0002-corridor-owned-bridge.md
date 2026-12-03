@@ -140,8 +140,17 @@ source's reason, or `UnsupportedPlatform` when corridor has no build for the pla
 ## Open questions
 
 1. **The library endpoint needs `unsafe`** (loading a shared library and calling across the C ABI), and the crate
-   forbids it. The proposal: allow it in the bridge program only, in one module, with the reason. The alternative is
-   leaving library endpoints out.
+   forbids it. No crate makes it safe: `libloading` and `dlopen2` mark loading `unsafe`, since a library's
+   initializers run and a symbol's type can't be checked; `abi_stable` checks layouts at load, but only between Rust
+   libraries built with it, which would shut out C and other languages. The proposal:
+   - **`libloading`**, as a dependency of the bridge program only, never of the `corridor` library;
+   - **all `unsafe` in one module**, `bridge/library/ffi.rs`, under `#![allow(unsafe_code)]` with its reason, while
+     every other module keeps `forbid`;
+   - **a safe interface out of it:** `Library::open(path)`, and `call`, `subscribe` and `read` taking byte slices and
+     returning owned buffers. The module does the ABI-version check, the null checks and the freeing through the
+     library's own `corridor_free`, so no pointer or lifetime crosses its boundary;
+   - **`corridor::remote::export!`** generates the app's side of the ABI, so its `unsafe` is in code corridor writes
+     and tests.
 2. **The embedded builds' size:** about 2 MiB each after stripping, so about 4 MiB in the companion crate, under
    crates.io's 10 MiB. A feature turns them off for apps that don't want the weight.
 3. **UDP:** kept, with the limits above, or left out until an app needs it.

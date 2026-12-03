@@ -1327,7 +1327,7 @@
       "description": "[ADR 0002](docs/adr/0002-corridor-owned-bridge.md), reviewed with the user: the bridge becomes corridor's own generic program, and is invisible to apps.\n\n- **What an app writes:** its `Protocol` and its `ENDPOINT` (a Unix socket, a loopback TCP or UDP port, a command, or a library), the remote side that answers there, and `Client::connect(target)`.\n- **Installing:** builds of corridor's own, checked against SHA-256 sums compiled into the client. The client tries them embedded first, then downloaded on the remote, then downloaded by the client and uploaded.\n- **Authentication** stays SSH's.\n\nOnce the ADR is accepted, the implementation tasks are added through atm (the workspace and bridge program, each endpoint kind, the three install sources, the release CI, the client API, the examples), and `docs/design.md` is rewritten to match.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [],
       "files": [
         "src/client.rs",
@@ -1340,7 +1340,7 @@
         "docs/adr/0002-corridor-owned-bridge.md"
       ],
       "created_at": "2026-12-03T08:29:23Z",
-      "updated_at": "2026-12-03T08:45:00Z",
+      "updated_at": "2026-12-03T08:45:01Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1353,7 +1353,24 @@
       "number": 23,
       "with": "user",
       "started_at": "2026-12-03T08:45:00Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "23633b5bf2478bcce5b7ed990c6decaa11b7e726",
+      "code_reviews": [
+        {
+          "id": "01a23b14-14d2-702a-a902-7b33b8b548a2",
+          "ref": "CR-16"
+        }
+      ],
+      "review_requested_at": "2026-12-03T08:45:01Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-03T08:45:01Z",
+          "kind": "review",
+          "text": "CR-16: ADR 0002: the bridge is corridor’s own (proposed)",
+          "by": "claude:3d78b292"
+        }
+      ]
     }
   ]
 }
