@@ -26,20 +26,3 @@ pub(crate) fn main() -> ExitCode {
         &std::env::args_os().skip(1).collect::<Vec<_>>(),
     ))
 }
-
-/// Puts `program` where a client of this corridor version starts the bridge, in the home folder `home`: what
-/// installing does, for tests and examples that run the bridge from a build of their own.
-pub(crate) fn put(home: &std::path::Path, program: &std::path::Path) -> std::io::Result<()> {
-    let folder = home.join(".local/share/corridor");
-    std::fs::create_dir_all(&folder)?;
-    let path = folder.join(format!("{}{VERSION}", prune::PREFIX));
-    let _ = std::fs::remove_file(&path);
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(program, path)
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::copy(program, path).map(|_| ())
-    }
-}

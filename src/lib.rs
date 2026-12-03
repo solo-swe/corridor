@@ -25,26 +25,16 @@ pub use endpoint::Endpoint;
 pub use protocol::Protocol;
 pub use remote_error::RemoteError;
 
-/// Not part of corridor's API: the `corridor-bridge` program's `main`, and the hooks corridor's own tests and examples
-/// use to run the bridge from their build. They may change in any release.
+/// Not part of corridor's API: the `corridor-bridge` program's `main`, and what corridor's own tests use to run the
+/// bridge from their build. They may change in any release.
 #[doc(hidden)]
 pub mod __private {
-    use std::path::Path;
     use std::process::ExitCode;
 
     /// The bridge's `main`.
     #[must_use]
     pub fn bridge_main() -> ExitCode {
         crate::bridge::main()
-    }
-
-    /// Puts `program` where a client of this corridor version starts the bridge, in the home folder `home`.
-    ///
-    /// # Errors
-    ///
-    /// The file system's.
-    pub fn put_bridge(home: &Path, program: &Path) -> std::io::Result<()> {
-        crate::bridge::put(home, program)
     }
 
     /// corridor's version, which names the installed bridge.

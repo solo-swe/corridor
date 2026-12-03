@@ -12,8 +12,7 @@ use crate::link::{Call, FetchLink};
 
 /// Where the remote is.
 pub enum Remote {
-    /// This machine, under the temporary folder, with the workspace's build of corridor's bridge, and the remote side
-    /// served by this process.
+    /// This machine, under the temporary folder, with the remote side served by this process.
     Local,
     /// An SSH destination.
     Ssh(String),
@@ -32,7 +31,6 @@ pub async fn run(remote: Remote, command: Command) -> io::Result<()> {
             seed(&home)?;
             // The remote side, which `fetch serve` would be on a real remote, served here for the run.
             tokio::spawn(crate::files::serve(home.clone()));
-            put_workspace_bridge(&home)?;
             Target::local(&home)
         }
         Remote::Ssh(destination) => Target::ssh(destination),
@@ -181,22 +179,4 @@ fn seed(home: &Path) -> io::Result<()> {
             .collect::<Vec<_>>(),
     )?;
     Ok(())
-}
-
-/// For `--local`: puts the workspace's build of corridor's bridge, built beside this example by
-/// `cargo build -p corridor-bridge`, where corridor starts it. (A build of corridor from the repository carries no
-/// bridge builds to install; a released one does.)
-fn put_workspace_bridge(home: &Path) -> io::Result<()> {
-    let exe = std::env::current_exe()?;
-    let bridge = exe
-        .parent()
-        .and_then(Path::parent)
-        .map(|profile| profile.join("corridor-bridge"))
-        .filter(|bridge| bridge.is_file())
-        .ok_or_else(|| {
-            io::Error::other(
-                "corridor's bridge isn't built: run `cargo build -p corridor-bridge` first",
-            )
-        })?;
-    corridor::__private::put_bridge(home, &bridge)
 }

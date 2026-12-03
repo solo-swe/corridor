@@ -18,29 +18,26 @@ endpoint, the Unix socket `~/.local/share/fetch/fetch.sock` that `fetch serve` l
 - **The app's own rule for paths**, in its handler: only under the remote user's home, with no `..` and no link out
   of it. A refused path comes back as the handler's error:
   `refused: "../../etc/hosts" leads out of your home`.
-- **The install shows:** on a first connect, a released corridor uploads the bridge, and the client shows its
-  progress.
+- **The install shows:** on a first connect, corridor uploads its bridge, and the client shows its progress.
 - **A dropped link** fails the download with `LinkLost`. corridor never resends on its own, so the example says so,
   removes its `.part` file, and asks you to run `get` again.
 
 ## On one machine
 
 ```sh
-cargo build -p corridor-bridge
 cargo run --example fetch -- --local ls
 cargo run --example fetch -- --local ls photos
 cargo run --example fetch -- --local get photos/sunset.raw
 ```
 
 `--local` puts the remote's home in your temporary folder, with a few files in it (`notes.txt`, and a 24 MiB
-`photos/sunset.raw`), and uses no SSH. The client serves the remote side itself, as `fetch serve` would, and puts
-the workspace's build of the bridge where corridor starts it.
+`photos/sunset.raw`), and uses no SSH. The client serves the remote side itself, as `fetch serve` would. The first
+run installs corridor's bridge there.
 
 ## Over SSH
 
-A build of corridor from this repository carries no bridge builds to install, so put the bridge on the server as
-the [chat example](../chat/README.md#over-ssh) shows. Build the fetcher for the server too, copy it there and leave
-`fetch serve` running. Then:
+Build the fetcher for the server, copy it there and leave `fetch serve` running. corridor installs its bridge on
+the first connect, as the [chat example](../chat/README.md#over-ssh) says. Then:
 
 ```sh
 cargo run --example fetch -- you@build-box ls
