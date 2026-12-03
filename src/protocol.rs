@@ -1,10 +1,10 @@
-//! The protocol: the one type an app's client and host program share (the design's §3.1).
+//! The protocol: the one type an app's client and bridge share (the design's §3.1).
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// What an app exchanges with its remote side. An app implements it once, on a type in a crate that both its client
-/// and its host program depend on, so both sides of one release agree.
+/// and its bridge depend on, so both sides of one release agree.
 ///
 /// ```
 /// use serde::{Deserialize, Serialize};
@@ -31,13 +31,13 @@ use serde::de::DeserializeOwned;
 /// pub enum Change { NoteChanged { id: String } }
 /// ```
 pub trait Protocol: Send + Sync + 'static {
-    /// Names the host program, its file and its folder on the remote, and is checked in the HELLO. It must match
+    /// Names the bridge, its file and its folder on the remote, and is checked in the HELLO. It must match
     /// `^[a-z0-9][a-z0-9.-]{0,63}$`.
     const NAME: &'static str;
-    /// The app's own protocol version, checked in the HELLO: a client and a host program with different versions
+    /// The app's own protocol version, checked in the HELLO: a client and a bridge with different versions
     /// don't talk.
     const VERSION: u32;
-    /// The app's release, which the host program's file name carries (`<NAME>-<RELEASE>`) and which the client
+    /// The app's release, which the bridge's file name carries (`<NAME>-<RELEASE>`) and which the client
     /// starts. Usually `env!("CARGO_PKG_VERSION")` of the shared crate. It must match `^[a-z0-9][a-z0-9.-]{0,63}$`.
     const RELEASE: &'static str;
 

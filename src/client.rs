@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 pub(crate) use backoff::random;
 pub use error::Error;
-pub use install::HostProgram;
+pub use install::Bridge;
 pub use state::{HostInfo, State};
 pub use target::Target;
 
@@ -50,7 +50,7 @@ use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
 ///
 /// # Examples
 ///
-/// A program that is both halves: started with `corridor`, it is the host program; otherwise the client, over
+/// A program that is both halves: started with `corridor`, it is the bridge; otherwise the client, over
 /// [`Target::local`].
 ///
 /// ```rust,standalone_crate,ignore-windows
@@ -68,8 +68,8 @@ use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
 /// # #[derive(Serialize, Deserialize)]
 /// # pub enum Call { Notebooks }
 /// # struct Handler;
-/// # impl corridor::host::Handle<NotesLink> for Handler {
-/// #     async fn call(&self, _: Call, _: &corridor::host::Ctx) -> Result<Vec<String>, corridor::RemoteError> {
+/// # impl corridor::bridge::Handle<NotesLink> for Handler {
+/// #     async fn call(&self, _: Call, _: &corridor::bridge::Ctx) -> Result<Vec<String>, corridor::RemoteError> {
 /// #         Ok(vec!["work".into(), "home".into()])
 /// #     }
 /// # }
@@ -77,7 +77,7 @@ use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
 ///
 /// fn main() -> std::process::ExitCode {
 ///     if std::env::args().nth(1).as_deref() == Some("corridor") {
-///         return corridor::host::run::<NotesLink, _>(Handler);
+///         return corridor::bridge::run::<NotesLink, _>(Handler);
 ///     }
 ///     // The remote's home, with this program installed where the client looks for it.
 /// #   let home = std::env::temp_dir().join(format!("notes-example-{}", std::process::id()));
@@ -130,7 +130,7 @@ impl<P: Protocol> Client<P> {
     pub fn builder(target: Target) -> Builder<P> {
         Builder {
             target,
-            host_program: None,
+            bridge: None,
             known_hosts: None,
             timing: Timing::default(),
             #[cfg(test)]
@@ -170,7 +170,7 @@ impl<P: Protocol> Client<P> {
         }
     }
 
-    /// Opens a subscription: its events, until the host ends it. After a reconnect corridor opens it again, and it
+    /// Opens a subscription: its events, until the bridge ends it. After a reconnect corridor opens it again, and it
     /// yields [`Update::Resubscribed`] first, since events may have been missed. Dropping it ends it.
     ///
     /// # Errors
@@ -185,7 +185,7 @@ impl<P: Protocol> Client<P> {
         })
     }
 
-    /// Opens a bytes stream: the host's raw data for `call`, read with flow control, so the host sends only as fast
+    /// Opens a bytes stream: the bridge's raw data for `call`, read with flow control, so the bridge sends only as fast
     /// as the app reads. Dropping it ends it.
     ///
     /// # Errors
@@ -232,7 +232,7 @@ impl<P: Protocol> Client<P> {
             .unwrap_or_else(|_| Err(crate::transport::no_key_waiting()))
     }
 
-    /// Ends the connection: the host program's input closes and it exits. Requests in flight, and any made after,
+    /// Ends the connection: the bridge's input closes and it exits. Requests in flight, and any made after,
     /// fail with [`Error::Canceled`].
     pub async fn close(&self) {
         let (reply, closed) = oneshot::channel();
@@ -273,7 +273,7 @@ impl<P: Protocol> Client<P> {
 #[derive(Debug)]
 pub struct Builder<P> {
     target: Target,
-    host_program: Option<HostProgram>,
+    bridge: Option<Bridge>,
     known_hosts: Option<PathBuf>,
     timing: Timing,
     /// The `ssh` and `ssh-keygen` to run, in place of those on `PATH`.
@@ -292,11 +292,11 @@ impl<P: Protocol> Builder<P> {
         self
     }
 
-    /// Where the host program comes from when the remote doesn't have this release ([`HostProgram`]). Without one, a
+    /// Where the bridge comes from when the remote doesn't have this release ([`Bridge`]). Without one, a
     /// remote that doesn't have it is [`Error::InstallFailed`].
     #[must_use]
-    pub fn host_program(mut self, program: HostProgram) -> Self {
-        self.host_program = Some(program);
+    pub fn bridge(mut self, program: Bridge) -> Self {
+        self.bridge = Some(program);
         self
     }
 
@@ -307,7 +307,7 @@ impl<P: Protocol> Builder<P> {
     /// [`Error::ProtocolMismatch`] when the protocol's `NAME` or `RELEASE` don't match `^[a-z0-9][a-z0-9.-]{0,63}$`;
     /// [`Error::AuthFailed`] for an ssh destination that is empty, starts with `-` or has spaces or control
     /// characters, or when there is no home folder for the known-hosts file and none was given;
-    /// [`Error::InstallFailed`] for an [`existing`](HostProgram::existing) command that can't be started as it is.
+    /// [`Error::InstallFailed`] for an [`existing`](Bridge::existing) command that can't be started as it is.
     ///
     /// # Panics
     ///
@@ -355,21 +355,21 @@ impl<P: Protocol> Builder<P> {
             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
         let release = Version::new(P::RELEASE)
             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
-        let start = match self.host_program.map(|program| program.0) {
+        let start = match self.bridge.map(|program| program.0) {
             Some(Source::Existing(program)) => {
                 install::check_existing(&program)?;
                 Start {
                     command: start::existing(&program),
                     missing: start::NOT_FOUND,
                     builds: None,
-                    absent: format!("the host program {program} isn't on the remote"),
+                    absent: format!("the bridge {program} isn't on the remote"),
                     release,
                 }
             }
             builds => Start {
                 command: start::command(&name, &release),
                 missing: start::MISSING,
-                absent: "the host program isn't installed on the remote, and the client has no \
+                absent: "the bridge isn't installed on the remote, and the client has no \
                          builds to install"
                     .into(),
                 builds: match builds {
@@ -486,7 +486,7 @@ impl<E: DeserializeOwned> Subscription<E> {
     }
 }
 
-/// A bytes stream's data, from [`Client::bytes`]. Reading gives the host credit to send more. A failure reads as an
+/// A bytes stream's data, from [`Client::bytes`]. Reading gives the bridge credit to send more. A failure reads as an
 /// [`io::Error`] whose inner error is the [`Error`].
 #[derive(Debug)]
 pub struct ByteStream {

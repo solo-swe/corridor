@@ -1,6 +1,6 @@
-//! The host half: what an app's host program is built from (the design's §3.3 and §3.4).
+//! The bridge half: what an app's bridge is built from (the design's §3.3 and §3.4).
 //!
-//! A host program is a stdio program, never a server: `sshd` starts it for the connection, it reads frames on its
+//! A bridge is a stdio program, never a server: `sshd` starts it for the connection, it reads frames on its
 //! standard input and writes them on a private copy of its standard output, and it exits when its input ends. The
 //! app writes its `main` around [`run`] and answers requests with a [`Handle`].
 
@@ -67,7 +67,7 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
     }
 }
 
-/// The host program's main loop. Call it from `main` and return what it returns.
+/// The bridge's main loop. Call it from `main` and return what it returns.
 ///
 /// - `<program> corridor` serves one connection on standard input and output, and returns when the input ends. It
 ///   first points standard output at `/dev/null`, keeping a private copy for the wire, so a print in a handler can't
@@ -80,7 +80,7 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
 ///
 /// # Examples
 ///
-/// The host program of an imaginary notes app. (This example then runs itself as its host program, through a
+/// The bridge of an imaginary notes app. (This example then runs itself as its bridge, through a
 /// [`Client`](crate::Client) over [`Target::local`](crate::Target::local), to check its answer.)
 ///
 /// ```rust,standalone_crate,ignore-windows
@@ -98,7 +98,7 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
 /// # #[derive(Serialize, Deserialize)]
 /// # pub enum Call { Notebooks }
 /// use corridor::RemoteError;
-/// use corridor::host::{Ctx, Handle};
+/// use corridor::bridge::{Ctx, Handle};
 ///
 /// struct Handler;
 ///
@@ -125,7 +125,7 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
 /// #       std::fs::remove_dir_all(&home).unwrap();
 /// #       return std::process::ExitCode::SUCCESS;
 /// #   }
-///     corridor::host::run::<NotesLink, _>(Handler)
+///     corridor::bridge::run::<NotesLink, _>(Handler)
 /// }
 /// ```
 pub fn run<P: Protocol, H: Handle<P>>(handler: H) -> ExitCode {

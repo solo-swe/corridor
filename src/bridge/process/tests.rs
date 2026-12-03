@@ -2,8 +2,8 @@ use std::ffi::OsString;
 
 use super::*;
 use crate::RemoteError;
-use crate::host::Ctx;
-use crate::host::testing::{CallsOnly, Handler, Notes};
+use crate::bridge::Ctx;
+use crate::bridge::testing::{CallsOnly, Handler, Notes};
 
 fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -86,11 +86,11 @@ fn the_hello_describes_this_machine() {
     assert_ne!(host.hostname, "");
 }
 
-/// The host program the process tests start: this test binary, run again with only this test, as `<program>
+/// The bridge the process tests start: this test binary, run again with only this test, as `<program>
 /// corridor` would run. It does nothing unless a process test started it.
 #[test]
-#[ignore = "the host program the process tests start"]
-fn host_program() {
+#[ignore = "the bridge the process tests start"]
+fn bridge() {
     let Ok(mode) = env::var("CORRIDOR_TEST_HOST") else {
         return;
     };
@@ -111,14 +111,14 @@ mod over_local {
     use crate::wire::messages::{Hello, from_payload};
     use crate::wire::streams::StreamId;
 
-    /// Starts this test binary as the host program, with `mode` as its argument. libtest prints a line or two first,
+    /// Starts this test binary as the bridge, with `mode` as its argument. libtest prints a line or two first,
     /// as a login shell's motd would.
     async fn start(mode: &str) -> Channel {
         let exe = env::current_exe().unwrap();
         let exe = exe.to_str().unwrap();
         assert!(!exe.contains('\''), "the test binary's path has a quote");
         let command = format!(
-            "CORRIDOR_TEST_HOST='{mode}' exec '{exe}' host::process::tests::host_program --exact --ignored --nocapture --test-threads=1"
+            "CORRIDOR_TEST_HOST='{mode}' exec '{exe}' bridge::process::tests::bridge --exact --ignored --nocapture --test-threads=1"
         );
         Local::new(env::temp_dir()).open(&command).await.unwrap()
     }

@@ -1,4 +1,4 @@
-//! Failures: the handler's, the host program's, the protocol's, and the app's own cancels.
+//! Failures: the handler's, the bridge's, the protocol's, and the app's own cancels.
 
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ pub async fn a_handler_error(transport: Transport) {
     assert!(error.is_retryable());
 }
 
-pub async fn a_host_killed_mid_call_and_mid_subscription(transport: Transport) {
+pub async fn a_bridge_killed_mid_call_and_mid_subscription(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Installed);
     let client = fixture.client::<Notes>();
     let mut events = client.subscribe(Watch::Forever).unwrap();
@@ -66,7 +66,7 @@ pub async fn a_name_mismatch(transport: Transport) {
     );
 }
 
-pub async fn a_missing_host_program(transport: Transport) {
+pub async fn a_missing_bridge(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Missing);
     let client = fixture.client::<Notes>();
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;

@@ -695,7 +695,7 @@
       "labels": [
         "perf"
       ],
-      "description": "Decide what corridor measures and what counts as good, before any benchmark is written. Agreed in CR-2.\n\n## Change\n`docs/adr/0001-kpis.md`, the repository's first ADR (context, decision, consequences). For each KPI: what it measures, how (which fixture and payload sizes, cold or warm), the unit, and a target or budget per transport where one can be set now (`Local` first; `SystemSsh` against the CI container later). Candidates to decide on:\n- time to connect: cold, and with a pipelined first call;\n- call round trip, p50 and p99, small and 1 MiB payloads;\n- bytes-stream throughput;\n- call latency while a download runs (interactive before bulk, [the design](docs/design.md) §5);\n- subscription events per second;\n- the cost of an open stream, up to the 64 limit;\n- memory per connection;\n- time to reconnect after a drop, and to `Resubscribed`;\n- time to install a host program of a few MB;\n- frame encode and decode throughput (the wire alone).\n\nAlso which of them CI checks against a budget, and which are only recorded.\n\n## Review\nWith the user: commit the draft, open its review with `atm review create --file docs/adr/0001-kpis.md`, and settle it there.",
+      "description": "Decide what corridor measures and what counts as good, before any benchmark is written. Agreed in CR-2.\n\n## Change\n`docs/adr/0001-kpis.md`, the repository's first ADR (context, decision, consequences). For each KPI: what it measures, how (which fixture and payload sizes, cold or warm), the unit, and a target or budget per transport where one can be set now (`Local` first; `SystemSsh` against the CI container later). Candidates to decide on:\n- time to connect: cold, and with a pipelined first call;\n- call round trip, p50 and p99, small and 1 MiB payloads;\n- bytes-stream throughput;\n- call latency while a download runs (interactive before bulk, [the design](docs/design.md) §5);\n- subscription events per second;\n- the cost of an open stream, up to the 64 limit;\n- memory per connection;\n- time to reconnect after a drop, and to `Resubscribed`;\n- time to install a bridge of a few MB;\n- frame encode and decode throughput (the wire alone).\n\nAlso which of them CI checks against a budget, and which are only recorded.\n\n## Review\nWith the user: commit the draft, open its review with `atm review create --file docs/adr/0001-kpis.md`, and settle it there.\n",
       "requirements": [],
       "use_cases": [],
       "status": "todo",
@@ -704,7 +704,7 @@
         "docs/adr/0001-kpis.md"
       ],
       "created_at": "2026-12-02T16:43:13Z",
-      "updated_at": "2026-12-02T16:43:13Z",
+      "updated_at": "2026-12-03T05:25:07Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -865,7 +865,7 @@
       "labels": [
         "design"
       ],
-      "description": "Reach a host program inside a container without SSH: the container's own exec channel carries the same wire. Today a container is reachable only if it runs an `sshd`.\n\n## Change\nA section in [the design](docs/design.md), and the implementation tasks it leads to (through `/atm-create-tasks`). It settles:\n- **Transport or route:** most likely a new `Transport` beside `SystemSsh` and `Local` (§4), running `docker exec -i <container> sh -c '<the fixed start command>'`, with no `Route` because no SSH is involved; and `podman`, which takes the same commands.\n- **The target:** `Target::container(...)`: a container's name or ID, the user to run as, and the Docker context (a remote Docker host over `ssh://` is a context, so no corridor SSH on top).\n- **Finding containers:** `docker ps` as data for the app to offer, like the tailnet's machine list; names checked before they reach a command.\n- **Installing:** the same upload over `exec` (§6.2); a container's filesystem may not outlive the container, so what a restart costs, and whether an image the app builds can carry the host program instead (`HostProgram::existing`).\n- **Platform:** `uname -sm` inside the container; a container without `sh` (distroless) and what happens then.\n- **Security (§8):** access to the Docker socket is root on the Docker host, so what corridor may and may not do with it; nothing from `docker ps` goes into a command unchecked.\n- **States and errors:** the container stopped or gone, the daemon not running, `docker` missing, mapped into the closed error set (§3.2) or new variants.\n- **Tests:** a fake `docker` CLI, as for Tailscale, and whether CI can run a real container.\n\n## Review\nWith the user: the design section in a review of `docs/design.md`.",
+      "description": "Reach a bridge inside a container without SSH: the container's own exec channel carries the same wire. Today a container is reachable only if it runs an `sshd`.\n\n## Change\nA section in [the design](docs/design.md), and the implementation tasks it leads to (through `/atm-create-tasks`). It settles:\n- **Transport or route:** most likely a new `Transport` beside `SystemSsh` and `Local` (§4), running `docker exec -i <container> sh -c '<the fixed start command>'`, with no `Route` because no SSH is involved; and `podman`, which takes the same commands.\n- **The target:** `Target::container(...)`: a container's name or ID, the user to run as, and the Docker context (a remote Docker host over `ssh://` is a context, so no corridor SSH on top).\n- **Finding containers:** `docker ps` as data for the app to offer, like the tailnet's machine list; names checked before they reach a command.\n- **Installing:** the same upload over `exec` (§6.2); a container's filesystem may not outlive the container, so what a restart costs, and whether an image the app builds can carry the bridge instead (`Bridge::existing`).\n- **Platform:** `uname -sm` inside the container; a container without `sh` (distroless) and what happens then.\n- **Security (§8):** access to the Docker socket is root on the Docker host, so what corridor may and may not do with it; nothing from `docker ps` goes into a command unchecked.\n- **States and errors:** the container stopped or gone, the daemon not running, `docker` missing, mapped into the closed error set (§3.2) or new variants.\n- **Tests:** a fake `docker` CLI, as for Tailscale, and whether CI can run a real container.\n\n## Review\nWith the user: the design section in a review of `docs/design.md`.\n",
       "requirements": [],
       "use_cases": [],
       "status": "todo",
@@ -874,7 +874,7 @@
         "docs/design.md"
       ],
       "created_at": "2026-12-02T16:50:56Z",
-      "updated_at": "2026-12-02T16:50:56Z",
+      "updated_at": "2026-12-03T05:25:07Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "with": "user",
@@ -888,7 +888,7 @@
       "labels": [
         "design"
       ],
-      "description": "Reach a host program in a WSL distribution from the Windows side without SSH: `wsl.exe` gives a process in the distribution with standard input and output, which can carry the same wire.\n\n## Change\nA section in [the design](docs/design.md), and the implementation tasks it leads to (through `/atm-create-tasks`). It settles:\n- **Transport or route:** most likely a new `Transport` (§4), running `wsl.exe --distribution <name> --exec sh -c '<the fixed start command>'`, with no SSH and no `Route`.\n- **The target:** `Target::wsl(distribution, user)`; the default distribution.\n- **Finding distributions:** `wsl.exe --list --verbose` as data for the app to offer (its output is UTF-16, and its wording follows the system language, so what is parsed and what isn't); names checked before they reach a command.\n- **Installing:** the same upload (§6.2) into the distribution's home; the Linux `musl` builds (§6.1) serve it.\n- **Starting a stopped distribution:** how long the first start takes, and the state the app sees meanwhile (§7).\n- **Only on Windows clients:** how the API offers it elsewhere (not at all, or an error), and whether WSL 1 and WSL 2 differ for corridor.\n- **Security (§8):** what trust the distribution gets (the same user's own machine), and what corridor runs through `wsl.exe`.\n- **Tests:** a fake `wsl.exe`, and what Windows CI can check for real.\n\n## Review\nWith the user: the design section in a review of `docs/design.md`.",
+      "description": "Reach a bridge in a WSL distribution from the Windows side without SSH: `wsl.exe` gives a process in the distribution with standard input and output, which can carry the same wire.\n\n## Change\nA section in [the design](docs/design.md), and the implementation tasks it leads to (through `/atm-create-tasks`). It settles:\n- **Transport or route:** most likely a new `Transport` (§4), running `wsl.exe --distribution <name> --exec sh -c '<the fixed start command>'`, with no SSH and no `Route`.\n- **The target:** `Target::wsl(distribution, user)`; the default distribution.\n- **Finding distributions:** `wsl.exe --list --verbose` as data for the app to offer (its output is UTF-16, and its wording follows the system language, so what is parsed and what isn't); names checked before they reach a command.\n- **Installing:** the same upload (§6.2) into the distribution's home; the Linux `musl` builds (§6.1) serve it.\n- **Starting a stopped distribution:** how long the first start takes, and the state the app sees meanwhile (§7).\n- **Only on Windows clients:** how the API offers it elsewhere (not at all, or an error), and whether WSL 1 and WSL 2 differ for corridor.\n- **Security (§8):** what trust the distribution gets (the same user's own machine), and what corridor runs through `wsl.exe`.\n- **Tests:** a fake `wsl.exe`, and what Windows CI can check for real.\n\n## Review\nWith the user: the design section in a review of `docs/design.md`.\n",
       "requirements": [],
       "use_cases": [],
       "status": "todo",
@@ -897,7 +897,7 @@
         "docs/design.md"
       ],
       "created_at": "2026-12-02T16:50:56Z",
-      "updated_at": "2026-12-02T16:50:56Z",
+      "updated_at": "2026-12-03T05:25:07Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "with": "user",
@@ -905,10 +905,10 @@
     },
     {
       "id": "01a23a42-31b7-7557-b264-f13fcd4a6508",
-      "name": "HostProgram::release: builds downloaded from the app's release",
+      "name": "Bridge::release: builds downloaded from the app’s release",
       "type": "feature",
       "priority": "P2",
-      "description": "Split from COR-8, which does `bundled(dir)` and `existing`. From [the design](docs/design.md) §6.1.\n\n## Change\n- `HostProgram::release { base_url, sums }`: the client downloads the build for the remote's target once from the app's release, checks it against the release's `SHA256SUMS`, caches it on the local machine, then installs it as COR-8 does.\n- Needs an HTTP client with TLS: **propose the crate first** (for example `ureq` with rustls, or `reqwest`), and `cargo deny check` passes.\n\n## Tests\nAgainst a local HTTP server in the test: a download checked and cached, a wrong sum refused, a missing target, the cache reused without a download.",
+      "description": "Split from COR-8, which does `bundled(dir)` and `existing`. From [the design](docs/design.md) §6.1.\n\n## Change\n- `Bridge::release { base_url, sums }`: the client downloads the build for the remote's target once from the app's release, checks it against the release's `SHA256SUMS`, caches it on the local machine, then installs it as COR-8 does.\n- Needs an HTTP client with TLS: **propose the crate first** (for example `ureq` with rustls, or `reqwest`), and `cargo deny check` passes.\n\n## Tests\nAgainst a local HTTP server in the test: a download checked and cached, a wrong sum refused, a missing target, the cache reused without a download.\n",
       "requirements": [],
       "use_cases": [],
       "status": "todo",
@@ -921,7 +921,7 @@
         "docs/design.md"
       ],
       "created_at": "2026-12-03T04:55:46Z",
-      "updated_at": "2026-12-03T04:55:46Z",
+      "updated_at": "2026-12-03T05:25:07Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "number": 17
@@ -934,7 +934,7 @@
       "description": "Agreed in CR-7 (c1–c3): \"host program\" reads like the app's own remote server, while it is the bridge corridor installs between the client and the app's remote side.\n\n## Change\n- Public API: `HostProgram` → `Bridge` (`Bridge::bundled`, `Bridge::existing`), `Builder::host_program` → `Builder::bridge`, the module `corridor::host` → `corridor::bridge` (`bridge::run`, `bridge::Handle`, `Ctx`, `EventSink`, `ByteSink`), and their docs and doctests.\n- Internal names, test names, error reasons and log messages that say \"host program\" for the bridge.\n- [The design](docs/design.md): \"host program\" → \"bridge\" throughout, and a new **Glossary** section that defines the three architectural entities (the client: the app with `corridor::Client`; the bridge: the app's binary built from `corridor::bridge`, which corridor installs and starts; the app's remote side, which corridor never installs or touches) and corridor's other concepts (target, route, transport, connection, stream and its kinds, ticket, HELLO, preamble, protocol, release and version, install folder, known-hosts file, states).\n- The README and the open tasks' descriptions that use the old names (`atm task edit`).\n- No change to the wire or to behavior: the start command's `corridor` argument and the install paths stay.\n\n## Tests\nEverything passes under the new names; no test is dropped.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9f8282d4bc",
         "01a237a3-87a0-7533-8ac9-bb2e74b09c05"
@@ -946,7 +946,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T05:14:09Z",
-      "updated_at": "2026-12-03T05:14:09Z",
+      "updated_at": "2026-12-03T05:20:28Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -956,7 +956,9 @@
         }
       ],
       "sprint": "Corridor on SSH",
-      "number": 18
+      "number": 18,
+      "started_at": "2026-12-03T05:20:28Z",
+      "started_by": "claude:3d78b292"
     }
   ]
 }

@@ -1,21 +1,21 @@
-//! The client-host scenarios: a client and the host program together, each scenario run over every transport this
+//! The client-host scenarios: a client and the bridge together, each scenario run over every transport this
 //! machine has (`Local` now; the SSH test job adds the container's `SystemSsh`). Written once, against the public API
 //! only.
 //!
-//! This binary is also the scenarios' host program: started as `<binary> corridor`, it serves the suite's protocol.
+//! This binary is also the scenarios' bridge: started as `<binary> corridor`, it serves the suite's protocol.
 //! So it has its own `main` rather than libtest's: `cargo test --test scenarios [filter]` runs the scenarios whose
 //! name contains `filter`.
 //!
 //! The scenarios:
 //!
 //! - **Happy paths:** a call; 200 calls at once; a subscription with its events; a bytes stream of several windows; a
-//!   first call pipelined behind the HELLO; `close` ending the host program.
-//! - **Failures:** a handler error (`Remote`); the host killed mid-call (`LinkLost`) and mid-subscription
-//!   (`Resubscribed`); another protocol version, and another app's name (`ProtocolMismatch`); no host program (exit
+//!   first call pipelined behind the HELLO; `close` ending the bridge.
+//! - **Failures:** a handler error (`Remote`); the bridge killed mid-call (`LinkLost`) and mid-subscription
+//!   (`Resubscribed`); another protocol version, and another app's name (`ProtocolMismatch`); no bridge (exit
 //!   65, `InstallFailed`); the preamble behind a 60 KiB banner, and lost behind 70 KiB (`ProtocolMismatch`); a call
 //!   canceled by dropping it, the connection kept.
 //! - **Limits:** a request of 4 MiB and one byte more (`TooLarge`); a reply of 4 MiB and one byte more; 64 open streams
-//!   and the 65th waiting for a slot; a slow reader holding the host to one window; a call answered while a download
+//!   and the 65th waiting for a slot; a slow reader holding the bridge to one window; a call answered while a download
 //!   runs.
 //! - **Connection states:** connecting then connected; a lost link reconnecting after the first backoff; offline and
 //!   back; failed, then retried once the user acted; closed for good.
@@ -44,7 +44,7 @@ use std::process::ExitCode;
 #[cfg(unix)]
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("corridor") {
-        return corridor::host::run::<protocol::Notes, _>(protocol::Handler::default());
+        return corridor::bridge::run::<protocol::Notes, _>(protocol::Handler::default());
     }
     runner::run(scenarios())
 }
@@ -76,12 +76,12 @@ fn scenarios() -> Vec<runner::Scenario> {
         happy::a_subscription_with_events,
         happy::a_bytes_stream_of_several_windows,
         happy::a_pipelined_first_call,
-        happy::close_ends_the_host_program,
+        happy::close_ends_the_bridge,
         failures::a_handler_error,
-        failures::a_host_killed_mid_call_and_mid_subscription,
+        failures::a_bridge_killed_mid_call_and_mid_subscription,
         failures::a_version_mismatch,
         failures::a_name_mismatch,
-        failures::a_missing_host_program,
+        failures::a_missing_bridge,
         failures::the_preamble_behind_a_banner,
         failures::the_preamble_lost_behind_too_much_noise,
         failures::a_call_canceled_by_dropping_it,

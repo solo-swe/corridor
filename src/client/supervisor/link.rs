@@ -1,4 +1,4 @@
-//! One connection: the pipelined start, the host's HELLO, the app's streams on it, the keep-alive ping, and how it
+//! One connection: the pipelined start, the bridge's HELLO, the app's streams on it, the keep-alive ping, and how it
 //! ended. A reader task and a writer task move the frames; this loop decides.
 
 use std::collections::HashMap;
@@ -20,11 +20,11 @@ use crate::wire::messages::{
 };
 use crate::wire::streams::{Opener, StreamError, StreamId};
 
-/// Frames read ahead of the loop; beyond them, the reader waits and the host's writes with it.
+/// Frames read ahead of the loop; beyond them, the reader waits and the bridge's writes with it.
 const INBOUND: usize = 64;
 /// Frames written in one flush.
 const BATCH: usize = 32;
-/// How much of the host program's standard error is kept, to log when the connection ends.
+/// How much of the bridge's standard error is kept, to log when the connection ends.
 const STDERR_TAIL: usize = 4096;
 
 /// What the reader task tells the loop.
@@ -65,7 +65,7 @@ struct Link {
     opener: Opener,
     live: HashMap<StreamId, Live>,
     by_ticket: HashMap<Ticket, StreamId>,
-    /// Whether the host's HELLO has come.
+    /// Whether the bridge's HELLO has come.
     hello: bool,
     /// When a frame last came.
     heard: Instant,
@@ -79,7 +79,7 @@ impl Link {
     fn send(&mut self, frame: Frame) {
         if self.out.send(frame).is_err() {
             self.broken
-                .get_or_insert_with(|| "writing to the host program failed".into());
+                .get_or_insert_with(|| "writing to the bridge failed".into());
         }
     }
 
@@ -136,7 +136,7 @@ impl Link {
 
     fn on_deadline(&mut self) -> Option<Stop> {
         if self.ping.is_some() {
-            return Some(Stop::Lost("the host program stopped answering".into()));
+            return Some(Stop::Lost("the bridge stopped answering".into()));
         }
         let payload = to_payload(&Open {
             kind: StreamKind::Ping,
@@ -154,12 +154,12 @@ impl Link {
 }
 
 impl<T: Transport> Supervisor<T> {
-    /// Runs one connection, to its end; and whether it got as far as the host's HELLO.
+    /// Runs one connection, to its end; and whether it got as far as the bridge's HELLO.
     pub(super) async fn connection(&mut self) -> (Outcome, bool) {
         let channel = match self.transport.open(&self.start.command).await {
             Ok(channel) => channel,
             Err(error) => {
-                tracing::warn!(%error, "starting the host program failed");
+                tracing::warn!(%error, "starting the bridge failed");
                 return (Outcome::Lost, false);
             }
         };
@@ -225,7 +225,7 @@ impl<T: Transport> Supervisor<T> {
         (self.wrap_up(stop, link, ending).await, connected)
     }
 
-    /// What a stopped connection's end comes to. A host program that ended before its HELLO is asked how it exited.
+    /// What a stopped connection's end comes to. A bridge that ended before its HELLO is asked how it exited.
     async fn wrap_up(&mut self, stop: Stop, mut link: Link, ending: Ending) -> Outcome {
         let Ending {
             writing,
@@ -263,7 +263,7 @@ impl<T: Transport> Supervisor<T> {
                     .ok()
                     .flatten()
                     .unwrap_or_default();
-                tracing::debug!(?code, stderr = %tail.escape_ascii(), "the host program ended");
+                tracing::debug!(?code, stderr = %tail.escape_ascii(), "the bridge ended");
                 if link.hello {
                     Outcome::Lost
                 } else if code == Some(self.start.missing) {
@@ -276,7 +276,7 @@ impl<T: Transport> Supervisor<T> {
             }
         };
         let error = match &outcome {
-            // No host program ran, so nothing the client sent was seen: its streams wait for the next connection.
+            // No bridge ran, so nothing the client sent was seen: its streams wait for the next connection.
             Outcome::Missing => return outcome,
             Outcome::Failed(error) => error.clone(),
             _ => Error::LinkLost,
@@ -355,8 +355,8 @@ impl<T: Transport> Supervisor<T> {
         }
         let id = frame.stream();
         match frame.kind() {
-            Kind::Hello => return Some(Stop::Lost("the host sent a second HELLO".into())),
-            Kind::Open => return Some(Stop::Lost("the host opened a stream".into())),
+            Kind::Hello => return Some(Stop::Lost("the bridge sent a second HELLO".into())),
+            Kind::Open => return Some(Stop::Lost("the bridge opened a stream".into())),
             Kind::Credit => {}
             Kind::Msg => self.on_msg(link, id, frame.into_payload()),
             Kind::Data => self.on_data(link, id, frame.into_payload()),
@@ -367,7 +367,7 @@ impl<T: Transport> Supervisor<T> {
                         &live,
                         Incoming::Failed(Error::Remote(RemoteError::new(
                             "reset",
-                            "the host reset the stream",
+                            "the bridge reset the stream",
                         ))),
                     );
                     if live.ticket.is_none() {
@@ -383,7 +383,7 @@ impl<T: Transport> Supervisor<T> {
     fn on_hello(&mut self, link: &mut Link, frame: &Frame) -> Option<Stop> {
         if frame.kind() != Kind::Hello {
             return Some(Stop::Failed(Error::mismatch(format!(
-                "the host's first frame was a {:?}, not a HELLO",
+                "the bridge's first frame was a {:?}, not a HELLO",
                 frame.kind()
             ))));
         }
@@ -391,19 +391,19 @@ impl<T: Transport> Supervisor<T> {
             Ok(hello) => hello,
             Err(error) => {
                 return Some(Stop::Failed(Error::mismatch(format!(
-                    "the host's HELLO didn't decode: {error}"
+                    "the bridge's HELLO didn't decode: {error}"
                 ))));
             }
         };
         if hello.corridor != WIRE_VERSION || hello.app != self.app {
             return Some(Stop::Failed(Error::mismatch(format!(
-                "the host program speaks wire {} with {} {}; this client speaks wire {WIRE_VERSION} with {} {}",
+                "the bridge speaks wire {} with {} {}; this client speaks wire {WIRE_VERSION} with {} {}",
                 hello.corridor, hello.app.name, hello.app.version, self.app.name, self.app.version
             ))));
         }
         let Some(host) = hello.host else {
             return Some(Stop::Failed(Error::mismatch(
-                "the host's HELLO doesn't describe its machine",
+                "the bridge's HELLO doesn't describe its machine",
             )));
         };
         link.hello = true;
@@ -419,7 +419,7 @@ impl<T: Transport> Supervisor<T> {
         match live.kind {
             StreamKind::Call if !live.replied => live.replied = true,
             StreamKind::Subscribe => {}
-            _ => return self.refuse(link, id, "the host sent a MSG the stream doesn't take"),
+            _ => return self.refuse(link, id, "the bridge sent a MSG the stream doesn't take"),
         }
         let live = &link.live[&id];
         self.deliver(live, Incoming::Msg(payload));
@@ -433,11 +433,11 @@ impl<T: Transport> Supervisor<T> {
             return self.refuse(
                 link,
                 id,
-                "the host sent DATA on a stream that isn't a bytes stream",
+                "the bridge sent DATA on a stream that isn't a bytes stream",
             );
         };
         if window.receive(payload.len()).is_err() {
-            return self.refuse(link, id, "the host sent DATA past its credit");
+            return self.refuse(link, id, "the bridge sent DATA past its credit");
         }
         let live = &link.live[&id];
         self.deliver(live, Incoming::Data(payload));
@@ -453,11 +453,11 @@ impl<T: Transport> Supervisor<T> {
         }
         let incoming = match from_payload::<End>(payload) {
             Err(error) => Incoming::Failed(Error::mismatch(format!(
-                "the host's END didn't decode: {error}"
+                "the bridge's END didn't decode: {error}"
             ))),
             Ok(End { error: Some(error) }) => Incoming::Failed(remote(error)),
             Ok(End { error: None }) if live.kind == StreamKind::Call && !live.replied => {
-                Incoming::Failed(Error::mismatch("the host ended a call without a reply"))
+                Incoming::Failed(Error::mismatch("the bridge ended a call without a reply"))
             }
             Ok(End { error: None }) => Incoming::End,
         };
@@ -558,7 +558,7 @@ async fn write(
     writer.close().await
 }
 
-/// Reads the host program's standard error to its end, so it never blocks on it; keeps the last part.
+/// Reads the bridge's standard error to its end, so it never blocks on it; keeps the last part.
 async fn tail(mut errors: Box<dyn AsyncRead + Send + Unpin>) -> Vec<u8> {
     let mut tail = Vec::new();
     let mut buf = [0_u8; 4096];

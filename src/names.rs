@@ -27,7 +27,7 @@ fn check(what: &'static str, value: &str) -> Result<(), InvalidName> {
     }
 }
 
-/// An app's name, as its protocol's `NAME`: it names the host program and its folder.
+/// An app's name, as its protocol's `NAME`: it names the bridge and its folder.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub(crate) struct AppName(String);
@@ -42,7 +42,7 @@ impl AppName {
     }
 }
 
-/// A host program's release version, as it appears in the host program's file name.
+/// A bridge's release version, as it appears in the bridge's file name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub(crate) struct Version(String);

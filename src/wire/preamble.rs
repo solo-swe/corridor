@@ -1,7 +1,7 @@
-//! The preamble: the host writes it before its first frame. The client skips up to [`MAX_NOISE`] bytes before it (a
+//! The preamble: the bridge writes it before its first frame. The client skips up to [`MAX_NOISE`] bytes before it (a
 //! login shell's motd), then gives up.
 
-/// The host's first bytes; the `1` is the wire's version.
+/// The bridge's first bytes; the `1` is the wire's version.
 pub(crate) const PREAMBLE: &[u8] = b"\xFFCORRIDOR/1\n";
 
 /// The most bytes the client skips before the preamble.

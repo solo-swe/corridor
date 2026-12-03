@@ -6,7 +6,7 @@ use tokio::io::{AsyncWriteExt, DuplexStream, duplex};
 use tokio::task::JoinHandle;
 
 use super::*;
-use crate::host::testing::{CallsOnly, Handler, Notes};
+use crate::bridge::testing::{CallsOnly, Handler, Notes};
 use crate::names::{AppName, Version};
 use crate::wire::flow::WINDOW;
 use crate::wire::streams::MAX_OPEN;
@@ -58,7 +58,7 @@ impl Client {
         }
     }
 
-    /// Starts, reads the host's greeting and sends the client's HELLO.
+    /// Starts, reads the bridge's greeting and sends the client's HELLO.
     async fn connect<H: Handle<Notes>>(handler: H) -> Self {
         let mut client = Self::start(handler);
         client.greeting().await;
@@ -107,7 +107,7 @@ impl Client {
         )
     }
 
-    /// Ends the input and waits for the host to finish serving.
+    /// Ends the input and waits for the bridge to finish serving.
     async fn close(mut self) -> Result<(), Failure> {
         self.writer.take().unwrap().close().await.unwrap();
         self.served.await.unwrap()

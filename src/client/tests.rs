@@ -9,7 +9,7 @@ use tokio::time::{Instant, timeout};
 
 use super::*;
 use crate::RemoteError;
-use crate::host::testing::{Call, Notes, Watch};
+use crate::bridge::testing::{Call, Notes, Watch};
 use crate::transport::Channel;
 use crate::wire::flow::WINDOW;
 use crate::wire::frame::{Frame, Kind, MAX_DATA};
@@ -130,7 +130,7 @@ impl Remote {
         self.flush().await;
     }
 
-    /// The host program ends: its pipes close and it exits with `code`.
+    /// The bridge ends: its pipes close and it exits with `code`.
     fn exit(self, code: Option<i32>) {
         let _ = self.exit.send(code);
     }
@@ -182,7 +182,7 @@ fn spawn_call(
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_client_starts_the_host_program_and_greets_it_with_its_hello() {
+async fn the_client_starts_the_bridge_and_greets_it_with_its_hello() {
     let (client, mut opened) = client();
     let mut remote = opened.recv().await.unwrap();
     assert!(remote.command.ends_with(
@@ -286,7 +286,7 @@ async fn a_reply_that_doesnt_fit_the_protocol_is_a_mismatch() {
     remote.send(Kind::End, 3, b"{}").await;
     assert_eq!(
         call.await.unwrap(),
-        Err(Error::mismatch("the host ended a call without a reply"))
+        Err(Error::mismatch("the bridge ended a call without a reply"))
     );
 }
 
@@ -377,7 +377,7 @@ async fn a_host_sending_past_its_credit_has_its_stream_reset() {
     let error = error.into_inner().unwrap().downcast::<Error>().unwrap();
     assert_eq!(
         *error,
-        Error::mismatch("the host sent DATA past its credit")
+        Error::mismatch("the bridge sent DATA past its credit")
     );
 }
 
@@ -476,7 +476,7 @@ async fn a_host_that_breaks_a_streams_rules_has_it_reset() {
         call.await.unwrap(),
         Err(Error::Remote(RemoteError::new(
             "reset",
-            "the host reset the stream"
+            "the bridge reset the stream"
         )))
     );
 }
@@ -532,7 +532,7 @@ async fn a_first_frame_other_than_a_hello_fails_the_connection() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_missing_host_program_fails_as_not_installed() {
+async fn a_missing_bridge_fails_as_not_installed() {
     let (client, mut opened) = client();
     let remote = opened.recv().await.unwrap();
     remote.exit(Some(65));
@@ -565,7 +565,7 @@ async fn a_remote_printing_more_than_64_kib_before_the_preamble_fails() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_host_program_that_ends_before_its_hello_is_tried_again() {
+async fn a_bridge_that_ends_before_its_hello_is_tried_again() {
     let (client, mut opened) = client();
     let mut remote = opened.recv().await.unwrap();
     remote
@@ -692,7 +692,7 @@ async fn going_offline_fails_calls_and_keeps_subscriptions_for_the_retry() {
     );
     assert!(
         remote.read().await.is_none(),
-        "the host program's input stays open"
+        "the bridge's input stays open"
     );
 
     client.retry();
@@ -707,7 +707,7 @@ async fn going_offline_fails_calls_and_keeps_subscriptions_for_the_retry() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn closing_ends_the_host_programs_input_and_cancels_whats_left() {
+async fn closing_ends_the_bridges_input_and_cancels_whats_left() {
     let (client, mut remote, _opened) = connected().await;
     let mut changes = client.subscribe(Watch::Forever).unwrap();
     remote.expect().await;

@@ -8,13 +8,13 @@ use crate::wire::messages::Host;
 /// Where the connection stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
-    /// Starting the host program, and waiting for its HELLO.
+    /// Starting the bridge, and waiting for its HELLO.
     Connecting,
-    /// Uploading the host program: `sent` of `total` bytes.
+    /// Uploading the bridge: `sent` of `total` bytes.
     Installing {
         /// Bytes uploaded so far.
         sent: u64,
-        /// The host program's size.
+        /// The bridge's size.
         total: u64,
     },
     /// Waiting for the user to approve the login at `url` (Tailscale's check mode). It never times out on corridor's
@@ -23,7 +23,7 @@ pub enum State {
         /// The `https:` URL to open for the user.
         url: String,
     },
-    /// Connected to the host program on the machine described.
+    /// Connected to the bridge on the machine described.
     Connected(HostInfo),
     /// The link was lost; the next attempt starts at `at`, unless [`retry`](super::Client::retry) starts it sooner.
     Reconnecting {
@@ -39,11 +39,11 @@ pub enum State {
     Failed(Error),
 }
 
-/// The machine the host program runs on, from its HELLO. Data from the remote, to show.
+/// The machine the bridge runs on, from its HELLO. Data from the remote, to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HostInfo {
-    /// The host program's release.
+    /// The bridge's release.
     pub release: String,
     /// Its operating system, as Rust names it (`linux`, `macos`).
     pub os: String,

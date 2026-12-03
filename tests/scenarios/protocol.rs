@@ -1,10 +1,10 @@
-//! The suite's protocol and its handler: the host program the scenarios talk to.
+//! The suite's protocol and its handler: the bridge the scenarios talk to.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use corridor::host::{ByteSink, Ctx, EventSink, Handle};
+use corridor::bridge::{ByteSink, Ctx, EventSink, Handle};
 use corridor::{Protocol, RemoteError};
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +39,7 @@ impl Protocol for NotesV2 {
     type Event = u32;
 }
 
-/// Another app, whose host program is found where `notes` is installed under its name.
+/// Another app, whose bridge is found where `notes` is installed under its name.
 pub struct Jots;
 
 impl Protocol for Jots {
@@ -61,9 +61,9 @@ pub enum Call {
     /// Answers after this many milliseconds.
     Sleep(u64),
     Hang,
-    /// Ends the host program's process, as a crash would.
+    /// Ends the bridge's process, as a crash would.
     Exit,
-    /// The host program's process ID.
+    /// The bridge's process ID.
     Pid,
     /// How many bytes the bytes streams have written so far.
     Written,
@@ -88,7 +88,7 @@ pub struct Handler {
     written: Arc<AtomicUsize>,
 }
 
-fn send_error(error: corridor::host::SendError) -> RemoteError {
+fn send_error(error: corridor::bridge::SendError) -> RemoteError {
     RemoteError::new("send", error.to_string())
 }
 

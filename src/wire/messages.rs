@@ -14,7 +14,7 @@ pub(crate) struct Hello {
     /// The wire's version.
     pub(crate) corridor: u32,
     pub(crate) app: App,
-    /// The host's side only.
+    /// The bridge's side only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) host: Option<Host>,
 }
@@ -26,10 +26,10 @@ pub(crate) struct App {
     pub(crate) version: u32,
 }
 
-/// The machine the host program runs on. Data from the remote, shown to the app and never put into a command.
+/// The machine the bridge runs on. Data from the remote, shown to the app and never put into a command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Host {
-    /// The host program's release version.
+    /// The bridge's release version.
     pub(crate) version: Version,
     pub(crate) os: String,
     pub(crate) cpu: String,
@@ -45,7 +45,7 @@ pub(crate) enum StreamKind {
     Call,
     Subscribe,
     Bytes,
-    /// The client's keep-alive: the host ends it at once, with no handler.
+    /// The client's keep-alive: the bridge ends it at once, with no handler.
     Ping,
 }
 

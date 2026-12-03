@@ -1,13 +1,13 @@
-//! The fixed command that starts the host program on the remote (the design's §4 and §6.2). Only the app's name and
+//! The fixed command that starts the bridge on the remote (the design's §4 and §6.2). Only the app's name and
 //! its release go into it, both checked against the name pattern.
 
 use crate::names::{AppName, Version};
 
-/// The start command's exit code when the host program isn't installed.
+/// The start command's exit code when the bridge isn't installed.
 pub(crate) const MISSING: i32 = 65;
 
 /// Runs `<install folder>/<name>-<release> corridor`, or exits [`MISSING`]. The install folder is
-/// `$XDG_DATA_HOME/<name>/corridor` when that is an absolute path, as the host program's pruning reads it, and
+/// `$XDG_DATA_HOME/<name>/corridor` when that is an absolute path, as the bridge's pruning reads it, and
 /// `$HOME/.local/share/<name>/corridor` otherwise.
 pub(crate) fn command(name: &AppName, release: &Version) -> String {
     format!(
@@ -26,7 +26,7 @@ pub(crate) fn folder(name: &AppName) -> String {
 /// What a command that is missing exits with in `sh`.
 pub(crate) const NOT_FOUND: i32 = 127;
 
-/// Starts an existing host program, checked with `install::check_existing`, as `<program> corridor`: exits
+/// Starts an existing bridge, checked with `install::check_existing`, as `<program> corridor`: exits
 /// [`NOT_FOUND`] when it isn't there.
 pub(crate) fn existing(program: &str) -> String {
     format!("exec {program} corridor")
@@ -78,7 +78,7 @@ mod tests {
             (output, channel.exit.await.unwrap())
         }
 
-        /// Puts a host program at `folder/notes-1.4.0` that prints its argument and where it is.
+        /// Puts a bridge at `folder/notes-1.4.0` that prints its argument and where it is.
         fn install(folder: &Path) {
             fs::create_dir_all(folder).unwrap();
             let program = folder.join("notes-1.4.0");
@@ -87,7 +87,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn a_missing_host_program_exits_65() {
+        async fn a_missing_bridge_exits_65() {
             let home = TempDir::new("start");
             assert_eq!(
                 start(home.path(), None).await,
@@ -96,7 +96,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn a_host_program_that_isnt_executable_counts_as_missing() {
+        async fn a_bridge_that_isnt_executable_counts_as_missing() {
             let home = TempDir::new("start");
             let folder = home.path().join(".local/share/notes/corridor");
             install(&folder);
@@ -109,7 +109,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn the_host_program_in_the_home_folder_is_run_with_corridor() {
+        async fn the_bridge_in_the_home_folder_is_run_with_corridor() {
             let home = TempDir::new("start");
             let folder = home.path().join(".local/share/notes/corridor");
             install(&folder);

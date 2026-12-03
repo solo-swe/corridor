@@ -1,5 +1,5 @@
 //! Connection states: each transition a fixture can drive. The backoff's timing on a paused clock is the client's
-//! unit tests' (`src/client/tests.rs`): a real host program runs on the real clock.
+//! unit tests' (`src/client/tests.rs`): a real bridge runs on the real clock.
 
 use std::time::Duration;
 

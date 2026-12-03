@@ -29,7 +29,7 @@ pub(crate) struct Channel {
 pub(crate) trait Transport: Send + Sync {
     fn open(&self, command: &str) -> impl Future<Output = io::Result<Channel>> + Send;
 
-    /// What a command that ended before the host's HELLO, with `code` and `stderr` (its last bytes), says about the
+    /// What a command that ended before the bridge's HELLO, with `code` and `stderr` (its last bytes), says about the
     /// connection: an error the user has to act on, or `None` for one to retry.
     fn explain(
         &self,

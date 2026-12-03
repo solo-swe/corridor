@@ -1,4 +1,4 @@
-//! The host program as a process: its arguments, its standard output kept for the wire, what it says about its
+//! The bridge as a process: its arguments, its standard output kept for the wire, what it says about its
 //! machine, and its exit codes (the design's §6.4).
 
 use std::env;

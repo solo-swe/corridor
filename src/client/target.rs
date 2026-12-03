@@ -22,7 +22,7 @@ impl Target {
         })
     }
 
-    /// This machine, with no SSH: the host program runs as a child process, through `sh -c` as `sshd` would run it,
+    /// This machine, with no SSH: the bridge runs as a child process, through `sh -c` as `sshd` would run it,
     /// with `home` as its home folder and no environment but `PATH`. For tests, and for an app's own machine.
     pub fn local(home: impl Into<PathBuf>) -> Self {
         Self(Reach::Local { home: home.into() })

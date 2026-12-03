@@ -83,7 +83,7 @@ impl Opener {
     }
 }
 
-/// The host's side: checks the client's OPENs against the same rules.
+/// The bridge's side: checks the client's OPENs against the same rules.
 #[derive(Debug)]
 pub(crate) struct Acceptor {
     last: StreamId,

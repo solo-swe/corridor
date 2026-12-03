@@ -94,7 +94,7 @@ pub async fn a_slow_reader_holds_back_a_bytes_stream(transport: Transport) {
     let written: usize = client.call(Call::Written).await.unwrap().parse().unwrap();
     assert!(
         written > 0 && written <= WINDOW,
-        "the host wrote {written} bytes with nothing read"
+        "the bridge wrote {written} bytes with nothing read"
     );
     let mut data = Vec::new();
     stream.read_to_end(&mut data).await.unwrap();

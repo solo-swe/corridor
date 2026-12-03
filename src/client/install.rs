@@ -1,4 +1,4 @@
-//! Installing the host program (the design's §6.1 and §6.2): on the start command's exit 65, the client finds the
+//! Installing the bridge (the design's §6.1 and §6.2): on the start command's exit 65, the client finds the
 //! remote's platform with `uname -sm`, picks the app's build for it, and uploads it with fixed commands: to a `.part`
 //! file, checked against its SHA-256 on the remote, run once with `--version`, then renamed into place.
 
@@ -24,9 +24,9 @@ const BAD_SUM: i32 = 66;
 const DOESNT_RUN: i32 = 67;
 const NO_SHA256: i32 = 68;
 
-/// Where the host program comes from (the design's §6.1).
+/// Where the bridge comes from (the design's §6.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HostProgram(pub(super) Source);
+pub struct Bridge(pub(super) Source);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Source {
@@ -34,7 +34,7 @@ pub(super) enum Source {
     Existing(String),
 }
 
-impl HostProgram {
+impl Bridge {
     /// The app's builds, in its own bundle: one file per remote platform in `dir`, named for its Rust target:
     /// `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, or
     /// `universal-apple-darwin` for both Macs. A remote without its build is [`Error::UnsupportedPlatform`].
@@ -42,7 +42,7 @@ impl HostProgram {
         Self(Source::Bundled(dir.into()))
     }
 
-    /// A host program already on the remote (from a package manager, say), started as `<command> corridor`. Nothing
+    /// A bridge already on the remote (from a package manager, say), started as `<command> corridor`. Nothing
     /// is installed; its HELLO says whether it speaks the client's protocol. `command` is a path or a program on the
     /// remote's `PATH`: letters, digits, `_`, `.`, `/` and `-`, optionally after `~/`.
     pub fn existing(command: impl Into<String>) -> Self {
@@ -56,7 +56,7 @@ pub(super) fn check_existing(command: &str) -> Result<(), Error> {
     let fits = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-');
     if path.is_empty() || path.starts_with('-') || !path.chars().all(fits) {
         return Err(Error::InstallFailed {
-            reason: format!("{command:?} can't be started as an existing host program"),
+            reason: format!("{command:?} can't be started as an existing bridge"),
         });
     }
     Ok(())
@@ -122,7 +122,7 @@ async fn try_install<T: Transport>(
     })?;
     let sum = hex(&Sha256::digest(&program));
     let total = program.len() as u64;
-    tracing::info!(build = %build.display(), total, "installing the host program");
+    tracing::info!(build = %build.display(), total, "installing the bridge");
     state.send_replace(State::Installing { sent: 0, total });
     let upload = run(
         transport,
@@ -142,9 +142,9 @@ async fn try_install<T: Transport>(
     let check = run(transport, &check_command(name, release, &sum), &[], |_| {}).await?;
     match check.code {
         Some(0) => Ok(()),
-        Some(BAD_SUM) => Err(failed("the uploaded host program's checksum didn't match")),
+        Some(BAD_SUM) => Err(failed("the uploaded bridge's checksum didn't match")),
         Some(DOESNT_RUN) => Err(failed(format!(
-            "the uploaded host program didn't run on the remote as release {release} (a build for another platform?)"
+            "the uploaded bridge didn't run on the remote as release {release} (a build for another platform?)"
         ))),
         Some(NO_SHA256) => Err(failed("the remote has neither sha256sum nor shasum")),
         _ => Err(failed(format!(

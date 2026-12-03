@@ -51,7 +51,7 @@ pub(crate) struct Request {
 pub(crate) enum Incoming {
     Msg(Vec<u8>),
     Data(Vec<u8>),
-    /// The host ended the stream without an error.
+    /// The bridge ended the stream without an error.
     End,
     /// The subscription was opened again after a reconnect: events may have been missed.
     Resubscribed,
@@ -66,7 +66,7 @@ pub(crate) struct Timing {
     pub(crate) max_backoff: Duration,
     /// Silence after which a ping goes out, and then after which the link counts as lost.
     pub(crate) ping_after: Duration,
-    /// How long a host program that has closed its output gets to exit.
+    /// How long a bridge that has closed its output gets to exit.
     pub(crate) exit_wait: Duration,
 }
 
@@ -101,25 +101,25 @@ impl Wanted {
 #[derive(Debug)]
 enum Outcome {
     Lost,
-    /// The start command said the host program isn't there.
+    /// The start command said the bridge isn't there.
     Missing,
     Offline,
     Failed(Error),
     Closed(Option<oneshot::Sender<()>>),
 }
 
-/// How the host program is started, and installed when it isn't there.
+/// How the bridge is started, and installed when it isn't there.
 #[derive(Debug)]
 pub(crate) struct Start {
     /// The start command.
     pub(crate) command: String,
-    /// Its exit code when the host program isn't there.
+    /// Its exit code when the bridge isn't there.
     pub(crate) missing: i32,
     /// The app's builds to install from, if it has any.
     pub(crate) builds: Option<PathBuf>,
     /// The client's release, which the install names and checks.
     pub(crate) release: Version,
-    /// Why the client fails when the host program isn't there and it has no builds to install.
+    /// Why the client fails when the bridge isn't there and it has no builds to install.
     pub(crate) absent: String,
 }
 
@@ -171,7 +171,7 @@ impl<T: Transport> Supervisor<T> {
 
     pub(crate) async fn run(mut self) {
         let mut attempt = 0_u32;
-        // Whether the host program was installed since the last connection that reached the HELLO.
+        // Whether the bridge was installed since the last connection that reached the HELLO.
         let mut installed = false;
         let reply = loop {
             self.state.send_replace(State::Connecting);
@@ -223,7 +223,7 @@ impl<T: Transport> Supervisor<T> {
         }
     }
 
-    /// Installs the host program from the app's builds, as [`State::Installing`], once between connections that
+    /// Installs the bridge from the app's builds, as [`State::Installing`], once between connections that
     /// reach the HELLO. Streams the app opens meanwhile wait for the connection.
     async fn install(&mut self, installed: &mut bool) -> Installing {
         let Some(builds) = &self.start.builds else {
@@ -233,7 +233,7 @@ impl<T: Transport> Supervisor<T> {
         };
         if *installed {
             return Installing::Failed(Error::InstallFailed {
-                reason: "the host program is still missing after it was installed".into(),
+                reason: "the bridge is still missing after it was installed".into(),
             });
         }
         let work = install::install(

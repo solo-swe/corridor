@@ -20,7 +20,7 @@ Written in American English, names, messages and comments alike: `canceled`, `be
 
 - **One library crate**, `corridor`, until a split earns its keep (a second crate only for something an app may
   want without the rest, such as the wire alone).
-- **The public API is the design's §3:** `Protocol`, `Client`, `Target`, `HostProgram`, `host::run`, `host::Handle`,
+- **The public API is the design's §3:** `Protocol`, `Client`, `Target`, `Bridge`, `bridge::run`, `bridge::Handle`,
   `Ctx`, `EventSink`, `ByteSink`, `RemoteError`, the connection states and the error set. Anything else is
   `pub(crate)`. A change to the public API updates the design in the same commit.
 - **Module files:** `foo.rs` next to a `foo/` directory, never `foo/mod.rs`.
@@ -56,7 +56,7 @@ Written in American English, names, messages and comments alike: `canceled`, `be
 ## Documentation
 
 - Every public item gets a `///` doc comment: what it does, and its arguments where not obvious.
-- Public functions that can fail have an `# Errors` section; the key APIs (`Client`, `host::run`) have a runnable
+- Public functions that can fail have an `# Errors` section; the key APIs (`Client`, `bridge::run`) have a runnable
   `# Examples` doctest, over the `Local` transport.
 - `lib.rs` starts with a `//!` summary pointing to the design.
 - No other comments unless the code can't say it: a non-obvious reason, an invariant or a link to the design.

@@ -1,5 +1,5 @@
-//! Fixtures: a remote with the suite's host program, reached by one transport, giving clients connected to it. The
-//! host program is this test binary, which serves when started as `<binary> corridor`.
+//! Fixtures: a remote with the suite's bridge, reached by one transport, giving clients connected to it. The
+//! bridge is this test binary, which serves when started as `<binary> corridor`.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -33,13 +33,13 @@ impl Transport {
 /// What the remote has when the scenario starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Remote {
-    /// The host program, installed for `notes`.
+    /// The bridge, installed for `notes`.
     Installed,
-    /// No host program.
+    /// No bridge.
     Missing,
-    /// The host program, printing this many bytes before it starts, as a login banner would.
+    /// The bridge, printing this many bytes before it starts, as a login banner would.
     Noisy(usize),
-    /// The host program installed under another app's name.
+    /// The bridge installed under another app's name.
     InstalledAs(&'static str),
 }
 
@@ -69,7 +69,7 @@ impl Fixture {
         fixture
     }
 
-    /// Installs the host program for the app `name` at release 1.4.0, running `prelude` first.
+    /// Installs the bridge for the app `name` at release 1.4.0, running `prelude` first.
     pub fn install(&self, name: &str, prelude: &str) {
         let folder = self
             .home

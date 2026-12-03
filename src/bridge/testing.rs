@@ -1,4 +1,4 @@
-//! A test protocol and its handler, for the host half's tests.
+//! A test protocol and its handler, for the bridge half's tests.
 
 use std::io::Write;
 use std::sync::Arc;
@@ -30,7 +30,7 @@ pub(crate) enum Call {
     Print,
     Hang,
     Bytes(usize),
-    /// Ends the host program's process, as a crash would. Only for a host program in a process of its own.
+    /// Ends the bridge's process, as a crash would. Only for a bridge in a process of its own.
     Exit,
 }
 

@@ -1,5 +1,5 @@
-//! The client and the real host program together, over [`Local`]: the host program is this test binary, run again
-//! as the process tests' `host_program`, installed where the start command looks for it.
+//! The client and the real bridge together, over [`Local`]: the bridge is this test binary, run again
+//! as the process tests' `bridge`, installed where the start command looks for it.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use super::*;
 use crate::testing::TempDir;
 
-/// The test host program: a script that runs this test binary as the process tests' `host_program`. It answers
+/// The test bridge: a script that runs this test binary as the process tests' `bridge`. It answers
 /// `--version` itself, since the test harness prints its own lines.
 fn host_script() -> String {
     let exe = std::env::current_exe().unwrap();
@@ -15,7 +15,7 @@ fn host_script() -> String {
     assert!(!exe.contains('\''), "the test binary's path has a quote");
     format!(
         "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.4.0; exit 0; fi\n\
-         CORRIDOR_TEST_HOST=\"$1\" exec '{exe}' host::process::tests::host_program --exact --ignored --nocapture --test-threads=1\n"
+         CORRIDOR_TEST_HOST=\"$1\" exec '{exe}' bridge::process::tests::bridge --exact --ignored --nocapture --test-threads=1\n"
     )
 }
 
@@ -24,8 +24,8 @@ fn write_program(path: &std::path::Path) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
-/// A home folder with the test host program installed in it.
-pub(super) fn home_with_host_program() -> TempDir {
+/// A home folder with the test bridge installed in it.
+pub(super) fn home_with_bridge() -> TempDir {
     let home = TempDir::new("client");
     let folder = home.path().join(".local/share/notes/corridor");
     fs::create_dir_all(&folder).unwrap();
@@ -33,7 +33,7 @@ pub(super) fn home_with_host_program() -> TempDir {
     home
 }
 
-/// A folder of builds holding the test host program for every platform the tests may run on.
+/// A folder of builds holding the test bridge for every platform the tests may run on.
 fn builds() -> TempDir {
     let dir = TempDir::new("builds");
     for target in [
@@ -46,19 +46,19 @@ fn builds() -> TempDir {
     dir
 }
 
-fn connect_with_program(home: &TempDir, program: HostProgram) -> Client<Notes> {
+fn connect_with_program(home: &TempDir, program: Bridge) -> Client<Notes> {
     Client::<Notes>::builder(Target::local(home.path()))
-        .host_program(program)
+        .bridge(program)
         .timing(quick())
         .connect()
         .unwrap()
 }
 
 #[tokio::test]
-async fn a_missing_host_program_is_installed_from_the_apps_builds_and_connected() {
+async fn a_missing_bridge_is_installed_from_the_apps_builds_and_connected() {
     let home = TempDir::new("client");
     let builds = builds();
-    let client = connect_with_program(&home, HostProgram::bundled(builds.path()));
+    let client = connect_with_program(&home, Bridge::bundled(builds.path()));
     assert_eq!(
         client.call(Call::Echo("hi".into())).await,
         Ok("hi".into()),
@@ -74,7 +74,7 @@ async fn a_missing_host_program_is_installed_from_the_apps_builds_and_connected(
 async fn a_remote_without_a_build_for_it_is_unsupported() {
     let home = TempDir::new("client");
     let empty = TempDir::new("builds");
-    let client = connect_with_program(&home, HostProgram::bundled(empty.path()));
+    let client = connect_with_program(&home, Bridge::bundled(empty.path()));
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
     assert!(
         matches!(failed, State::Failed(Error::UnsupportedPlatform { .. })),
@@ -83,35 +83,35 @@ async fn a_remote_without_a_build_for_it_is_unsupported() {
 }
 
 #[tokio::test]
-async fn an_existing_host_program_is_started_where_it_is_and_nothing_is_installed() {
+async fn an_existing_bridge_is_started_where_it_is_and_nothing_is_installed() {
     let home = TempDir::new("client");
     let elsewhere = TempDir::new("existing");
     let program = elsewhere.path().join("notes-host");
     write_program(&program);
-    let client = connect_with_program(&home, HostProgram::existing(program.to_str().unwrap()));
+    let client = connect_with_program(&home, Bridge::existing(program.to_str().unwrap()));
     assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
     assert!(!home.path().join(".local").exists());
     client.close().await;
 }
 
 #[tokio::test]
-async fn an_existing_host_program_that_isnt_there_fails_as_not_installed() {
+async fn an_existing_bridge_that_isnt_there_fails_as_not_installed() {
     let home = TempDir::new("client");
-    let client = connect_with_program(&home, HostProgram::existing("corridor-test-no-such-host"));
+    let client = connect_with_program(&home, Bridge::existing("corridor-test-no-such-host"));
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
     assert_eq!(
         failed,
         State::Failed(Error::InstallFailed {
-            reason: "the host program corridor-test-no-such-host isn't on the remote".into()
+            reason: "the bridge corridor-test-no-such-host isn't on the remote".into()
         })
     );
 }
 
 #[tokio::test]
-async fn an_existing_host_program_that_cant_be_started_as_it_is_is_refused() {
+async fn an_existing_bridge_that_cant_be_started_as_it_is_is_refused() {
     let home = TempDir::new("client");
     let error = Client::<Notes>::builder(Target::local(home.path()))
-        .host_program(HostProgram::existing("notes; rm -rf ~"))
+        .bridge(Bridge::existing("notes; rm -rf ~"))
         .connect()
         .unwrap_err();
     assert!(matches!(error, Error::InstallFailed { .. }), "{error:?}");
@@ -143,8 +143,8 @@ pub(super) async fn wait_for<P: Protocol>(
 }
 
 #[tokio::test]
-async fn calls_subscriptions_and_bytes_reach_the_host_program_and_back() {
-    let home = home_with_host_program();
+async fn calls_subscriptions_and_bytes_reach_the_bridge_and_back() {
+    let home = home_with_bridge();
     let client = connect::<Notes>(&home);
     assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
     let State::Connected(host) = wait_for(&client, |s| matches!(s, State::Connected(_))).await
@@ -187,13 +187,13 @@ async fn calls_subscriptions_and_bytes_reach_the_host_program_and_back() {
     client.close().await;
     assert!(
         started.elapsed() < Duration::from_secs(5),
-        "the host program didn't exit"
+        "the bridge didn't exit"
     );
 }
 
 #[tokio::test]
-async fn a_host_program_that_dies_loses_its_calls_and_resubscribes() {
-    let home = home_with_host_program();
+async fn a_bridge_that_dies_loses_its_calls_and_resubscribes() {
+    let home = home_with_bridge();
     let client = connect::<Notes>(&home);
     let mut changes = client.subscribe(Watch::Forever).unwrap();
     assert_eq!(changes.next().await, Some(Ok(Update::Event(0))));
@@ -215,7 +215,7 @@ async fn a_host_program_that_dies_loses_its_calls_and_resubscribes() {
     );
 }
 
-/// The test protocol at a later `VERSION`, which the installed host program doesn't speak.
+/// The test protocol at a later `VERSION`, which the installed bridge doesn't speak.
 struct NotesV4;
 
 impl Protocol for NotesV4 {
@@ -229,20 +229,20 @@ impl Protocol for NotesV4 {
 }
 
 #[tokio::test]
-async fn a_host_program_of_another_version_is_a_protocol_mismatch() {
-    let home = home_with_host_program();
+async fn a_bridge_of_another_version_is_a_protocol_mismatch() {
+    let home = home_with_bridge();
     let client = connect::<NotesV4>(&home);
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
     assert_eq!(
         failed,
         State::Failed(Error::mismatch(
-            "the host program speaks wire 1 with notes 3; this client speaks wire 1 with notes 4"
+            "the bridge speaks wire 1 with notes 3; this client speaks wire 1 with notes 4"
         ))
     );
 }
 
 #[tokio::test]
-async fn a_missing_host_program_fails_as_not_installed() {
+async fn a_missing_bridge_fails_as_not_installed() {
     let home = TempDir::new("client");
     let client = connect::<Notes>(&home);
     assert!(matches!(

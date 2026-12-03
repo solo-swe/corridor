@@ -13,7 +13,7 @@ exchanges with its remote side, and corridor takes care of the rest:
 - **connecting over SSH**, by one of two **routes** (§4.4): plain SSH with the user's own setup (keys, the agent,
   `~/.ssh/config`, known hosts), or **Tailscale**, where the tailnet already knows the machines, vouches for their
   host keys and approves the login, so there's nothing to set up;
-- **a small host program** on the remote machine, built by the app from corridor's host half: corridor installs it,
+- **a small bridge** on the remote machine, built by the app from corridor's bridge half: corridor installs it,
   keeps it at the right version, and starts it;
 - **one connection per machine** carrying many logical streams (calls, subscriptions, bytes), with flow control;
 - **a dropped connection**: corridor notices, backs off, reconnects, and tells the app what was lost.
@@ -28,16 +28,63 @@ flowchart LR
   end
   subgraph remote["Remote machine"]
     SSHD["sshd, or tailscaled<br/>(Tailscale SSH)"] -- "the channel's stdin / stdout" --> HOST
-    subgraph HOST["host program: one process per connection, no listening socket"]
-      SERVE["corridor::host::run<br/>(frames, streams, flow control)"] --> H["the app's Handler"]
+    subgraph HOST["bridge: one process per connection, no listening socket"]
+      SERVE["corridor::bridge::run<br/>(frames, streams, flow control)"] --> H["the app's Handler"]
     end
     H --> APPCODE["the app's own code:<br/>a library linked in, a daemon's socket, or a command"]
   end
   SSH == "one SSH exec channel: framed streams" ==> SSHD
 ```
 
-The host side is **not a server**: no TCP or UDP port, no Unix socket, no daemon. It's a program that `sshd` starts
+The bridge is **not a server**: no TCP or UDP port, no Unix socket, no daemon. It's a program that `sshd` starts
 for the connection, talking frames on its standard input and output, and exiting when the connection ends (§3.4).
+
+### 1.1 Glossary
+
+**The three parts.** An app that uses corridor has three parts, on two machines:
+
+| Part | Where | What it is | Who writes it | Who installs and starts it |
+|---|---|---|---|---|
+| **The client** | the user's machine | the app itself, holding a `corridor::Client` per remote machine | the app | the user |
+| **The bridge** | the remote machine | a small program the app builds from `corridor::bridge` and its `Handle`, which hands each request to the app's remote side. One process per connection, on the SSH channel's standard input and output | the app, with corridor's bridge half | corridor (§6) |
+| **The app's remote side** | the remote machine | whatever the app reaches there: files, a database, a daemon, a CLI | the app, or someone else | never corridor: the bridge's handler reaches it as the app decides (§3.4) |
+
+**The terms.**
+
+- **Remote:** the machine the client reaches. **Host** means that machine too, as in *host key* and the HELLO's
+  `host` (its OS, CPU, user and home); it never means the bridge.
+- **Protocol:** the one type the client and the bridge share, implementing `corridor::Protocol`: the app's `NAME`,
+  `VERSION` and `RELEASE`, and its request, reply and event types (§3.1).
+- **Release:** the app's own release (`Protocol::RELEASE`). The bridge's file is named for it, and a client starts
+  exactly that one (§6.3). **Version** is the protocol's `VERSION`, which both sides check in the HELLO; the **wire
+  version** is corridor's own, in the preamble and the HELLO (§5).
+- **Target:** where a client connects: an SSH destination (`Target::ssh`), a tailnet machine (`Target::tailscale`), or
+  this machine (`Target::local`).
+- **Route:** how a machine is reached over SSH: `OpenSsh` (the user's own setup) or `Tailscale` (§4.4). A route
+  finds the machine, says which host keys to trust, and builds the `ssh` command.
+- **Transport:** what carries the bytes: one duplex byte stream to a command on the remote. `SystemSsh` runs a route's
+  `ssh`; `Local` runs the bridge as a child process, for tests and this machine (§4).
+- **Connection:** one transport's stream from a client to one bridge process, carrying every stream to that machine.
+  A dropped connection is reconnected (§7).
+- **Stream:** one request and what answers it, on a connection. Its **kind** is a **call** (one reply), a
+  **subscription** (events until either side ends it) or **bytes** (raw data with flow control); a **ping** is the
+  client's keep-alive (§3.1, §5).
+- **Frame:** the wire's unit: a length, a kind (`HELLO`, `OPEN`, `MSG`, `DATA`, `CREDIT`, `END`, `RESET`), a stream
+  ID and a payload (§5).
+- **Preamble:** the bytes the bridge writes before its first frame, `\xFFCORRIDOR/1\n`, which let the client skip
+  what a login shell prints first (§5).
+- **HELLO:** the first frame each way, saying the wire version, the app's `NAME` and `VERSION`, and from the bridge
+  the remote machine's details (§5).
+- **Credit:** how much bytes-stream data a side may still send; the reader gives it back as the app reads (§5).
+- **Handler:** the app's implementation of `corridor::bridge::Handle`, which answers each request in the bridge.
+- **Install folder:** where corridor keeps a remote's bridges, `$XDG_DATA_HOME/<app>/corridor/` (default
+  `~/.local/share/<app>/corridor/`), one file per release (§6.2).
+- **Start command:** the fixed command that runs the bridge from the install folder, or exits 65 when it isn't
+  there, which is the one reason to install (§4, §6.2).
+- **Known-hosts file:** corridor's own file of host keys the user confirmed, read after the user's own files and the
+  only one corridor writes (§4.2).
+- **States:** what the app watches about a connection: `Connecting`, `Installing`, `AwaitingApproval`, `Connected`,
+  `Reconnecting`, `Offline` and `Failed` (§7.1).
 
 ## 2. The model: herdr mobile
 
@@ -53,7 +100,7 @@ a phone. Read from its published docs (`README.md`, `docs/HOST_PROTOCOL.md`, `ru
 | **Frames:** `len · kind · stream · payload`, with kinds HELLO, OPEN, MSG, DATA, CREDIT, END and RESET. Odd stream IDs belong to the client. There is a 1 MiB credit window per stream direction, and interactive frames go before bulk ones. | Same shape (§5). |
 | **A HELLO each way:** the protocol version, the host (OS, CPU, user, home), and each service's availability with a reason. | Same. The app's own protocol name and version ride in it. |
 | **Pipelined start:** the client sends HELLO, OPEN and its first request in one burst, which saves two round trips. | Same. |
-| **Security:** the helper runs as the SSH user, never root. It opens no port and lives only as long as its channel. Every client string is validated. Its only writes are inside its own folder. Host keys are pinned on first use, and a changed key is a hard stop. | corridor's own rules (§8). The app's handler decides what else the host program may do. |
+| **Security:** the helper runs as the SSH user, never root. It opens no port and lives only as long as its channel. Every client string is validated. Its only writes are inside its own folder. Host keys are pinned on first use, and a changed key is a hard stop. | corridor's own rules (§8). The app's handler decides what else the bridge may do. |
 
 herdr mobile is GPL-3.0 and corridor is to be Apache-2.0. **corridor takes the ideas from its docs, never its code.**
 
@@ -62,11 +109,11 @@ herdr mobile is GPL-3.0 and corridor is to be Apache-2.0. **corridor takes the i
 > [!NOTE]
 > **What corridor provides, and what is an example.** The code in this section is a sketch of the proposed API.
 > Everything under `corridor::` is the **library's**: the `Protocol` and `Handle` traits, `Client`, `Target`,
-> `HostProgram`, `host::run`, `Ctx`, `EventSink`, `ByteSink`, `RemoteError` and the connection states. Everything
+> `Bridge`, `bridge::run`, `Ctx`, `EventSink`, `ByteSink`, `RemoteError` and the connection states. Everything
 > else is **an example of what an app writes**, for an imaginary notes app: `NotesLink`, the `Call`, `Reply`, `Watch`
 > and `Change` enums, and `Handler`. The examples bind nothing.
 
-### 3.1 The protocol: one type the client and the host share
+### 3.1 The protocol: one type the client and the bridge share
 
 corridor provides the `corridor::Protocol` trait. Each app implements it once, in a crate both halves depend on. For
 example:
@@ -77,11 +124,11 @@ use serde::{Deserialize, Serialize};
 pub struct NotesLink;
 
 impl corridor::Protocol for NotesLink {
-    /// Names the host program and its folder; checked in the HELLO
+    /// Names the bridge and its folder; checked in the HELLO
     const NAME: &'static str = "notes";
     /// The app's own protocol version; both sides of one release always match (§6.3)
     const VERSION: u32 = 1;
-    /// The app's release: the host program's file is `<NAME>-<RELEASE>`, and the client starts exactly this one
+    /// The app's release: the bridge's file is `<NAME>-<RELEASE>`, and the client starts exactly this one
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
 
     type Call = Call;        // a request with one answer
@@ -105,10 +152,10 @@ There are three kinds of stream:
 | Kind | Opened by | Shape | Example |
 |---|---|---|---|
 | **call** | client | one request, one reply, end | a notebook's notes; saving a note |
-| **subscription** | client | one request, events until either side ends it | a notebook's changes, from a file watcher on the host |
+| **subscription** | client | one request, events until either side ends it | a notebook's changes, from a file watcher on the remote |
 | **bytes** | client | one request, then raw data with flow control, end | an attachment, a large file |
 
-Host-initiated streams aren't needed: anything the host wants to say goes on a subscription the client opened.
+Bridge-initiated streams aren't needed: anything the bridge wants to say goes on a subscription the client opened.
 
 ### 3.2 The client
 
@@ -116,7 +163,7 @@ Host-initiated streams aren't needed: anything the host wants to say goes on a s
 let remote = corridor::Client::<NotesLink>::builder(Target::ssh("me@build-box"))   // as `ssh` takes it: a ~/.ssh/config alias works
     // or Target::tailscale("build-box"): a machine in the user's tailnet (§4.4)
     // or Target::local(home): this machine, with no SSH (§4)
-    .host_program(HostProgram::bundled(dir_with_one_binary_per_target))  // §6.1
+    .bridge(Bridge::bundled(dir_with_one_binary_per_target))  // §6.1
     .connect()?;                            // returns at once; the connection comes up in the background
 
 let mut state = remote.state();             // tokio::sync::watch: Connecting, Installing, AwaitingApproval, Connected, Reconnecting, Offline, Failed (§7)
@@ -144,17 +191,17 @@ remote.close().await;
   types), `Remote(RemoteError)` from the handler, `TooLarge` and `Canceled` (the client was closed). A bytes stream
   reports them as an `io::Error` that carries the `Error`.
 
-### 3.3 The host
+### 3.3 The bridge
 
-The app builds its host program from corridor's host half. `corridor::host::run` and the `Handle` trait are the
+The app builds its bridge from corridor's bridge half. `corridor::bridge::run` and the `Handle` trait are the
 library's; `Handler` and its bodies are the app's:
 
 ```rust
 fn main() -> std::process::ExitCode {
-    corridor::host::run::<NotesLink, _>(Handler::new())   // reads frames on stdin, writes on a private fd, exits when stdin ends
+    corridor::bridge::run::<NotesLink, _>(Handler::new())   // reads frames on stdin, writes on a private fd, exits when stdin ends
 }
 
-impl corridor::host::Handle<NotesLink> for Handler {
+impl corridor::bridge::Handle<NotesLink> for Handler {
     async fn call(&self, call: Call, ctx: &Ctx) -> Result<Reply, RemoteError> { … }
     async fn subscribe(&self, watch: Watch, sink: EventSink<Change>, ctx: &Ctx) -> Result<(), RemoteError> { … }
     async fn bytes(&self, call: Call, out: ByteSink, ctx: &Ctx) -> Result<(), RemoteError> { … }
@@ -176,9 +223,9 @@ typed requests, never bytes.
 - **`EventSink::send`** waits while the connection's outgoing queue is full; **`ByteSink::write`** waits for the
   client's credit (§5).
 
-### 3.4 How the host side runs: a stdio program
+### 3.4 How the bridge runs: a stdio program
 
-**The transport on the host is the SSH channel's standard input and output.** `sshd` starts the host program for the
+**The bridge's transport is the SSH channel's standard input and output.** `sshd` starts the bridge for the
 exec channel (`<program> corridor`), and the program reads frames on stdin and writes them on stdout (moved to a private
 descriptor, §5). It opens no port, listens on no socket, starts no daemon, and exits when stdin closes. One connection
 is one process.
@@ -187,11 +234,11 @@ is one process.
 
 | The handler… | Fits an app whose state… | Example |
 |---|---|---|
-| **calls the app's library, linked into the host program** | lives in files or a database the library reads | a notes app reading its notebooks folder |
+| **calls the app's library, linked into the bridge** | lives in files or a database the library reads | a notes app reading its notebooks folder |
 | **relays to a daemon's local socket** | lives in a server that keeps running | herdr: `herdr-host serve` relays to `herdr server`'s Unix socket (`~/.config/herdr/herdr.sock`, newline-delimited JSON), because the terminals live in that server |
 | **runs a command and returns its output** | is reached through a CLI | a wrapper around an existing tool's `--json` output |
 
-Rejected for corridor itself: the host program as a network server (a TCP port on the remote, its own authentication,
+Rejected for corridor itself: the bridge as a network server (a TCP port on the remote, its own authentication,
 a firewall's say), and one SSH command per request (a process per call, no subscriptions, sshd's `MaxSessions`, the
 way herdr moved away from).
 
@@ -201,7 +248,7 @@ way herdr moved away from).
 |---|---|---|---|---|
 | An SSH server that runs exec commands with stdin and stdout | OpenSSH | OpenSSH (Remote Login) | OpenSSH | OpenSSH Server (a Windows feature) |
 | A POSIX `sh` for the fixed start and install commands (§6.2) | yes | yes | yes | no: `cmd` or PowerShell, so a second set of commands |
-| A build of the app's host program | musl, x86-64 and arm64 | the app's own targets, signed | possible | possible |
+| A build of the app's bridge | musl, x86-64 and arm64 | the app's own targets, signed | possible | possible |
 | A file watcher, if the app's subscriptions use one | inotify | FSEvents | kqueue | `ReadDirectoryChangesW` |
 
 So the first version supports **Linux and macOS** remotes. A Windows remote needs only the second set of start and
@@ -226,7 +273,7 @@ ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o St
 - `UpdateHostKeys=no` keeps `ssh` from editing the user's files. No forwarding of ports, the agent or X11 (§8).
 - The start command goes through `sh -c`, so a login shell other than a POSIX one (fish, csh) still runs it.
 
-The start command runs the host program from its install folder (§6.2), or exits 65 when it isn't there:
+The start command runs the bridge from its install folder (§6.2), or exits 65 when it isn't there:
 
 ```sh
 d=${XDG_DATA_HOME:-}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; \
@@ -249,7 +296,7 @@ open: corridor talks to a `Transport` that opens one duplex byte stream to a com
 implementations:
 
 - `SystemSsh`, as above;
-- `Local` (`Target::local(home)`), which runs the host program as a child process with no SSH, for tests and for the
+- `Local` (`Target::local(home)`), which runs the bridge as a child process with no SSH, for tests and for the
   developer's own machine. It runs a command as `sshd` would, with `sh -c`, in a home of its own and with no
   environment but `PATH`, so it needs a POSIX `sh`, as a remote does.
 
@@ -290,7 +337,7 @@ implementations:
 ### 4.3 One process, one channel
 
 Everything goes over the one exec channel (§5), so there's no `ControlMaster` and no `MaxSessions` to run into. The
-one exception is installing (§6.2), which runs `ssh` once more before the host program starts.
+one exception is installing (§6.2), which runs `ssh` once more before the bridge starts.
 
 ### 4.4 Routes: plain SSH and Tailscale
 
@@ -350,14 +397,14 @@ reason.
 
 The same shape as herdr's, written fresh:
 
-- **Preamble:** the host writes `\xFFCORRIDOR/1\n` first. The client skips up to 64 KiB before it (a login shell's
-  motd), then fails, showing the first 200 bytes. The host moves its stdout to a private descriptor and points fd 1 at
+- **Preamble:** the bridge writes `\xFFCORRIDOR/1\n` first. The client skips up to 64 KiB before it (a login shell's
+  motd), then fails, showing the first 200 bytes. The bridge moves its stdout to a private descriptor and points fd 1 at
   `/dev/null`, so a print in the handler can't corrupt the wire.
 - **Frame:** `len: u32le` (everything after it) · `kind: u8` · `stream: u32le` · payload.
 
   | kind | byte | | payload |
   |---|---|---|---|
-  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version), `app` (`name` and `version`: the protocol's `NAME` and `VERSION`), and from the host `host`: its `version`, `os`, `cpu`, `hostname`, `user` and `home` |
+  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version), `app` (`name` and `version`: the protocol's `NAME` and `VERSION`), and from the bridge `host`, the remote machine: the bridge's `version`, and the machine's `os`, `cpu`, `hostname`, `user` and `home` |
   | `OPEN` | 2 | client | `{ "kind": "call" \| "subscribe" \| "bytes" \| "ping", "body": … }`; odd stream IDs, increasing |
   | `MSG` | 3 | both | one serialized value (a reply, an event) |
   | `DATA` | 4 | both | raw bytes (the `bytes` kind) |
@@ -373,14 +420,14 @@ The same shape as herdr's, written fresh:
   `CREDIT`, 64 open streams, a 1 MiB credit window per stream direction. Interactive streams (calls, subscriptions)
   go before bulk ones (bytes), so a download can't hold up a call; within each, frames keep their order.
 - **Streams:** an `OPEN` whose ID is even, not above the last, or past the 64 open is answered with `RESET`; one whose
-  payload doesn't decode, with an `END` carrying `bad_request`. Only the host sends `MSG` and `DATA` on a stream, so
+  payload doesn't decode, with an `END` carrying `bad_request`. Only the bridge sends `MSG` and `DATA` on a stream, so
   the client sending them, or `CREDIT` on a stream that isn't a bytes stream, resets the stream. Frames for a stream
   that is no longer open are ignored, since they may have crossed its end. A `HELLO` other than the first, a frame
   that breaks the rules above, or a client whose wire, `NAME` or `VERSION` differ ends the connection (exit 70).
-  A `ping` is the client's keep-alive (§7.2): the host ends it at once with `END {}`, with no handler.
-- **The client's side:** a host whose `HELLO` doesn't match fails the connection with `ProtocolMismatch`. A host that
-  sends `MSG` or `DATA` a stream doesn't take, or `DATA` past its credit, has that stream reset and failed. A host
-  that sends a second `HELLO`, opens a stream, or sends a malformed frame loses the link, and the client reconnects.
+  A `ping` is the client's keep-alive (§7.2): the bridge ends it at once with `END {}`, with no handler.
+- **The client's side:** a bridge whose `HELLO` doesn't match fails the connection with `ProtocolMismatch`. A bridge
+  that sends `MSG` or `DATA` a stream doesn't take, or `DATA` past its credit, has that stream reset and failed. A
+  bridge that sends a second `HELLO`, opens a stream, or sends a malformed frame loses the link, and the client reconnects.
   The client opens at most 64 streams; more requests wait for a free slot.
 - **Flow control** counts `DATA` payloads only. The receiver gives credit back once the app has read half the window;
   a sender past its credit has its stream reset, and a `CREDIT` that would take the window past 1 MiB is the peer's
@@ -388,11 +435,11 @@ The same shape as herdr's, written fresh:
 - **Pipelined start:** the client writes HELLO, OPEN and the first request together.
 - **Golden vectors** in the crate's tests fix the encoding.
 
-## 6. The host program: built, installed, versioned, started
+## 6. The bridge: built, installed, versioned, started
 
 ### 6.1 Built
 
-The app builds its host program for each remote platform it supports, as part of its own release, and corridor finds
+The app builds its bridge for each remote platform it supports, as part of its own release, and corridor finds
 the one for the remote's `uname -sm`:
 
 | Remote | Target | Notes |
@@ -402,7 +449,7 @@ the one for the remote's `uname -sm`:
 | macOS | `aarch64-apple-darwin`, `x86_64-apple-darwin` (or one universal binary) | signed with the app's identity |
 | Windows | not in the first version | (Q5) |
 
-`HostProgram` says where the binaries come from:
+`Bridge` says where the binaries come from:
 
 - `bundled(dir)`: in the app's own bundle, one file per target, named for it (`dir/x86_64-unknown-linux-musl`, …;
   `universal-apple-darwin` serves both Macs). The simplest, but each binary adds a few MB to the app. A remote whose
@@ -414,7 +461,7 @@ the one for the remote's `uname -sm`:
   command is a path or a name on the remote's `PATH`, of letters, digits, `_`, `.`, `/` and `-`, optionally after
   `~/`; one that isn't there (`sh`'s exit 127) is `InstallFailed`.
 
-Without a `HostProgram`, a remote that lacks the host program is `InstallFailed`.
+Without a `Bridge`, a remote that lacks the bridge is `InstallFailed`.
 
 ### 6.2 Installed: uploaded by the client (proposed), not downloaded by the remote
 
@@ -448,8 +495,8 @@ sequenceDiagram
   `.part` that fails is deleted, and the client fails with `InstallFailed` saying which check: the sum (66), the run
   (67), or no tool to sum with (68).
 - **While installing**, the state is `Installing { sent, total }`, updated every 64 KiB. Requests the app makes wait
-  for the connection, as they do while connecting: no host program ran, so the first connection's pipelined requests
-  were never seen, and they go again. A connection that breaks mid-install is retried after a backoff; a host program
+  for the connection, as they do while connecting: no bridge ran, so the first connection's pipelined requests
+  were never seen, and they go again. A connection that breaks mid-install is retried after a backoff; a bridge
   still missing right after an install is `InstallFailed`.
 - **The install folder** is `$XDG_DATA_HOME/<app>/corridor/` (default `~/.local/share/<app>/corridor/`), mode 0700,
   files 0700. On macOS the same path, not `~/Library`: it's a CLI-style tool reached over SSH.
@@ -466,7 +513,7 @@ sequenceDiagram
 
 ### 6.4 Started, and stopped
 
-The host program lives exactly as long as its channel: when stdin ends, it exits. It opens no port, starts nothing that stays,
+The bridge lives exactly as long as its channel: when stdin ends, it exits. It opens no port, starts nothing that stays,
 and never asks for root. Exit codes: 0 when the client ends, 64 for bad usage, 65 when missing (the start command's
 own), 70 for a protocol failure (the reason on stderr, which the client logs).
 
@@ -495,11 +542,11 @@ stateDiagram-v2
 - `Installing` carries its progress (bytes uploaded), so the app can show it.
 - `AwaitingApproval` carries the URL to open (§4.4). It never times out on corridor's side: the server decides how
   long it holds the login.
-- `Connected` carries the host's HELLO (OS, CPU, user, host name, versions).
+- `Connected` carries the bridge's HELLO (OS, CPU, user, host name, versions).
 - `Reconnecting` carries the attempt number and when the next one is. Backoff is 1 s, doubling to 60 s, with jitter:
   each wait is a random point in the upper half of its step. The count starts over once a connection gets as far as
-  the host's HELLO. A network change the OS reports retries at once, as the app's `retry()` does.
-- A host program that ends before its HELLO is a network error, and is retried, unless its exit says otherwise (65,
+  the bridge's HELLO. A network change the OS reports retries at once, as the app's `retry()` does.
+- A bridge that ends before its HELLO is a network error, and is retried, unless its exit says otherwise (65,
   missing).
 - **`Failed` never retries on its own.** Each of its reasons needs the user (confirm a key, fix a key, install a
   build).
@@ -512,7 +559,7 @@ stateDiagram-v2
 - **Subscriptions** are opened again by corridor after the reconnect. Each stream then yields `Resubscribed`, so the
   app knows it missed events and reloads what it shows.
 - **Detecting a drop:** `ServerAliveInterval` covers the TCP side. A `ping` stream (§5), opened once nothing has come
-  from the host for 30 s, covers a host program that hangs: if nothing comes in the 30 s after it, the link is lost.
+  from the bridge for 30 s, covers a bridge that hangs: if nothing comes in the 30 s after it, the link is lost.
 
 ## 8. Security
 
@@ -528,8 +575,8 @@ further. Its answers are data.
 | The approval URL is only handed over | `https:` only; corridor never fetches it, and the app opens it on the user's click |
 | No command built from untrusted strings | the install and start commands are fixed; only a version and a name that match a strict pattern go in (§6.2) |
 | What's installed is what was released | checksums checked before upload and again on the remote; `--version` run before the rename; a `.part` file until then (§6.2) |
-| The host program can do only what its handler does | corridor adds no generic exec, file or network service on the host |
-| The host program runs as the SSH user, opens no port, stays only as long as its channel | §6.4 |
+| The bridge can do only what its handler does | corridor adds no generic exec, file or network service on the remote |
+| The bridge runs as the SSH user, opens no port, stays only as long as its channel | §6.4 |
 | The client treats every frame as untrusted | typed decoding, the size and stream limits (§5), errors from a closed set |
 | No port forwarding through corridor | if an app ever needs one, it's SSH's own `-L`, so the server's `AllowTcpForwarding` still decides |
 
@@ -550,8 +597,8 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
 
 - **The wire:** golden vectors, frame limits, flow control (a sender that exceeds its credit is reset), interactive
   before bulk, the preamble behind 64 KiB of noise and past it. All in memory, over duplex pipes.
-- **Host and client together** over the `Local` transport (no SSH), with a test protocol: calls, subscriptions,
-  bytes, a handler error, a host that exits mid-stream (`LinkLost`, then `Resubscribed`), a version mismatch. The
+- **Bridge and client together** over the `Local` transport (no SSH), with a test protocol: calls, subscriptions,
+  bytes, a handler error, a bridge that exits mid-stream (`LinkLost`, then `Resubscribed`), a version mismatch. The
   scenario suite (`tests/scenarios.rs`) writes these once against the public API, with the limits and the connection
   states, and runs each over every transport's fixture: `Local`, and `SystemSsh` in the SSH test job.
 - **Installing**, over `Local` with a temporary home: missing, uploaded, checked, a wrong checksum refused, a cut
@@ -586,13 +633,13 @@ Tracked in this repository's task list (atm, `.agentic-task-manager/`), as `COR-
 
 1. **The repository:** Cargo project, license, README, CI on three platforms, `cargo deny`.
 2. **The wire:** framing, HELLO, streams, flow control, limits, golden vectors; the `Local` transport.
-3. **The host half:** `run`, the `Handle` trait, preamble and stdout handling, exit codes, pruning versions.
+3. **The bridge half:** `run`, the `Handle` trait, preamble and stdout handling, exit codes, pruning versions.
 4. **The client half:** `Client`, calls, subscriptions, bytes, the connection states, reconnecting, `Resubscribed`.
 5. **`SystemSsh` and the `Route` trait, with `OpenSsh`:** the `ssh` command, `BatchMode`, keep-alives, error
    mapping (auth, unknown and changed keys), the known-hosts file and fingerprint flow.
 6. **The `Tailscale` route** (§4.4): finding the CLI, the machine list, the tailnet's host keys, the userspace
    `ProxyCommand`, the approval banner and `AwaitingApproval`; the fake-CLI tests, and the check by hand on a real
    tailnet.
-7. **Installing:** platform detection, upload, checksums, `.part` and rename, `HostProgram` sources.
+7. **Installing:** platform detection, upload, checksums, `.part` and rename, `Bridge` sources.
 8. **The SSH test job:** the container and the real-SSH tests in Linux CI. CI work, so its own task.
 9. **The README's security section** (§8) with the test behind each rule, and 0.1.0 published.

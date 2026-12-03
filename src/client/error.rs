@@ -29,16 +29,16 @@ pub enum Error {
     /// The `tailscale` CLI isn't there, or its daemon isn't running.
     #[error("Tailscale isn't available")]
     TailscaleUnavailable,
-    /// There's no host program for the remote's platform.
-    #[error("no host program for {os} {arch}")]
+    /// There's no bridge for the remote's platform.
+    #[error("no bridge for {os} {arch}")]
     UnsupportedPlatform {
         /// The remote's operating system, as `uname -s` says it.
         os: String,
         /// The remote's CPU, as `uname -m` says it.
         arch: String,
     },
-    /// The host program couldn't be installed.
-    #[error("the host program couldn't be installed: {reason}")]
+    /// The bridge couldn't be installed.
+    #[error("the bridge couldn't be installed: {reason}")]
     InstallFailed {
         /// Why.
         reason: String,

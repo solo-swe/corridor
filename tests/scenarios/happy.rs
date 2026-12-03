@@ -69,7 +69,7 @@ pub async fn a_pipelined_first_call(transport: Transport) {
     );
 }
 
-pub async fn close_ends_the_host_program(transport: Transport) {
+pub async fn close_ends_the_bridge(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Installed);
     let client = fixture.client::<Notes>();
     let pid = client.call(Call::Pid).await.unwrap();
@@ -82,5 +82,5 @@ pub async fn close_ends_the_host_program(transport: Transport) {
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    panic!("the host program {pid} still runs after close");
+    panic!("the bridge {pid} still runs after close");
 }

@@ -1,4 +1,4 @@
-//! The error a host program's handler answers with, carried to the client in the stream's END.
+//! The error a bridge's handler answers with, carried to the client in the stream's END.
 
 use std::fmt;
 
@@ -62,7 +62,7 @@ impl RemoteError {
     pub(crate) fn unsupported(kind: &str) -> Self {
         Self::new(
             "unsupported",
-            format!("this host program offers no {kind} streams"),
+            format!("this bridge offers no {kind} streams"),
         )
     }
 }

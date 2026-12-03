@@ -41,7 +41,7 @@ pub(crate) enum Failure {
     #[error("the client's HELLO didn't decode: {0}")]
     BadHello(serde_json::Error),
     #[error(
-        "the client speaks wire {wire} with {name} {version}; this host program speaks wire {WIRE_VERSION} with {ours}"
+        "the client speaks wire {wire} with {name} {version}; this bridge speaks wire {WIRE_VERSION} with {ours}"
     )]
     Mismatch {
         wire: u32,
@@ -224,7 +224,7 @@ impl<P: Protocol, H: Handle<P>> Streams<P, H> {
                 if self.running.contains_key(&id) {
                     self.reset(
                         id,
-                        "the client sent on a stream that only the host sends on",
+                        "the client sent on a stream that only the bridge sends on",
                     )
                     .await;
                 }
