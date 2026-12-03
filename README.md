@@ -22,6 +22,8 @@ Small apps in [examples/](examples/), each runnable on one machine with `--local
 
 - [chat](examples/chat/): one binary as the client, the bridge and the person on the remote side. A message goes out
   as a call and comes back with an ACK, and the client subscribes to the other side's messages.
+- [fetch](examples/fetch/): lists a remote folder and downloads a remote file as a bytes stream, with flow control,
+  the install's progress, and the app's own rules for paths.
 
 ## License
 
