@@ -76,20 +76,58 @@ fn a_line_that_isnt_a_sum_and_a_target_is_refused() {
 fn the_compiled_in_sums_parse() {
     assert!(Sums::parse(COMPILED_IN_SUMS).is_ok());
     let release = Builds::release();
+    let names: Vec<_> = release.sources.iter().map(|source| source.name).collect();
     #[cfg(feature = "embedded-bridges")]
-    assert_eq!(
-        release.sources.len(),
-        1,
-        "the embedded builds are the one source"
-    );
+    assert_eq!(names, ["the embedded builds", "the download on the remote"]);
+    #[cfg(not(feature = "embedded-bridges"))]
+    assert_eq!(names, ["the download on the remote"]);
     for source in &release.sources {
-        for target in source.builds.keys() {
-            assert!(
-                release.sums.get(target).is_some(),
-                "{target} is embedded without its sum"
-            );
+        match &source.kind {
+            Kind::Carried(builds) => {
+                for target in builds.keys() {
+                    assert!(
+                        release.sums.get(target).is_some(),
+                        "{target} is embedded without its sum"
+                    );
+                }
+            }
+            Kind::DownloadedByRemote(targets) => {
+                let released = Sums::parse(COMPILED_IN_SUMS).unwrap();
+                assert!(
+                    targets.iter().all(|target| released.get(target).is_some())
+                        && released.0.keys().all(|target| targets.contains(target)),
+                    "the remote downloads exactly the release's builds, never the one built here"
+                );
+            }
         }
     }
+}
+
+#[test]
+fn the_download_command_is_fixed_but_for_the_version_and_target() {
+    let version = Version::new("0.4.0").unwrap();
+    let url = "https://github.com/solo-swe/corridor/releases/download/v0.4.0/corridor-bridge-x86_64-unknown-linux-musl";
+    assert_eq!(release_url(&version, "x86_64-unknown-linux-musl"), url);
+    let command = download_command(&version, "x86_64-unknown-linux-musl");
+    assert!(
+        command.starts_with(&format!("umask 077; {}; ", start::folder())),
+        "{command}"
+    );
+    assert!(
+        command.contains(&format!(
+            "curl -fsSL --proto =https --proto-redir =https --connect-timeout 20 -o \"$p\" {url} "
+        )),
+        "{command}"
+    );
+    assert!(
+        command.contains(&format!("wget -q -T 20 -O \"$p\" {url} ")),
+        "{command}"
+    );
+    assert!(
+        command.contains("p=$d/bridge-0.4.0.part; rm -f \"$p\"; "),
+        "{command}"
+    );
+    assert!(command.ends_with("else exit 71; fi"), "{command}");
 }
 
 #[test]
@@ -172,8 +210,12 @@ mod over_local {
     }
 
     async fn installing(home: &TempDir, builds: &Builds) -> (Installed, State) {
+        installing_over(&Local::new(home.path()), builds).await
+    }
+
+    async fn installing_over(local: &Local, builds: &Builds) -> (Installed, State) {
         let (state, watching) = watch::channel(State::Connecting);
-        let installed = install(&Local::new(home.path()), builds, &version(), &state).await;
+        let installed = install(local, builds, &version(), &state).await;
         let last = watching.borrow().clone();
         (installed, last)
     }
@@ -193,7 +235,14 @@ mod over_local {
         let total = build("0.4.0").len() as u64;
         assert_eq!(
             installing(&home, &builds).await,
-            (Installed::Done, State::Installing { sent: total, total })
+            (
+                Installed::Done,
+                State::Installing {
+                    from: BuildSource::Embedded,
+                    sent: total,
+                    total
+                }
+            )
         );
         let program = program(&home);
         assert_eq!(fs::read_to_string(&program).unwrap(), build("0.4.0"));
@@ -425,5 +474,245 @@ mod over_local {
         );
         assert_eq!(run_in(&home, &command, b"x").await, Some(0));
         assert!(data.join("corridor/bridge-0.4.0.part").is_file());
+    }
+
+    // The download on the remote. Its commands find their programs in a folder of their own: the system's tools the
+    // install needs, linked, and a fake `curl` or `wget`, so no test reaches the network.
+
+    /// What the install runs besides a fetcher, and the shell that runs it.
+    const TOOLS: [&str; 9] = [
+        "sh",
+        "uname",
+        "mkdir",
+        "rm",
+        "cat",
+        "chmod",
+        "mv",
+        "sha256sum",
+        "shasum",
+    ];
+
+    /// A fetcher that notes its arguments in `~/fetches` and writes `~/served` where `-o` or `-O` says.
+    const SERVING: &str = "#!/bin/sh\necho \"$@\" >> \"$HOME/fetches\"\nout=\n\
+        while [ $# -gt 0 ]; do case $1 in -o|-O) out=$2; shift ;; esac; shift; done\n\
+        cat \"$HOME/served\" > \"$out\"\n";
+
+    /// A fetcher that fails as `curl -f` does on a missing file, after starting the file.
+    const FAILING: &str = "#!/bin/sh\necho \"$@\" >> \"$HOME/fetches\"\n\
+        while [ $# -gt 0 ]; do case $1 in -o) echo partial > \"$2\"; shift ;; esac; shift; done\n\
+        echo 'curl: (22) The requested URL returned error: 404' >&2\nexit 22\n";
+
+    /// A `PATH` of one folder in `home`: [`TOOLS`] linked from this machine's, and `fakes` (name, script).
+    fn remote_path(home: &TempDir, fakes: &[(&str, &str)]) -> std::path::PathBuf {
+        let bin = home.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let system = std::env::var_os("PATH").unwrap();
+        for tool in TOOLS.into_iter().filter(|tool| !bin.join(tool).exists()) {
+            if let Some(found) = std::env::split_paths(&system)
+                .map(|dir| dir.join(tool))
+                .find(|path| path.is_file())
+            {
+                std::os::unix::fs::symlink(found, bin.join(tool)).unwrap();
+            }
+        }
+        for (name, script) in fakes {
+            fs::write(bin.join(name), script).unwrap();
+            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        bin
+    }
+
+    /// The remote's download of the release's builds, for every platform the tests may run on.
+    fn downloads() -> Source {
+        Source::downloaded_by_remote(HERE.map(str::to_owned))
+    }
+
+    /// Installs `builds` on a remote whose fetchers are `fakes`, which serve `served`.
+    async fn installing_with(
+        home: &TempDir,
+        fakes: &[(&str, &str)],
+        served: &str,
+        builds: &Builds,
+    ) -> (Installed, State) {
+        fs::write(home.path().join("served"), served).unwrap();
+        let local = Local::new(home.path()).with_path(remote_path(home, fakes));
+        installing_over(&local, builds).await
+    }
+
+    fn fetches(home: &TempDir) -> String {
+        fs::read_to_string(home.path().join("fetches")).unwrap_or_default()
+    }
+
+    const DOWNLOADING: State = State::Installing {
+        from: BuildSource::DownloadedByRemote,
+        sent: 0,
+        total: 0,
+    };
+
+    #[tokio::test]
+    async fn a_build_the_remote_downloads_with_curl_is_checked_and_put_in_place() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let builds = Builds::new(vec![downloads()], sums_of(&script));
+        assert_eq!(
+            installing_with(&home, &[("curl", SERVING)], &script, &builds).await,
+            (Installed::Done, DOWNLOADING)
+        );
+        let program = program(&home);
+        assert_eq!(fs::read_to_string(&program).unwrap(), script);
+        assert_eq!(mode(&program), 0o700);
+        assert_eq!(files_in_install_folder(&home), 1);
+        let fetched = fetches(&home);
+        assert!(
+            fetched.starts_with("-fsSL --proto =https --proto-redir =https --connect-timeout 20 -o ")
+                && HERE.iter().any(|target| fetched.trim_end().ends_with(&format!(
+                    " https://github.com/solo-swe/corridor/releases/download/v0.4.0/corridor-bridge-{target}"
+                ))),
+            "{fetched}"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_curl_the_remote_downloads_with_wget() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let builds = Builds::new(vec![downloads()], sums_of(&script));
+        assert_eq!(
+            installing_with(&home, &[("wget", SERVING)], &script, &builds).await,
+            (Installed::Done, DOWNLOADING)
+        );
+        assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
+        assert!(
+            fetches(&home).starts_with("-q -T 20 -O "),
+            "{}",
+            fetches(&home)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_download_whose_sum_doesnt_match_is_removed() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let builds = Builds::new(vec![downloads()], sums_of(&script));
+        let (installed, _) = installing_with(
+            &home,
+            &[("curl", SERVING)],
+            "#!/bin/sh\necho 0.4.0\n# not what was released\n",
+            &builds,
+        )
+        .await;
+        assert!(
+            failed_with(
+                &installed,
+                "the download on the remote: the downloaded bridge's checksum didn't match"
+            ),
+            "{installed:?}"
+        );
+        assert_eq!(files_in_install_folder(&home), 0, "nothing is left behind");
+    }
+
+    #[tokio::test]
+    async fn a_remote_with_neither_curl_nor_wget_gives_way_to_the_next_source() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let builds = Builds::new(vec![downloads()], sums_of(&script));
+        let (installed, _) = installing_with(&home, &[], &script, &builds).await;
+        assert!(
+            failed_with(
+                &installed,
+                "the download on the remote: the remote has neither curl nor wget"
+            ),
+            "{installed:?}"
+        );
+        assert_eq!(files_in_install_folder(&home), 0);
+
+        let next = Builds::new(
+            vec![downloads(), source("the next source", &HERE, &script)],
+            sums_of(&script),
+        );
+        let (installed, state) = installing_with(&home, &[], &script, &next).await;
+        assert_eq!(installed, Installed::Done);
+        assert!(
+            matches!(
+                state,
+                State::Installing {
+                    from: BuildSource::Embedded,
+                    ..
+                }
+            ),
+            "{state:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_fetch_leaves_nothing_and_names_the_url() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let builds = Builds::new(vec![downloads()], sums_of(&script));
+        let (installed, _) = installing_with(&home, &[("curl", FAILING)], &script, &builds).await;
+        assert!(
+            failed_with(
+                &installed,
+                "the download on the remote: fetching https://github.com/solo-swe/corridor/releases/download/v0.4.0/corridor-bridge-"
+            ) && failed_with(
+                &installed,
+                "failed: curl: (22) The requested URL returned error: 404"
+            ),
+            "{installed:?}"
+        );
+        assert_eq!(files_in_install_folder(&home), 0, "the .part is removed");
+    }
+
+    #[tokio::test]
+    async fn a_failing_embedded_build_gives_way_to_the_download_and_both_failing_give_each_reason()
+    {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let builds = Builds::new(
+            vec![
+                source("the embedded builds", &HERE, "tampered"),
+                downloads(),
+            ],
+            sums_of(&script),
+        );
+        assert_eq!(
+            installing_with(&home, &[("curl", SERVING)], &script, &builds).await,
+            (Installed::Done, DOWNLOADING)
+        );
+        assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
+
+        let other = TempDir::new("install");
+        let (installed, _) = installing_with(&other, &[("curl", FAILING)], &script, &builds).await;
+        let Installed::Failed(Error::InstallFailed { reason }) = installed else {
+            panic!("{installed:?}");
+        };
+        assert!(
+            reason.starts_with("the embedded builds: its build for")
+                && reason.contains("; the download on the remote: fetching "),
+            "{reason}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_download_is_offered_only_for_platforms_the_release_has_a_build_for() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let elsewhere = Builds::new(
+            vec![Source::downloaded_by_remote([
+                "riscv64gc-unknown-linux-musl".to_owned(),
+            ])],
+            sums_of(&script),
+        );
+        let (installed, state) =
+            installing_with(&home, &[("curl", SERVING)], &script, &elsewhere).await;
+        assert!(
+            matches!(
+                installed,
+                Installed::Failed(Error::UnsupportedPlatform { .. })
+            ),
+            "{installed:?}"
+        );
+        assert_eq!(state, State::Connecting);
+        assert_eq!(fetches(&home), "", "nothing was fetched");
     }
 }

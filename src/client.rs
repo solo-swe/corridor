@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 pub(crate) use backoff::random;
 pub use error::Error;
-pub use state::{HostInfo, State};
+pub use state::{BuildSource, HostInfo, State};
 pub use target::Target;
 
 #[cfg(test)]

@@ -10,11 +10,14 @@ use crate::wire::messages::Host;
 pub enum State {
     /// Starting the bridge, and waiting for its HELLO.
     Connecting,
-    /// Uploading the bridge: `sent` of `total` bytes.
+    /// Installing the bridge, from the source of builds being tried; an upload's progress is `sent` of `total` bytes.
     Installing {
-        /// Bytes uploaded so far.
+        /// Where the build being installed comes from. A source that fails gives way to the next, which shows as a
+        /// new `Installing`.
+        from: BuildSource,
+        /// Bytes uploaded so far: 0 for a build the remote downloads, which the client can't follow.
         sent: u64,
-        /// The bridge's size.
+        /// The build's size: 0 for a build the remote downloads, whose size the client doesn't know.
         total: u64,
     },
     /// Waiting for the user to approve the login at `url` (Tailscale's check mode). It never times out on corridor's
@@ -37,6 +40,16 @@ pub enum State {
     /// Stopped by something only the user can fix. corridor never retries on its own: the app calls
     /// [`retry`](super::Client::retry) once the user has acted.
     Failed(Error),
+}
+
+/// Where the bridge being installed comes from (the design's §6.1), tried in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BuildSource {
+    /// A build the client carries, uploaded over the connection.
+    Embedded,
+    /// Downloaded by the remote itself from corridor's release, with `curl` or `wget`.
+    DownloadedByRemote,
 }
 
 /// The machine the bridge runs on, from its HELLO. Data from the remote, to show.

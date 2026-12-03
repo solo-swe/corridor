@@ -5,7 +5,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use corridor::{Client, Error, State, Target};
+use corridor::{BuildSource, Client, Error, State, Target};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::link::{Call, FetchLink};
@@ -139,7 +139,11 @@ async fn show_states(client: &Client<FetchLink>) -> io::Error {
     loop {
         let state = states.borrow_and_update().clone();
         match state {
-            State::Installing { sent, total } => {
+            State::Installing {
+                from: BuildSource::DownloadedByRemote,
+                ..
+            } => eprintln!("the remote is downloading the bridge"),
+            State::Installing { sent, total, .. } => {
                 let percent = sent.saturating_mul(100) / total.max(1);
                 if shown_percent != Some(percent) {
                     eprint!(

@@ -1,11 +1,12 @@
 //! Installing the bridge (the design's §6.1 and §6.2): on the start command's exit 65, the client finds the
-//! remote's platform with `uname -sm` and tries its sources of builds in order. The first with a build for the
-//! platform whose SHA-256 matches the sum compiled into the client is uploaded with fixed commands: to a `.part` file,
-//! checked against that sum again on the remote, run once with `--version`, then renamed into place. A source that
-//! fails gives way to the next.
+//! remote's platform with `uname -sm` and tries its sources of builds in order. A build the client carries, whose
+//! SHA-256 matches the sum compiled into the client, is uploaded with fixed commands; a build the remote downloads from
+//! corridor's release is fetched with fixed commands. Either way it lands in a `.part` file, which is checked against
+//! that sum on the remote, run once with `--version`, then renamed into place. A source that fails gives way to the
+//! next.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 
@@ -13,7 +14,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
-use super::{Error, State, start};
+use super::{BuildSource, Error, State, start};
 use crate::names::Version;
 use crate::transport::Transport;
 
@@ -27,9 +28,20 @@ const CHUNK: usize = 64 * 1024;
 const BAD_SUM: i32 = 66;
 const DOESNT_RUN: i32 = 67;
 const NO_SHA256: i32 = 68;
+/// The download command's exit codes.
+const NO_FETCHER: i32 = 71;
+const FETCH_FAILED: i32 = 72;
 
 /// The SHA-256 sums of this corridor version's bridge builds, written by corridor's release.
 const COMPILED_IN_SUMS: &str = include_str!("install/SHA256SUMS");
+
+/// Where corridor's releases publish the bridge's builds: `<RELEASES>/v<version>/corridor-bridge-<target>`.
+const RELEASES: &str = "https://github.com/solo-swe/corridor/releases/download";
+
+/// The address of the release's build for `target`.
+fn release_url(version: &Version, target: &str) -> String {
+    format!("{RELEASES}/v{version}/corridor-bridge-{target}")
+}
 
 /// Where the client gets the bridge's builds, and the sums every build must match.
 #[derive(Debug, Clone)]
@@ -40,10 +52,11 @@ pub(crate) struct Builds {
 }
 
 impl Builds {
-    /// The client's own: the embedded builds, when the `embedded-bridges` feature is on. The release's are checked
-    /// against the compiled-in sums; the one built for this machine with this client, in a build from corridor's
-    /// repository, against its own sum, taken when the client starts, since it was compiled into the client as the
-    /// sums are.
+    /// The client's own: the embedded builds, when the `embedded-bridges` feature is on, then the release's builds
+    /// downloaded by the remote. The release's are checked against the compiled-in sums; the one built for this
+    /// machine with this client, in a build from corridor's repository, against its own sum, taken when the client
+    /// starts, since it was compiled into the client as the sums are. Only the release's are downloaded: a build from
+    /// the repository has none, and never fetches anything.
     pub(crate) fn release() -> Self {
         #[cfg_attr(not(feature = "embedded-bridges"), allow(unused_mut))]
         let mut sums = Sums::parse(COMPILED_IN_SUMS).expect("the compiled-in sums parse");
@@ -56,6 +69,7 @@ impl Builds {
                     .chain(corridor_bridges::BUILT_HERE)
                     .map(|(target, build)| ((*target).to_owned(), Cow::Borrowed(*build))),
             ),
+            Source::downloaded_by_remote(sums.0.keys().cloned()),
         ];
         #[cfg(feature = "embedded-bridges")]
         for (target, build) in corridor_bridges::BUILT_HERE {
@@ -72,14 +86,26 @@ impl Builds {
     }
 }
 
-/// One source of builds: one file per remote platform, by its Rust target's name (`x86_64-unknown-linux-musl`,
-/// `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, or `universal-apple-darwin` for both
-/// Macs).
+/// One source of builds, with at most one build per remote platform, by its Rust target's name
+/// (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, or
+/// `universal-apple-darwin` for both Macs).
 #[derive(Clone)]
 pub(crate) struct Source {
     /// What the source is called in a failure's reason.
     name: &'static str,
-    builds: BTreeMap<String, Cow<'static, [u8]>>,
+    kind: Kind,
+}
+
+#[derive(Clone)]
+enum Kind {
+    /// Builds the client carries, uploaded.
+    #[cfg_attr(
+        not(any(test, feature = "embedded-bridges")),
+        allow(dead_code, reason = "only the embedded builds are carried")
+    )]
+    Carried(BTreeMap<String, Cow<'static, [u8]>>),
+    /// The release's builds for these targets, which the remote downloads.
+    DownloadedByRemote(BTreeSet<String>),
 }
 
 impl Source {
@@ -90,16 +116,46 @@ impl Source {
     ) -> Self {
         Self {
             name,
-            builds: builds.into_iter().collect(),
+            kind: Kind::Carried(builds.into_iter().collect()),
         }
+    }
+
+    /// The release's builds for `targets`, downloaded by the remote from [`RELEASES`].
+    pub(crate) fn downloaded_by_remote(targets: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            name: "the download on the remote",
+            kind: Kind::DownloadedByRemote(targets.into_iter().collect()),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match &self.kind {
+            Kind::Carried(builds) => builds.is_empty(),
+            Kind::DownloadedByRemote(targets) => targets.is_empty(),
+        }
+    }
+
+    /// The first of `targets` this source has a build for.
+    fn find<'a>(&self, targets: &[&'a str]) -> Option<&'a str> {
+        targets.iter().copied().find(|target| match &self.kind {
+            Kind::Carried(builds) => builds.contains_key(*target),
+            Kind::DownloadedByRemote(released) => released.contains(*target),
+        })
     }
 }
 
 impl fmt::Debug for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (kind, targets): (_, Vec<&String>) = match &self.kind {
+            Kind::Carried(builds) => ("carried", builds.keys().collect()),
+            Kind::DownloadedByRemote(targets) => {
+                ("downloaded by the remote", targets.iter().collect())
+            }
+        };
         f.debug_struct("Source")
             .field("name", &self.name)
-            .field("targets", &self.builds.keys().collect::<Vec<_>>())
+            .field("kind", &kind)
+            .field("targets", &targets)
             .finish()
     }
 }
@@ -193,7 +249,7 @@ async fn try_install<T: Transport>(
     version: &Version,
     state: &watch::Sender<State>,
 ) -> Result<(), Step> {
-    if builds.sources.iter().all(|source| source.builds.is_empty()) {
+    if builds.sources.iter().all(Source::is_empty) {
         return Err(failed(
             "corridor's bridge isn't installed on the remote, and this build of corridor carries no builds of it",
         ));
@@ -208,20 +264,26 @@ async fn try_install<T: Transport>(
     let targets = targets(os, arch);
     let mut reasons = Vec::new();
     for source in &builds.sources {
-        let Some((target, program)) = targets
-            .iter()
-            .find_map(|target| source.builds.get(*target).map(|build| (*target, build)))
-        else {
+        let Some(target) = source.find(targets) else {
             continue;
         };
-        let tried = match builds.sums.get(target) {
-            None => Err(failed(format!(
+        let tried = match (builds.sums.get(target), &source.kind) {
+            (None, _) => Err(failed(format!(
                 "no sum for {target} is compiled into the client"
             ))),
-            Some(sum) if sha256(program) != sum => Err(failed(format!(
-                "its build for {target} doesn't match the sum compiled into the client"
-            ))),
-            Some(sum) => upload(transport, target, program, sum, version, state).await,
+            (Some(sum), Kind::Carried(carried)) => {
+                let program = &carried[target];
+                if sha256(program) == sum {
+                    upload(transport, target, program, sum, version, state).await
+                } else {
+                    Err(failed(format!(
+                        "its build for {target} doesn't match the sum compiled into the client"
+                    )))
+                }
+            }
+            (Some(sum), Kind::DownloadedByRemote(_)) => {
+                download(transport, target, sum, version, state).await
+            }
         };
         match tried {
             Ok(()) => return Ok(()),
@@ -252,10 +314,15 @@ async fn upload<T: Transport>(
     state: &watch::Sender<State>,
 ) -> Result<(), Step> {
     let total = program.len() as u64;
-    tracing::info!(target, total, "installing the bridge");
-    state.send_replace(State::Installing { sent: 0, total });
+    tracing::info!(target, total, "uploading the bridge");
+    let installing = |sent| State::Installing {
+        from: BuildSource::Embedded,
+        sent,
+        total,
+    };
+    state.send_replace(installing(0));
     let upload = run(transport, &upload_command(version), program, |sent| {
-        state.send_replace(State::Installing { sent, total });
+        state.send_replace(installing(sent));
     })
     .await?;
     if upload.code != Some(0) {
@@ -264,16 +331,58 @@ async fn upload<T: Transport>(
             upload.errors_text()
         )));
     }
+    check(transport, "uploaded", sum, version).await
+}
+
+/// Has the remote download the release's build for `target`, whose SHA-256 is `sum`, and checks and renames it.
+async fn download<T: Transport>(
+    transport: &T,
+    target: &str,
+    sum: &str,
+    version: &Version,
+    state: &watch::Sender<State>,
+) -> Result<(), Step> {
+    tracing::info!(target, "the remote downloads the bridge");
+    state.send_replace(State::Installing {
+        from: BuildSource::DownloadedByRemote,
+        sent: 0,
+        total: 0,
+    });
+    let fetched = run(transport, &download_command(version, target), &[], |_| {}).await?;
+    match fetched.code {
+        Some(0) => check(transport, "downloaded", sum, version).await,
+        Some(NO_FETCHER) => Err(failed("the remote has neither curl nor wget")),
+        Some(FETCH_FAILED) => Err(failed(format!(
+            "fetching {} failed: {}",
+            release_url(version, target),
+            fetched.errors_text()
+        ))),
+        _ => Err(failed(format!(
+            "the download failed: {}",
+            fetched.errors_text()
+        ))),
+    }
+}
+
+/// Checks the `.part` file that arrived (`how`: uploaded or downloaded) against `sum` and the version, and renames it.
+async fn check<T: Transport>(
+    transport: &T,
+    how: &str,
+    sum: &str,
+    version: &Version,
+) -> Result<(), Step> {
     let check = run(transport, &check_command(version, sum), &[], |_| {}).await?;
     match check.code {
         Some(0) => Ok(()),
-        Some(BAD_SUM) => Err(failed("the uploaded bridge's checksum didn't match")),
+        Some(BAD_SUM) => Err(failed(format!(
+            "the {how} bridge's checksum didn't match the one compiled into the client"
+        ))),
         Some(DOESNT_RUN) => Err(failed(format!(
-            "the uploaded bridge didn't run on the remote as version {version} (a build for another platform?)"
+            "the {how} bridge didn't run on the remote as version {version} (a build for another platform?)"
         ))),
         Some(NO_SHA256) => Err(failed("the remote has neither sha256sum nor shasum")),
         _ => Err(failed(format!(
-            "checking the upload failed: {}",
+            "checking the {how} bridge failed: {}",
             check.errors_text()
         ))),
     }
@@ -295,6 +404,28 @@ fn upload_command(version: &Version) -> String {
     format!(
         "umask 077; {}; mkdir -p \"$d\" && cat > \"$d/bridge-{version}.part\"",
         start::folder()
+    )
+}
+
+/// Fetches the release's build for `target` into `bridge-<version>.part` in the install folder, made 0700 by the umask:
+/// with `curl` (HTTPS only, redirects too), or else `wget`. Exits [`NO_FETCHER`] with neither, and [`FETCH_FAILED`],
+/// leaving no `.part`, when the fetch fails. `target` is one of [`targets`]' names.
+fn download_command(version: &Version, target: &str) -> String {
+    debug_assert!(
+        target
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    );
+    format!(
+        "umask 077; {folder}; mkdir -p \"$d\" || exit 1; p=$d/bridge-{version}.part; rm -f \"$p\"; \
+         if command -v curl >/dev/null 2>&1; then \
+         curl -fsSL --proto =https --proto-redir =https --connect-timeout 20 -o \"$p\" {url} \
+         || {{ rm -f \"$p\"; exit {FETCH_FAILED}; }}; \
+         elif command -v wget >/dev/null 2>&1; then \
+         wget -q -T 20 -O \"$p\" {url} || {{ rm -f \"$p\"; exit {FETCH_FAILED}; }}; \
+         else exit {NO_FETCHER}; fi",
+        folder = start::folder(),
+        url = release_url(version, target),
     )
 }
 

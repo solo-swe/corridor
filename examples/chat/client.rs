@@ -6,7 +6,7 @@ use std::io;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use corridor::{Client, State, Target, Update};
+use corridor::{BuildSource, Client, State, Target, Update};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::link::{Call, ChatLink, Listen};
@@ -85,7 +85,11 @@ async fn show_states(client: &Client<ChatLink>) {
     loop {
         let line = match &*states.borrow_and_update() {
             State::Connecting => "connecting".to_owned(),
-            State::Installing { sent, total } => {
+            State::Installing {
+                from: BuildSource::DownloadedByRemote,
+                ..
+            } => "the remote is downloading the bridge".to_owned(),
+            State::Installing { sent, total, .. } => {
                 // In tenths, so a large build doesn't print a line per piece.
                 let tenth = sent.saturating_mul(10) / (*total).max(1);
                 format!("installing the bridge: {}%", tenth * 10)

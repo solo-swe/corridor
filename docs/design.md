@@ -536,16 +536,23 @@ the next, and so does one whose build fails a check (its reason is kept):
    into a target folder of its own, so a developer's client installs a bridge on that machine (`Target::local`) and
    on remotes of the same platform, with nothing to set up. A release build for the same platform takes its place;
    the crate from crates.io has no workspace to build from, and embeds only the release's.
-2. Downloaded on the remote, then downloaded by the client and uploaded: planned (ADR 0002).
+2. **Downloaded on the remote:** fixed commands on the remote fetch the release's build for its platform with `curl`
+   or else `wget`, from an address fixed in the client:
+   `https://github.com/solo-swe/corridor/releases/download/v<version>/corridor-bridge-<target>`. Only the release's
+   builds, those whose sums are in the compiled-in `SHA256SUMS`, are fetched, so a build of corridor from the
+   repository, which has none, never fetches anything. It sends nothing over the user's link, and needs the remote
+   to reach the release's host.
+3. Downloaded by the client and uploaded: planned (ADR 0002).
 
-A build whose sum doesn't match the one the client carries, or that has none, is never uploaded. The release's
-builds are checked against the compiled-in `SHA256SUMS`; the build for the building machine against its own sum,
+A build whose sum doesn't match the one the client carries, or that has none, is never uploaded, and a download is
+checked on the remote against the client's sum before it is run. The release's builds are checked against the
+compiled-in `SHA256SUMS`; the build for the building machine against its own sum,
 taken when the client starts: it was compiled into the client in the same build, as the sums are, so it is as
 trusted as they are. When no source has a build for the platform, the client fails with `UnsupportedPlatform`; when
 sources had one and each failed, `InstallFailed`, giving each source's reason; and a client with no builds at all
 (the feature off and no other source) fails with `InstallFailed` before asking the remote anything.
 
-### 6.2 Installed: uploaded by the client (proposed), not downloaded by the remote
+### 6.2 Installed: uploaded by the client, or downloaded by the remote
 
 ```mermaid
 sequenceDiagram
@@ -561,12 +568,20 @@ sequenceDiagram
   R-->>C: \xFFCORRIDOR/2 + HELLO
 ```
 
-| | Uploaded by the client (proposed) | Downloaded by the remote (herdr's way) |
+| | Uploaded by the client (the embedded builds) | Downloaded by the remote |
 |---|---|---|
 | Remote needs | `sh`, `uname`, `cat`, and `sha256sum` or `shasum` | the same, plus `curl` or `wget`, and access to the release's host |
-| Air-gapped or locked-down hosts | works | falls back, or fails |
-| What gets checked | the client checks its copy against the sums compiled into it, then the remote checks the sum of what arrived | the remote checks against the sums it downloaded |
+| Air-gapped or locked-down hosts | works | gives way to the next source |
+| What gets checked | the client checks its copy against the sums compiled into it, then the remote checks the sum of what arrived | the remote checks what it fetched against the client's compiled-in sum, never against one a server gives |
 | Cost | the binary crosses the user's link once per version (a few MB) | the remote's link |
+
+The download is one more fixed command before the same check: `umask 077`, `mkdir -p` the install folder, and
+`curl -fsSL --proto =https --proto-redir =https --connect-timeout 20 -o bridge-<version>.part <address>`, or
+`wget -q -T 20 -O … <address>` when there is no `curl`. A fetch that fails leaves no `.part`. It exits 71 when the
+remote has neither tool and 72 when the fetch fails (the tool's message kept for the reason); either gives way to the
+next source, as a failed check does. Its address is fixed in the client, with only corridor's version and the
+target's name, from the client's own table, in it. `wget` can't be held to HTTPS on every system (BusyBox's), so the
+sum check, not the transport, is what makes the file the release's.
 
 - **The commands are fixed strings in corridor.** Only corridor's own version goes into them, and it must match
   `^[a-z0-9][a-z0-9.-]{0,63}$`. No path or string from the app or the remote side is ever put into a command: the
@@ -580,7 +595,9 @@ sequenceDiagram
 - **A command that fails before reading its input** (an upload whose folder can't be made) is judged by its exit
   code: the broken pipe the client then writes into is no lost connection, so it fails with `InstallFailed` instead
   of retrying.
-- **While installing**, the state is `Installing { sent, total }`, updated every 64 KiB. Requests the app makes wait
+- **While installing**, the state is `Installing { from, sent, total }`: `from` is the source being tried
+  (`BuildSource::Embedded`, `BuildSource::DownloadedByRemote`), and an upload's progress is updated every 64 KiB; a
+  download on the remote, which the client can't follow, shows 0 of 0. Requests the app makes wait
   for the connection, as they do while connecting: no bridge ran, so the first connection's pipelined requests
   were never seen, and they go again. A connection that breaks mid-install is retried after a backoff; a bridge
   still missing right after an install is `InstallFailed`.
@@ -627,7 +644,8 @@ stateDiagram-v2
   Failed --> Connecting: the app retries (after the user acted)
 ```
 
-- `Installing` carries its progress (bytes uploaded), so the app can show it.
+- `Installing` carries the source of the build being installed and an upload's progress (bytes uploaded), so the app
+  can show them.
 - `AwaitingApproval` carries the URL to open (§4.4). It never times out on corridor's side: the server decides how
   long it holds the login.
 - `Connected` carries the bridge's HELLO (OS, CPU, user, host name, versions).
@@ -664,7 +682,8 @@ further. Its answers are data.
 | Output of `tailscale status` is data | a machine name goes into the `ssh` command only if it matches a host-name pattern (letters, digits, `-`, `.`), as one argument and never through a shell; the rest is handed to the app as data |
 | The approval URL is only handed over | `https:` only; corridor never fetches it, and the app opens it on the user's click |
 | No command built from untrusted strings | the install and start commands are fixed; only corridor's version, which matches a strict pattern, goes in (§6.2). The endpoint travels in the HELLO, as data; a command endpoint is run as an argument list, never through a shell, its program and arguments checked against their pattern |
-| What's installed is what was released | every build, whatever its source, is checked against the SHA-256 sums the client carries before it is uploaded, and again on the remote: the release's against the compiled-in `SHA256SUMS`, and a repository build's own bridge, compiled into the same client, against its own sum; a build without a sum is never installed; `--version` run before the rename; a `.part` file until then (§6.1, §6.2) |
+| What's installed is what was released | every build, whatever its source, is checked against the SHA-256 sums the client carries: before it is uploaded and again on the remote, and a download on the remote before it is run: the release's against the compiled-in `SHA256SUMS`, and a repository build's own bridge, compiled into the same client, against its own sum; a build without a sum is never installed; `--version` run before the rename; a `.part` file until then (§6.1, §6.2) |
+| The remote downloads only corridor's release | from an address fixed in the client, with only corridor's version and a target from the client's table in it; `curl` held to HTTPS, redirects too; only builds whose sums the release compiled in, so a client built from the repository fetches nothing; the file checked against the compiled-in sum before it runs, and removed if it fails (§6.1, §6.2) |
 | The bridge reaches only the endpoint the client's protocol names | the endpoint is checked against its pattern by the client and again by the bridge: a Unix socket's path starts with `/` or `~/` and has no empty, `.` or `..` part and nothing but letters, digits, `.`, `_`, `-` and spaces; a TCP endpoint is a port other than 0, which the bridge reaches on `127.0.0.1` or `::1` only, the HELLO carrying no address; a command's program is such a path or a plain name found on `PATH`, with at most 32 arguments of at most 1024 bytes and no control characters (§3.4). The bridge runs no program but the one a command endpoint names, which the SSH user could run anyway; it adds no file or network service on the remote |
 | The bridge runs as the SSH user, opens no port, stays only as long as its channel | §6.4. It can open only what the SSH user could: the app's socket is as private as the app makes it, and corridor's examples make it the user's alone |
 | The bridge treats the endpoint's HELLO as untrusted | it must decode as a HELLO within the frame limits, or the client is told `bad_endpoint`; after the HELLOs the bridge passes bytes and interprets none |
@@ -713,7 +732,11 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
   or with a failing one giving way to the next, no build anywhere (`UnsupportedPlatform`), a client with no builds at
   all, a wrong checksum on the remote refused, an upload that fails before reading its input (`InstallFailed`, not a
   lost link), a cut upload leaving only a `.part`, and a bridge run from the install folder pruning it to 3 versions.
-  The compiled-in sums parse, and every embedded build has one. The scenarios install the build embedded for the
+  The download on the remote, with a fake `curl` or `wget` in a `PATH` of the install's tools alone, so no test
+  reaches the network: a good download with `curl`, with `wget` when there's no `curl`, a wrong sum removed, neither
+  tool present, a failed fetch leaving no `.part` (each giving way to the next source), and a platform the release
+  has no build for fetching nothing; the commands fixed but for the version and the target. The compiled-in sums
+  parse, every embedded build has one, and the remote downloads exactly the release's builds. The scenarios install the build embedded for the
   test machine end to end, through the public API alone.
 - **Real SSH:** an OpenSSH server in a container (a pinned image, by digest), on Linux CI only. Covered: an unknown
   key gives a fingerprint, a confirmed key connects, a changed key stops, a password-only account fails with
@@ -731,7 +754,7 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
 ## 11. Decisions
 
 1. **SSH:** the system's `ssh` first (§4); `russh` later, as a second transport, for mobile clients.
-2. **Installing:** uploaded by the client (§6.2).
+2. **Installing:** uploaded by the client from its embedded builds first, then downloaded by the remote (§6.1, §6.2).
 3. **Name and repository:** `corridor`, in its own repository (§9).
 4. **Password and 2FA hosts:** out of the first version: keys and the agent only (§4.1).
 5. **Windows remotes:** out of the first version (§3.4). Windows as the local machine works.

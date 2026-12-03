@@ -1,6 +1,7 @@
 //! `Local`: the remote is this machine, with no SSH. It runs the command with `sh -c` in a home of its own, which
 //! tests point at a temporary folder.
 
+use std::ffi::OsString;
 use std::future::Future;
 use std::io;
 use std::path::PathBuf;
@@ -16,6 +17,8 @@ use super::{Channel, Transport};
 pub(crate) struct Local {
     home: PathBuf,
     shell: PathBuf,
+    /// The commands' `PATH`, if not this process's.
+    path: Option<OsString>,
 }
 
 impl Local {
@@ -24,16 +27,31 @@ impl Local {
         Self {
             home: home.into(),
             shell: PathBuf::from("sh"),
+            path: None,
+        }
+    }
+
+    /// The same remote, whose commands find their programs on `path` instead.
+    #[cfg(test)]
+    pub(crate) fn with_path(self, path: impl Into<OsString>) -> Self {
+        Self {
+            path: Some(path.into()),
+            ..self
         }
     }
 
     fn spawn(&self, command: &str) -> io::Result<Channel> {
+        let path = self
+            .path
+            .clone()
+            .or_else(|| std::env::var_os("PATH"))
+            .unwrap_or_default();
         let mut child = Command::new(&self.shell)
             .arg("-c")
             .arg(command)
             .env_clear()
             .env("HOME", &self.home)
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("PATH", path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -106,6 +124,7 @@ mod tests {
         let local = Local {
             home: PathBuf::from("/"),
             shell: PathBuf::from("/nonexistent/sh"),
+            path: None,
         };
         assert_eq!(
             local.open("true").await.err().map(|e| e.kind()),

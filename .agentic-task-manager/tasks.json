@@ -1273,7 +1273,7 @@
       "description": "A small chat app in `examples/chat/` that shows a call, a subscription and the bridge relaying to the app's own remote side ([the design](docs/design.md) §3.4, \"relays to a daemon's local socket\").\n\n## Behavior\n- **One binary, three roles:**\n  - `chat <target>`: the client;\n  - `chat corridor`: the bridge, started by corridor over SSH;\n  - `chat serve`: the person on the remote machine, in their own terminal.\n- **A message the client types** goes out as a call, `Send(text)`, which the bridge relays to `chat serve`. `chat serve` prints it and answers, and the client shows the **ACK** (✓, with the round trip's time).\n- **The client subscribes** to the remote person's messages: what they type in `chat serve` arrives as events and is printed as it comes.\n- **The connection's states** (connecting, installing, reconnecting, offline) show as a status line. A dropped link shows `Resubscribed` as \"(reconnected; messages may have been missed)\".\n- **The relay:** `chat serve` listens on a Unix socket in the app's folder on the remote (mode 0600). The bridge connects to it, and when no one is serving, its handler answers with a retryable `RemoteError` (\"no one is on the other side\").\n- **Targets:** `Target::ssh` from the command line, and `--local` for trying both sides on one machine (`Target::local` with a temporary home). The bridge is installed with `Bridge::bundled`, from a folder of builds that a README line says how to make for the remote's platform; with `--local`, the running binary itself.\n\n## Done when\n- `cargo run --example chat -- --local` lets two terminals chat on one machine, as the example's README shows.\n- It builds in CI (`cargo build --all-targets` already builds examples), with no new dependency beyond what corridor and its dev dependencies have, or one proposed first.\n- The README has a short section pointing to the examples.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9"
       ],
@@ -1283,7 +1283,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T07:29:10Z",
-      "updated_at": "2026-12-03T10:23:55Z",
+      "updated_at": "2026-12-03T10:53:31Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1296,7 +1296,7 @@
       "number": 21,
       "started_at": "2026-12-03T09:59:24Z",
       "started_by": "claude:3d78b292",
-      "commit": "cb3b7001ddcc53903bb114d44cbd576023c87c96",
+      "commit": "9fd93c824f318ebe1f29ee8a6c28f290ef0d6f65",
       "code_reviews": [
         {
           "id": "01a23adf-9736-7238-b3b2-848638a30a22",
@@ -1327,6 +1327,18 @@
           "kind": "review",
           "text": "CR-14: round 2",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T10:53:20Z",
+          "kind": "note",
+          "text": "Approved: in CR-14 (round 4)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T10:53:31Z",
+          "kind": "outcome",
+          "text": "The chat example: a client and a remote side in one binary, the bridge installed by corridor, clap derive for its CLI. CR-14 approved.",
+          "by": "claude:3d78b292"
         }
       ],
       "reviews": [
@@ -1334,10 +1346,16 @@
           "from": "2026-12-03T07:47:41Z",
           "to": "2026-12-03T09:52:18Z",
           "outcome": "changes_requested"
+        },
+        {
+          "from": "2026-12-03T10:23:20Z",
+          "to": "2026-12-03T10:53:20Z",
+          "outcome": "approved"
         }
       ],
       "review_requested_at": "2026-12-03T10:23:20Z",
-      "review_state": "waiting"
+      "completed_at": "2026-12-03T10:53:31Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23ace-a2f6-7062-88ea-c39f1dfe09c1",
@@ -1350,7 +1368,7 @@
       "description": "A small app in `examples/fetch/` that shows what the chat example doesn't: a bytes stream with flow control, the install's progress, and a drop in the middle of a download.\n\n## Behavior\n- **One binary:** `fetch <target> ls [dir]`, `fetch <target> get <remote path> [local path]`, and `fetch corridor` as the bridge.\n- **`ls`** is a call that answers with a remote folder's entries: name, size, and whether it's a folder.\n- **`get`** is a bytes stream of the file, written to disk as it comes, with a progress line (bytes, rate). A slow disk holds the remote back by flow control, not by memory.\n- **Paths are the app's own rules, in its handler:** only under the remote user's home, no `..` out of it; a refused path is a `RemoteError` the client prints.\n- **The install shows:** on a first connect, `State::Installing { sent, total }` drives a progress line.\n- **A drop mid-download** fails the stream with `LinkLost`. The example says so and tells the user to run `get` again, since corridor never resends by itself.\n- **Targets:** `Target::ssh`, and `--local` (`Target::local` on a temporary home seeded with a few files, so the example runs on one machine).\n\n## Done when\n- `cargo run --example fetch -- --local ls` and `… get` work on one machine, as the example's README shows.\n- It builds in CI, with no new dependency, or one proposed first.\n- The README's examples section lists it.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9"
       ],
@@ -1360,7 +1378,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T07:29:10Z",
-      "updated_at": "2026-12-03T10:48:38Z",
+      "updated_at": "2026-12-03T10:52:53Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1404,6 +1422,18 @@
           "kind": "review",
           "text": "CR-15: round 2",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T10:52:31Z",
+          "kind": "note",
+          "text": "Approved: in CR-15 (round 3)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T10:52:53Z",
+          "kind": "outcome",
+          "text": "The fetch example: ls and get over a bytes stream, the bridge installed by corridor, clap derive for its CLI. CR-15 approved.",
+          "by": "claude:3d78b292"
         }
       ],
       "reviews": [
@@ -1411,10 +1441,16 @@
           "from": "2026-12-03T07:50:05Z",
           "to": "2026-12-03T09:51:56Z",
           "outcome": "changes_requested"
+        },
+        {
+          "from": "2026-12-03T10:26:04Z",
+          "to": "2026-12-03T10:52:31Z",
+          "outcome": "approved"
         }
       ],
       "review_requested_at": "2026-12-03T10:26:04Z",
-      "review_state": "waiting"
+      "completed_at": "2026-12-03T10:52:53Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23b05-c31f-72c2-aed7-aabad05e7825",
@@ -1721,7 +1757,7 @@
       "description": "`Endpoint::library(path)` ([ADR 0002](docs/adr/0002-corridor-owned-bridge.md), open question 1, accepted).\n\n## Change\n- **`libloading`**, a dependency of `corridor-bridge` only (ISC, added to `deny.toml`).\n- **All `unsafe` in `bridge/src/library/ffi.rs`**, under `#![allow(unsafe_code)]` with its reason; every other module keeps `forbid`. It offers a safe interface: `Library::open`, and `call`, `subscribe` and `read` with byte slices in and owned buffers out. It does the ABI-version check, the null checks and the freeing through `corridor_free`.\n- **The C ABI**, versioned with `corridor_abi_version`, documented in the design, with a C header.\n- **`corridor::remote::export!(P, Handler)`** generates the app's side.\n\n## Tests\nA test cdylib exported with `export!`: each stream kind, a wrong ABI version, a library that isn't there, and a handler error.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "blocked",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf4bd2e947e"
       ],
@@ -1733,7 +1769,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T08:57:04Z",
+      "updated_at": "2026-12-03T10:51:09Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1743,7 +1779,15 @@
         }
       ],
       "sprint": "Corridor on SSH",
-      "number": 27
+      "number": 27,
+      "started_at": "2026-12-03T10:48:50Z",
+      "started_by": "claude:3d78b292",
+      "waiting_on": "user",
+      "questions": [
+        "C ABI shape: (a) per-stream functions, corridor_open(kind, request JSON) → stream, corridor_next (blocking: reply, event, data chunk or end with error), corridor_close to cancel, corridor_free; easy for C. Or (b) a byte pipe carrying corridor’s wire, export! running remote::serve inside; tiny ABI, but C must speak the wire. I recommend (a). OK?",
+        "libloading stays in corridor-bridge: the program passes a library opener into corridor’s relay (__private::bridge_main_with(opener)), so corridor has no unsafe or libloading. The library tests run the real corridor-bridge, with a cdylib test library. OK?"
+      ],
+      "blocked_at": "2026-12-03T10:51:09Z"
     },
     {
       "id": "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9",
@@ -1830,7 +1874,7 @@
       "description": "The second source ([ADR 0002](docs/adr/0002-corridor-owned-bridge.md)). Fixed commands on the remote fetch the build for its platform from corridor's release, at a URL fixed in the client, with `curl` or else `wget`, into a `.part` file. The file is checked against the compiled-in sum, run once with `--version` and renamed. Without `curl`, `wget` or a network, the install goes on to the client's download. `Installing` says which source runs. The design's §6 and §8 change with it.\n\n## Tests\nOver `Local`, with a fake `curl` on `PATH` serving a file: a good download, a wrong sum, neither tool present, and a failed fetch.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9"
       ],
@@ -1840,7 +1884,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T08:57:04Z",
+      "updated_at": "2026-12-03T10:51:12Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1850,7 +1894,9 @@
         }
       ],
       "sprint": "Corridor on SSH",
-      "number": 29
+      "number": 29,
+      "started_at": "2026-12-03T10:51:12Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23b1f-1dc7-72c0-a6c6-7bfaf137ce49",
