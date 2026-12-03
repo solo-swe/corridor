@@ -1113,7 +1113,7 @@
       "description": "A bytes stream runs at 68–76% of `cat` streaming the same bytes over `Local` ([ADR 0001](docs/adr/0001-kpis.md), KPI 4), under its 80% target. The KPI benchmark (`benches/kpis.rs`) reports the miss as known, citing this task, and doesn't fail `--check` on it.\n\n## Change\n- Profile the bytes path on both sides: the bridge's `ByteSink` writes and frame encoding, the outgoing queue, `CREDIT` round trips, and the client's reader with its copies into the app's buffer.\n- Fix what costs the most, without changing the wire (or changing it as a versioned wire change, with the user's agreement).\n- Once the share is over 80% in three runs, remove the known miss from `benches/kpis/measure.rs`, so CI gates on it.\n\n## Tests\nThe scenario suite and the unit tests still pass; `cargo bench --bench kpis -- --check` passes with the gate enforced.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a237a3-87a0-7533-8ac9-bb2fc96e4a1e"
       ],
@@ -1122,7 +1122,7 @@
         "benches/kpis/measure.rs"
       ],
       "created_at": "2026-12-03T06:54:59Z",
-      "updated_at": "2026-12-03T09:34:06Z",
+      "updated_at": "2026-12-03T09:55:50Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1159,7 +1159,9 @@
           "text": "Unchanged: load was 13, no usable measurement (cat fell from ~6 to ~1.5 GiB/s). Since COR-24 the bridge splices; share 72–74% when quiet. Next, reverted unmeasured: drive the bridge’s stdin/stdout as non-blocking pipes (tokio::net::unix::pipe when a FIFO, UnixStream when a socket, else today’s Stdin/File), set up inside the runtime: the splice flushes per chunk, and each flush on tokio’s File is a blocking-pool hop. A/B against HEAD on a quiet machine.",
           "by": "claude:3d78b292"
         }
-      ]
+      ],
+      "started_at": "2026-12-03T09:55:50Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23aaf-5906-71f0-8376-efcdbe277e12",
@@ -1619,7 +1621,7 @@
       "description": "[ADR 0002](docs/adr/0002-corridor-owned-bridge.md), installing.\n\n## Change\n- **One bridge per corridor version per machine:** `~/.local/share/corridor/bridge-<version>`, pruned to 3. The start command and the install commands stay fixed strings, with only corridor's version in them.\n- **The bridge builds' SHA-256 sums are compiled into the client.** An install checks every source against them.\n- **The embedded builds** (Linux x86-64 and arm64, musl), in a companion crate behind a default feature, uploaded as today.\n- **Out of the public API:** `Bridge`, `Builder::bridge` and `Builder::known_hosts`. `Client::<P>::connect(target)` replaces the builder.\n- **`docs/design.md`** §6 and §8 are rewritten.\n\n## Tests\nOver `Local`: an embedded build installed, a wrong sum refused, a platform with no build going on to the next source, and pruning.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf4bd2e947e"
       ],
@@ -1631,7 +1633,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T09:40:46Z",
+      "updated_at": "2026-12-03T09:55:44Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1643,7 +1645,24 @@
       "sprint": "Corridor on SSH",
       "number": 28,
       "started_at": "2026-12-03T09:40:46Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "26bcbecbcc4c3667e4aa1c2e3f92dded8f4e118c",
+      "code_reviews": [
+        {
+          "id": "01a23b54-d301-7244-9db9-b849b113f8b9",
+          "ref": "CR-18"
+        }
+      ],
+      "review_requested_at": "2026-12-03T09:55:44Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-03T09:55:44Z",
+          "kind": "review",
+          "text": "CR-18: Installing corridor’s bridge: embedded builds, compiled-in sums, Client::connect",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a23b1f-1dc7-72c0-a6c6-7bf986db0601",

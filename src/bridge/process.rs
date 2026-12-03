@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 
-use tokio::io::AsyncWrite;
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::relay::{self, Failure};
 use super::{VERSION, prune};
@@ -37,7 +37,7 @@ pub(crate) fn main_with(args: &[OsString]) -> u8 {
 }
 
 fn serve_stdio() -> u8 {
-    let output = match take_stdout() {
+    let wire_out = match take_stdout() {
         Ok(output) => output,
         Err(error) => {
             eprintln!("corridor: keeping standard output for the wire: {error}");
@@ -63,12 +63,18 @@ fn serve_stdio() -> u8 {
         }
     };
     let home = env::var_os("HOME").map(PathBuf::from);
-    let relayed = runtime.block_on(relay::relay(
-        tokio::io::stdin(),
-        output,
-        host_info(),
-        |endpoint| connect(endpoint, home),
-    ));
+    let relayed = runtime.block_on(async {
+        let (input, output) = streams(wire_out).map_err(|error| {
+            Failure::Write(io::Error::new(
+                error.kind(),
+                format!("setting up standard input and output: {error}"),
+            ))
+        })?;
+        relay::relay(input, output, host_info(), |endpoint| {
+            connect(endpoint, home)
+        })
+        .await
+    });
     runtime.shutdown_background();
     exit_code(relayed)
 }
@@ -117,24 +123,63 @@ async fn connect(
     ))
 }
 
+/// The client's side of the wire, read.
+type Reader = Box<dyn AsyncRead + Send + Unpin>;
+/// The client's side of the wire, written.
+type Writer = Box<dyn AsyncWrite + Send + Unpin>;
+
 /// Keeps a private copy of standard output for the wire and points fd 1 at `/dev/null`, so nothing else the process
 /// prints reaches the wire.
 #[cfg(unix)]
-fn take_stdout() -> io::Result<Box<dyn AsyncWrite + Send + Unpin>> {
+fn take_stdout() -> io::Result<std::fs::File> {
     use std::os::fd::AsFd;
 
     let wire = io::stdout().as_fd().try_clone_to_owned()?;
     let null = std::fs::OpenOptions::new().write(true).open("/dev/null")?;
     rustix::stdio::dup2_stdout(&null)?;
-    Ok(Box::new(tokio::fs::File::from_std(std::fs::File::from(
-        wire,
-    ))))
+    Ok(std::fs::File::from(wire))
 }
 
 /// Windows remotes aren't supported yet (the design's §3.4): the wire is standard output itself.
 #[cfg(not(unix))]
-fn take_stdout() -> io::Result<Box<dyn AsyncWrite + Send + Unpin>> {
+fn take_stdout() -> io::Result<Writer> {
     Ok(Box::new(tokio::io::stdout()))
+}
+
+/// Standard input, and the wire's copy of standard output, as the runtime drives them best: a pipe or a socket (what
+/// `ssh` and `sshd` give) polled by the runtime itself, with no thread between it and the relay; anything else
+/// through tokio's blocking pool. Inside the runtime.
+#[cfg(unix)]
+fn streams(wire_out: std::fs::File) -> io::Result<(Reader, Writer)> {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::FileTypeExt;
+
+    let input = std::fs::File::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let reader: Reader = match input.metadata()?.file_type() {
+        kind if kind.is_fifo() => Box::new(tokio::net::unix::pipe::Receiver::from_file(input)?),
+        kind if kind.is_socket() => Box::new(socket(input)?),
+        _ => Box::new(tokio::io::stdin()),
+    };
+    let writer: Writer = match wire_out.metadata()?.file_type() {
+        kind if kind.is_fifo() => Box::new(tokio::net::unix::pipe::Sender::from_file(wire_out)?),
+        kind if kind.is_socket() => Box::new(socket(wire_out)?),
+        _ => Box::new(tokio::fs::File::from_std(wire_out)),
+    };
+    Ok((reader, writer))
+}
+
+/// A stream socket given as a file, driven by the runtime.
+#[cfg(unix)]
+fn socket(file: std::fs::File) -> io::Result<tokio::net::UnixStream> {
+    let stream = std::os::unix::net::UnixStream::from(std::os::fd::OwnedFd::from(file));
+    stream.set_nonblocking(true)?;
+    tokio::net::UnixStream::from_std(stream)
+}
+
+/// Windows remotes aren't supported yet (the design's §3.4).
+#[cfg(not(unix))]
+fn streams(wire_out: Writer) -> io::Result<(Reader, Writer)> {
+    Ok((Box::new(tokio::io::stdin()), wire_out))
 }
 
 /// What the HELLO says about this machine.
