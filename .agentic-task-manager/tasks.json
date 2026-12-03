@@ -1113,7 +1113,7 @@
       "description": "A bytes stream runs at 68–76% of `cat` streaming the same bytes over `Local` ([ADR 0001](docs/adr/0001-kpis.md), KPI 4), under its 80% target. The KPI benchmark (`benches/kpis.rs`) reports the miss as known, citing this task, and doesn't fail `--check` on it.\n\n## Change\n- Profile the bytes path on both sides: the bridge's `ByteSink` writes and frame encoding, the outgoing queue, `CREDIT` round trips, and the client's reader with its copies into the app's buffer.\n- Fix what costs the most, without changing the wire (or changing it as a versioned wire change, with the user's agreement).\n- Once the share is over 80% in three runs, remove the known miss from `benches/kpis/measure.rs`, so CI gates on it.\n\n## Tests\nThe scenario suite and the unit tests still pass; `cargo bench --bench kpis -- --check` passes with the gate enforced.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a237a3-87a0-7533-8ac9-bb2fc96e4a1e"
       ],
@@ -1122,7 +1122,7 @@
         "benches/kpis/measure.rs"
       ],
       "created_at": "2026-12-03T06:54:59Z",
-      "updated_at": "2026-12-03T16:51:13Z",
+      "updated_at": "2026-12-03T17:11:13Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1133,7 +1133,7 @@
       ],
       "sprint": "Corridor on SSH",
       "number": 19,
-      "commit": "e5287bfb23d5fc800d0943e0433cf855e694cd59",
+      "commit": "5545cdf5bd5b796e1d43408e06b984e5ffcfca2f",
       "attempts": [
         {
           "from": "2026-12-03T07:26:07Z",
@@ -1208,6 +1208,12 @@
           "kind": "answer",
           "text": "Same-route baseline in (e5287bf): median 71% of the raw route over 40 paired runs (40–133%), 105–114% on a quiet machine; corridor uses ~30% more CPU per GiB, all in client and endpoint copies (bridge = raw relay). Which fixes to make: 1) zero-copy frames with `bytes` (already in the tree via tokio), 2) 128 KiB DATA frames (wire v bump, −11% CPU/GiB measured), 3) gate KPI 4 on CPU per GiB as well? Details in chat. → Do 1 (zero-copy frames with bytes) and 2 (128 KiB DATA frames, wire version bump); not 3 for now.",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T17:11:13Z",
+          "kind": "review",
+          "text": "CR-24: Bulk: same-route baseline, zero-copy frames, 128 KiB DATA (wire 3)",
+          "by": "claude:3d78b292"
         }
       ],
       "blocks": [
@@ -1223,7 +1229,15 @@
         }
       ],
       "started_at": "2026-12-03T16:51:13Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "code_reviews": [
+        {
+          "id": "01a23ce3-8693-7038-9ea8-c2da699c2a78",
+          "ref": "CR-24"
+        }
+      ],
+      "review_requested_at": "2026-12-03T17:11:13Z",
+      "review_state": "waiting"
     },
     {
       "id": "01a23aaf-5906-71f0-8376-efcdbe277e12",
@@ -2061,7 +2075,7 @@
       "description": "A release workflow, which needs the user's agreement in review, as any CI change does.\n\n## Change\n- Build `corridor-bridge` for Linux x86-64 and arm64 (musl), and for macOS arm64 and x86-64, stripped and optimized for size.\n- Write `SHA256SUMS`, and publish the builds to the `v<version>` GitHub release before the crates, since the sums go into the client.\n- Pinned actions, a read-only token except for the release step, and no stored credentials.\n\nPublishing to crates.io stays the maintainer's.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9"
       ],
@@ -2069,7 +2083,7 @@
         ".github/workflows/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T16:08:19Z",
+      "updated_at": "2026-12-03T17:11:58Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2098,6 +2112,18 @@
           "kind": "review",
           "text": "CR-23: Release CI: the bridge builds and their sums",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T17:11:47Z",
+          "kind": "note",
+          "text": "Approved: in CR-23 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T17:11:58Z",
+          "kind": "outcome",
+          "text": "Approved in CR-23: release.yml builds the four bridges, writes SHA256SUMS and makes a draft release. Its first run waits on main reaching GitHub.",
+          "by": "claude:3d78b292"
         }
       ],
       "blocks": [
@@ -2124,7 +2150,15 @@
         }
       ],
       "review_requested_at": "2026-12-03T16:08:19Z",
-      "review_state": "waiting"
+      "reviews": [
+        {
+          "from": "2026-12-03T16:08:19Z",
+          "to": "2026-12-03T17:11:47Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-03T17:11:58Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23cb1-637a-73ad-b6c8-8413663c8fef",

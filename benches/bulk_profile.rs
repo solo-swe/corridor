@@ -171,7 +171,7 @@ mod profile {
     async fn download(client: &Client<Notes>) -> Duration {
         let started = Instant::now();
         let mut stream = client.bytes(Call::Fill(TOTAL)).unwrap();
-        let mut buffer = vec![0; 64 * 1024];
+        let mut buffer = vec![0; crate::echo::READ];
         while stream.read(&mut buffer).await.unwrap() > 0 {}
         started.elapsed()
     }

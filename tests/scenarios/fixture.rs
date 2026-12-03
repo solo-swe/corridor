@@ -29,8 +29,9 @@ pub fn as_remote() -> Option<ExitCode> {
     }
 }
 
-/// The size of the raw baseline's reads and writes: the bridge's copy buffer.
-const RAW_CHUNK: usize = 64 * 1024;
+/// The size of the raw relay's reads and writes: the most corridor's own reader reads into at once, so the baseline
+/// relay is as good as a plain relay gets.
+const RAW_CHUNK: usize = 256 * 1024;
 
 /// The baseline's endpoint (ADR 0001): listens at `socket`; on each connection, reads a byte count (8 bytes, little
 /// endian) and writes that many bytes back, raw, in 128 KiB pieces as the suite's `Fill` does, until killed.
@@ -79,18 +80,19 @@ fn raw_relay_main(socket: &str) -> ExitCode {
         }
         let _ = to_socket.shutdown(std::net::Shutdown::Write);
     });
+    // Standard output's own file, written directly: Rust's `Stdout` is line-buffered, which would scan every byte.
+    let mut output = std::fs::File::from(
+        std::os::fd::AsFd::as_fd(&std::io::stdout())
+            .try_clone_to_owned()
+            .unwrap(),
+    );
     let mut from_socket = socket;
-    let mut output = std::io::stdout().lock();
     let mut buffer = vec![0; RAW_CHUNK];
     loop {
         match from_socket.read(&mut buffer) {
             Ok(0) | Err(_) => return ExitCode::SUCCESS,
             Ok(n) => {
-                if output
-                    .write_all(&buffer[..n])
-                    .and_then(|()| output.flush())
-                    .is_err()
-                {
+                if output.write_all(&buffer[..n]).is_err() {
                     return ExitCode::SUCCESS;
                 }
             }

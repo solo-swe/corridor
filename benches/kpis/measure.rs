@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use corridor::{Client, State, Update};
 use tokio::io::AsyncReadExt;
 
-use crate::echo::{Echo, RawRoute};
+use crate::echo::{Echo, READ, RawRoute};
 use crate::fixture::{Fixture, Remote, Transport, wait_for};
 use crate::protocol::{Call, Notes, Watch};
 use crate::report::{Report, Row, Target};
@@ -262,35 +262,43 @@ async fn bulk(transport: Transport, report: &mut Report) {
     let corridor = median(corridor);
     let baseline = median(baseline);
     let cat = median(cat);
+    // Three ways of moving the same bytes, then the two costs between them: the hop's (the relay and its socket,
+    // which corridor's route has and `cat` doesn't) and the protocol's (all corridor adds on the same hop).
+    for (what, time) in [
+        ("cat, one process: throughput", cat),
+        ("raw route, the hop: throughput", baseline),
+        ("corridor: throughput", corridor),
+    ] {
+        report.add(Row::new(
+            name,
+            "4 bulk",
+            what,
+            mib(BULK) / time.as_secs_f64(),
+            "MiB/s",
+            Target::None,
+        ));
+    }
     report.add(Row::new(
         name,
         "4 bulk",
-        "raw route throughput",
-        mib(BULK) / baseline.as_secs_f64(),
-        "MiB/s",
-        Target::None,
-    ));
-    report.add(Row::new(
-        name,
-        "4 bulk",
-        "throughput, share of cat",
-        100.0 * cat.as_secs_f64() / corridor.as_secs_f64(),
+        "the hop: raw route, % of cat",
+        100.0 * cat.as_secs_f64() / baseline.as_secs_f64(),
         "%",
         Target::None,
     ));
     report.add(Row::new(
         name,
         "4 bulk",
-        "throughput",
-        mib(BULK) / corridor.as_secs_f64(),
-        "MiB/s",
+        "all of it: corridor, % of cat",
+        100.0 * cat.as_secs_f64() / corridor.as_secs_f64(),
+        "%",
         Target::None,
     ));
     report.add(
         Row::new(
             name,
             "4 bulk",
-            "throughput, share of baseline",
+            "the protocol: corridor, % of raw route",
             100.0 * baseline.as_secs_f64() / corridor.as_secs_f64(),
             "%",
             Target::AtLeast(80.0),
@@ -354,7 +362,7 @@ async fn echoes(echo: &mut Echo, n: usize, bytes: &[u8]) -> Vec<Duration> {
 async fn download(client: &Client<Notes>) -> Duration {
     let started = Instant::now();
     let mut stream = client.bytes(Call::Fill(BULK)).unwrap();
-    let mut buffer = vec![0; 64 * 1024];
+    let mut buffer = vec![0; READ];
     let mut got = 0;
     loop {
         match stream.read(&mut buffer).await.unwrap() {

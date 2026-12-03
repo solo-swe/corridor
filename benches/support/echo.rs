@@ -10,7 +10,9 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 use crate::fixture::Fixture;
 
 /// The size of each write when streaming, a `DATA` frame's largest payload.
-const CHUNK: usize = 32 * 1024;
+const CHUNK: usize = 128 * 1024;
+/// The size of the app's reads when streaming, the same for corridor and both baselines.
+pub const READ: usize = 256 * 1024;
 
 /// A `cat` running on the remote.
 pub struct Echo {
@@ -69,7 +71,7 @@ impl Echo {
         started.elapsed()
     }
 
-    /// The streaming baseline: `total` bytes written in 32 KiB pieces, read back as they come.
+    /// The streaming baseline: `total` bytes written in 128 KiB pieces, read back as they come.
     pub async fn stream(&mut self, total: usize) -> Duration {
         let Self {
             stdin,
@@ -78,7 +80,7 @@ impl Echo {
             ..
         } = self;
         let chunk = vec![7; CHUNK];
-        buffer.resize(CHUNK, 0);
+        buffer.resize(READ, 0);
         let started = Instant::now();
         let (written, read) = tokio::join!(
             async {
@@ -131,7 +133,7 @@ impl RawRoute {
             _child: child,
             stdin,
             stdout,
-            buffer: vec![0; 64 * 1024],
+            buffer: vec![0; READ],
         }
     }
 

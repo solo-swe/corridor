@@ -88,7 +88,7 @@ impl Row {
             (true, Some(task)) => format!(" (gated; a known miss, {task})"),
         };
         format!(
-            "{:<6} {:<16} {:<30} {:>12.1} {:<9} {:<12} {verdict}{gate}",
+            "{:<6} {:<16} {:<40} {:>12.1} {:<9} {:<12} {verdict}{gate}",
             self.transport, self.kpi, self.measure, self.value, self.unit, target,
         )
     }
