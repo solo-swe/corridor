@@ -20,6 +20,11 @@ shell:
 Since the command keeps no process running, the person on the remote chats through those files with **`chat-cli
 say`**: it prints what lands in the inbox and appends what they type to the outbox.
 
+So unlike [chat](../chat/) and [chat-tcp](../chat-tcp/), the client connects with no one on the remote: the
+endpoint is the command, which the bridge runs whenever a stream asks, and `say` is only the person reading the
+files. A message sent while no `say` runs still gets its ACK and waits in the inbox, but `say` shows only what
+arrives after it starts.
+
 | Command | Part |
 |---|---|
 | `chat-cli --local`, or `chat-cli <ssh destination>` | the client, on your machine |

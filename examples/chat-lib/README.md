@@ -19,6 +19,11 @@ The library's handler keeps the messages in files, as [chat-cli](../chat-cli/) d
 The person on the remote chats through those files with **`chat-lib say`**: it prints what lands in the inbox and
 appends what they type to the outbox.
 
+So unlike [chat](../chat/) and [chat-tcp](../chat-tcp/), the client connects with no one on the remote: the
+endpoint is the library, which the bridge loads on each connection, and `say` is only the person reading the files.
+A message sent while no `say` runs still gets its ACK and waits in the inbox, but `say` shows only what arrives
+after it starts.
+
 | Command | Part |
 |---|---|
 | `chat-lib --local`, or `chat-lib <ssh destination>` | the client, on your machine |
