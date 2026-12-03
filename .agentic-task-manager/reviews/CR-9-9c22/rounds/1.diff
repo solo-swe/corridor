@@ -1,0 +1,1967 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index c11a6f0..6f34c6c 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -3,7 +3,7 @@ name = "corridor"
+ version = "0.0.0"
+ edition = "2024"
+ rust-version = "1.99"
+-description = "A Rust library for an app to reach its remote side over SSH: one connection, many streams, a host program it installs itself (placeholder until 0.1.0)"
++description = "A Rust library for an app to reach its remote side over SSH: one connection, many streams, a bridge it installs itself (placeholder until 0.1.0)"
+ license = "Apache-2.0"
+ repository = "https://github.com/solo-swe/corridor"
+ readme = "README.md"
+diff --git a/README.md b/README.md
+index 3732473..855e2b7 100644
+--- a/README.md
++++ b/README.md
+@@ -6,9 +6,9 @@ The app declares the messages it exchanges with its remote side, and corridor ta
+ 
+ - **connecting over SSH**, with the user's own SSH setup, or over **Tailscale**, where the tailnet already knows the
+   machines and approves the login;
+-- **a small host program** on the remote machine, built by the app from corridor's host half, which corridor
+-  installs, keeps at the right version and starts. It's a program on the connection's standard input and output: no
+-  port, no socket, no daemon;
++- **a small bridge** on the remote machine, built by the app from corridor's bridge half, which corridor installs,
++  keeps at the right version and starts. It's a program on the connection's standard input and output (no port, no
++  socket, no daemon) that hands each request to the app's own remote side, which corridor never touches;
+ - **one connection per machine** carrying many streams (calls, subscriptions, bytes), with flow control;
+ - **a dropped connection**: corridor notices, backs off, reconnects, and tells the app what was lost.
+ 
+diff --git a/docs/design.md b/docs/design.md
+index a1ade4d..113d71a 100644
+--- a/docs/design.md
++++ b/docs/design.md
+@@ -13,7 +13,7 @@ exchanges with its remote side, and corridor takes care of the rest:
+ - **connecting over SSH**, by one of two **routes** (§4.4): plain SSH with the user's own setup (keys, the agent,
+   `~/.ssh/config`, known hosts), or **Tailscale**, where the tailnet already knows the machines, vouches for their
+   host keys and approves the login, so there's nothing to set up;
+-- **a small host program** on the remote machine, built by the app from corridor's host half: corridor installs it,
++- **a small bridge** on the remote machine, built by the app from corridor's bridge half: corridor installs it,
+   keeps it at the right version, and starts it;
+ - **one connection per machine** carrying many logical streams (calls, subscriptions, bytes), with flow control;
+ - **a dropped connection**: corridor notices, backs off, reconnects, and tells the app what was lost.
+@@ -28,17 +28,64 @@ flowchart LR
+   end
+   subgraph remote["Remote machine"]
+     SSHD["sshd, or tailscaled<br/>(Tailscale SSH)"] -- "the channel's stdin / stdout" --> HOST
+-    subgraph HOST["host program: one process per connection, no listening socket"]
+-      SERVE["corridor::host::run<br/>(frames, streams, flow control)"] --> H["the app's Handler"]
++    subgraph HOST["bridge: one process per connection, no listening socket"]
++      SERVE["corridor::bridge::run<br/>(frames, streams, flow control)"] --> H["the app's Handler"]
+     end
+     H --> APPCODE["the app's own code:<br/>a library linked in, a daemon's socket, or a command"]
+   end
+   SSH == "one SSH exec channel: framed streams" ==> SSHD
+ ```
+ 
+-The host side is **not a server**: no TCP or UDP port, no Unix socket, no daemon. It's a program that `sshd` starts
++The bridge is **not a server**: no TCP or UDP port, no Unix socket, no daemon. It's a program that `sshd` starts
+ for the connection, talking frames on its standard input and output, and exiting when the connection ends (§3.4).
+ 
++### 1.1 Glossary
++
++**The three parts.** An app that uses corridor has three parts, on two machines:
++
++| Part | Where | What it is | Who writes it | Who installs and starts it |
++|---|---|---|---|---|
++| **The client** | the user's machine | the app itself, holding a `corridor::Client` per remote machine | the app | the user |
++| **The bridge** | the remote machine | a small program the app builds from `corridor::bridge` and its `Handle`, which hands each request to the app's remote side. One process per connection, on the SSH channel's standard input and output | the app, with corridor's bridge half | corridor (§6) |
++| **The app's remote side** | the remote machine | whatever the app reaches there: files, a database, a daemon, a CLI | the app, or someone else | never corridor: the bridge's handler reaches it as the app decides (§3.4) |
++
++**The terms.**
++
++- **Remote:** the machine the client reaches. **Host** means that machine too, as in *host key* and the HELLO's
++  `host` (its OS, CPU, user and home); it never means the bridge.
++- **Protocol:** the one type the client and the bridge share, implementing `corridor::Protocol`: the app's `NAME`,
++  `VERSION` and `RELEASE`, and its request, reply and event types (§3.1).
++- **Release:** the app's own release (`Protocol::RELEASE`). The bridge's file is named for it, and a client starts
++  exactly that one (§6.3). **Version** is the protocol's `VERSION`, which both sides check in the HELLO; the **wire
++  version** is corridor's own, in the preamble and the HELLO (§5).
++- **Target:** where a client connects: an SSH destination (`Target::ssh`), a tailnet machine (`Target::tailscale`), or
++  this machine (`Target::local`).
++- **Route:** how a machine is reached over SSH: `OpenSsh` (the user's own setup) or `Tailscale` (§4.4). A route
++  finds the machine, says which host keys to trust, and builds the `ssh` command.
++- **Transport:** what carries the bytes: one duplex byte stream to a command on the remote. `SystemSsh` runs a route's
++  `ssh`; `Local` runs the bridge as a child process, for tests and this machine (§4).
++- **Connection:** one transport's stream from a client to one bridge process, carrying every stream to that machine.
++  A dropped connection is reconnected (§7).
++- **Stream:** one request and what answers it, on a connection. Its **kind** is a **call** (one reply), a
++  **subscription** (events until either side ends it) or **bytes** (raw data with flow control); a **ping** is the
++  client's keep-alive (§3.1, §5).
++- **Frame:** the wire's unit: a length, a kind (`HELLO`, `OPEN`, `MSG`, `DATA`, `CREDIT`, `END`, `RESET`), a stream
++  ID and a payload (§5).
++- **Preamble:** the bytes the bridge writes before its first frame, `\xFFCORRIDOR/1\n`, which let the client skip
++  what a login shell prints first (§5).
++- **HELLO:** the first frame each way, saying the wire version, the app's `NAME` and `VERSION`, and from the bridge
++  the remote machine's details (§5).
++- **Credit:** how much bytes-stream data a side may still send; the reader gives it back as the app reads (§5).
++- **Handler:** the app's implementation of `corridor::bridge::Handle`, which answers each request in the bridge.
++- **Install folder:** where corridor keeps a remote's bridges, `$XDG_DATA_HOME/<app>/corridor/` (default
++  `~/.local/share/<app>/corridor/`), one file per release (§6.2).
++- **Start command:** the fixed command that runs the bridge from the install folder, or exits 65 when it isn't
++  there, which is the one reason to install (§4, §6.2).
++- **Known-hosts file:** corridor's own file of host keys the user confirmed, read after the user's own files and the
++  only one corridor writes (§4.2).
++- **States:** what the app watches about a connection: `Connecting`, `Installing`, `AwaitingApproval`, `Connected`,
++  `Reconnecting`, `Offline` and `Failed` (§7.1).
++
+ ## 2. The model: herdr mobile
+ 
+ [herdr mobile](https://github.com/tuan3w/herdr-mobile) reaches [herdr](https://herdr.dev) on the user's machines from
+@@ -53,7 +100,7 @@ a phone. Read from its published docs (`README.md`, `docs/HOST_PROTOCOL.md`, `ru
+ | **Frames:** `len · kind · stream · payload`, with kinds HELLO, OPEN, MSG, DATA, CREDIT, END and RESET. Odd stream IDs belong to the client. There is a 1 MiB credit window per stream direction, and interactive frames go before bulk ones. | Same shape (§5). |
+ | **A HELLO each way:** the protocol version, the host (OS, CPU, user, home), and each service's availability with a reason. | Same. The app's own protocol name and version ride in it. |
+ | **Pipelined start:** the client sends HELLO, OPEN and its first request in one burst, which saves two round trips. | Same. |
+-| **Security:** the helper runs as the SSH user, never root. It opens no port and lives only as long as its channel. Every client string is validated. Its only writes are inside its own folder. Host keys are pinned on first use, and a changed key is a hard stop. | corridor's own rules (§8). The app's handler decides what else the host program may do. |
++| **Security:** the helper runs as the SSH user, never root. It opens no port and lives only as long as its channel. Every client string is validated. Its only writes are inside its own folder. Host keys are pinned on first use, and a changed key is a hard stop. | corridor's own rules (§8). The app's handler decides what else the bridge may do. |
+ 
+ herdr mobile is GPL-3.0 and corridor is to be Apache-2.0. **corridor takes the ideas from its docs, never its code.**
+ 
+@@ -62,11 +109,11 @@ herdr mobile is GPL-3.0 and corridor is to be Apache-2.0. **corridor takes the i
+ > [!NOTE]
+ > **What corridor provides, and what is an example.** The code in this section is a sketch of the proposed API.
+ > Everything under `corridor::` is the **library's**: the `Protocol` and `Handle` traits, `Client`, `Target`,
+-> `HostProgram`, `host::run`, `Ctx`, `EventSink`, `ByteSink`, `RemoteError` and the connection states. Everything
++> `Bridge`, `bridge::run`, `Ctx`, `EventSink`, `ByteSink`, `RemoteError` and the connection states. Everything
+ > else is **an example of what an app writes**, for an imaginary notes app: `NotesLink`, the `Call`, `Reply`, `Watch`
+ > and `Change` enums, and `Handler`. The examples bind nothing.
+ 
+-### 3.1 The protocol: one type the client and the host share
++### 3.1 The protocol: one type the client and the bridge share
+ 
+ corridor provides the `corridor::Protocol` trait. Each app implements it once, in a crate both halves depend on. For
+ example:
+@@ -77,11 +124,11 @@ use serde::{Deserialize, Serialize};
+ pub struct NotesLink;
+ 
+ impl corridor::Protocol for NotesLink {
+-    /// Names the host program and its folder; checked in the HELLO
++    /// Names the bridge and its folder; checked in the HELLO
+     const NAME: &'static str = "notes";
+     /// The app's own protocol version; both sides of one release always match (§6.3)
+     const VERSION: u32 = 1;
+-    /// The app's release: the host program's file is `<NAME>-<RELEASE>`, and the client starts exactly this one
++    /// The app's release: the bridge's file is `<NAME>-<RELEASE>`, and the client starts exactly this one
+     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
+ 
+     type Call = Call;        // a request with one answer
+@@ -105,10 +152,10 @@ There are three kinds of stream:
+ | Kind | Opened by | Shape | Example |
+ |---|---|---|---|
+ | **call** | client | one request, one reply, end | a notebook's notes; saving a note |
+-| **subscription** | client | one request, events until either side ends it | a notebook's changes, from a file watcher on the host |
++| **subscription** | client | one request, events until either side ends it | a notebook's changes, from a file watcher on the remote |
+ | **bytes** | client | one request, then raw data with flow control, end | an attachment, a large file |
+ 
+-Host-initiated streams aren't needed: anything the host wants to say goes on a subscription the client opened.
++Bridge-initiated streams aren't needed: anything the bridge wants to say goes on a subscription the client opened.
+ 
+ ### 3.2 The client
+ 
+@@ -116,7 +163,7 @@ Host-initiated streams aren't needed: anything the host wants to say goes on a s
+ let remote = corridor::Client::<NotesLink>::builder(Target::ssh("me@build-box"))   // as `ssh` takes it: a ~/.ssh/config alias works
+     // or Target::tailscale("build-box"): a machine in the user's tailnet (§4.4)
+     // or Target::local(home): this machine, with no SSH (§4)
+-    .host_program(HostProgram::bundled(dir_with_one_binary_per_target))  // §6.1
++    .bridge(Bridge::bundled(dir_with_one_binary_per_target))  // §6.1
+     .connect()?;                            // returns at once; the connection comes up in the background
+ 
+ let mut state = remote.state();             // tokio::sync::watch: Connecting, Installing, AwaitingApproval, Connected, Reconnecting, Offline, Failed (§7)
+@@ -144,17 +191,17 @@ remote.close().await;
+   types), `Remote(RemoteError)` from the handler, `TooLarge` and `Canceled` (the client was closed). A bytes stream
+   reports them as an `io::Error` that carries the `Error`.
+ 
+-### 3.3 The host
++### 3.3 The bridge
+ 
+-The app builds its host program from corridor's host half. `corridor::host::run` and the `Handle` trait are the
++The app builds its bridge from corridor's bridge half. `corridor::bridge::run` and the `Handle` trait are the
+ library's; `Handler` and its bodies are the app's:
+ 
+ ```rust
+ fn main() -> std::process::ExitCode {
+-    corridor::host::run::<NotesLink, _>(Handler::new())   // reads frames on stdin, writes on a private fd, exits when stdin ends
++    corridor::bridge::run::<NotesLink, _>(Handler::new())   // reads frames on stdin, writes on a private fd, exits when stdin ends
+ }
+ 
+-impl corridor::host::Handle<NotesLink> for Handler {
++impl corridor::bridge::Handle<NotesLink> for Handler {
+     async fn call(&self, call: Call, ctx: &Ctx) -> Result<Reply, RemoteError> { … }
+     async fn subscribe(&self, watch: Watch, sink: EventSink<Change>, ctx: &Ctx) -> Result<(), RemoteError> { … }
+     async fn bytes(&self, call: Call, out: ByteSink, ctx: &Ctx) -> Result<(), RemoteError> { … }
+@@ -176,9 +223,9 @@ typed requests, never bytes.
+ - **`EventSink::send`** waits while the connection's outgoing queue is full; **`ByteSink::write`** waits for the
+   client's credit (§5).
+ 
+-### 3.4 How the host side runs: a stdio program
++### 3.4 How the bridge runs: a stdio program
+ 
+-**The transport on the host is the SSH channel's standard input and output.** `sshd` starts the host program for the
++**The bridge's transport is the SSH channel's standard input and output.** `sshd` starts the bridge for the
+ exec channel (`<program> corridor`), and the program reads frames on stdin and writes them on stdout (moved to a private
+ descriptor, §5). It opens no port, listens on no socket, starts no daemon, and exits when stdin closes. One connection
+ is one process.
+@@ -187,11 +234,11 @@ is one process.
+ 
+ | The handler… | Fits an app whose state… | Example |
+ |---|---|---|
+-| **calls the app's library, linked into the host program** | lives in files or a database the library reads | a notes app reading its notebooks folder |
++| **calls the app's library, linked into the bridge** | lives in files or a database the library reads | a notes app reading its notebooks folder |
+ | **relays to a daemon's local socket** | lives in a server that keeps running | herdr: `herdr-host serve` relays to `herdr server`'s Unix socket (`~/.config/herdr/herdr.sock`, newline-delimited JSON), because the terminals live in that server |
+ | **runs a command and returns its output** | is reached through a CLI | a wrapper around an existing tool's `--json` output |
+ 
+-Rejected for corridor itself: the host program as a network server (a TCP port on the remote, its own authentication,
++Rejected for corridor itself: the bridge as a network server (a TCP port on the remote, its own authentication,
+ a firewall's say), and one SSH command per request (a process per call, no subscriptions, sshd's `MaxSessions`, the
+ way herdr moved away from).
+ 
+@@ -201,7 +248,7 @@ way herdr moved away from).
+ |---|---|---|---|---|
+ | An SSH server that runs exec commands with stdin and stdout | OpenSSH | OpenSSH (Remote Login) | OpenSSH | OpenSSH Server (a Windows feature) |
+ | A POSIX `sh` for the fixed start and install commands (§6.2) | yes | yes | yes | no: `cmd` or PowerShell, so a second set of commands |
+-| A build of the app's host program | musl, x86-64 and arm64 | the app's own targets, signed | possible | possible |
++| A build of the app's bridge | musl, x86-64 and arm64 | the app's own targets, signed | possible | possible |
+ | A file watcher, if the app's subscriptions use one | inotify | FSEvents | kqueue | `ReadDirectoryChangesW` |
+ 
+ So the first version supports **Linux and macOS** remotes. A Windows remote needs only the second set of start and
+@@ -226,7 +273,7 @@ ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o St
+ - `UpdateHostKeys=no` keeps `ssh` from editing the user's files. No forwarding of ports, the agent or X11 (§8).
+ - The start command goes through `sh -c`, so a login shell other than a POSIX one (fish, csh) still runs it.
+ 
+-The start command runs the host program from its install folder (§6.2), or exits 65 when it isn't there:
++The start command runs the bridge from its install folder (§6.2), or exits 65 when it isn't there:
+ 
+ ```sh
+ d=${XDG_DATA_HOME:-}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; \
+@@ -249,7 +296,7 @@ open: corridor talks to a `Transport` that opens one duplex byte stream to a com
+ implementations:
+ 
+ - `SystemSsh`, as above;
+-- `Local` (`Target::local(home)`), which runs the host program as a child process with no SSH, for tests and for the
++- `Local` (`Target::local(home)`), which runs the bridge as a child process with no SSH, for tests and for the
+   developer's own machine. It runs a command as `sshd` would, with `sh -c`, in a home of its own and with no
+   environment but `PATH`, so it needs a POSIX `sh`, as a remote does.
+ 
+@@ -290,7 +337,7 @@ implementations:
+ ### 4.3 One process, one channel
+ 
+ Everything goes over the one exec channel (§5), so there's no `ControlMaster` and no `MaxSessions` to run into. The
+-one exception is installing (§6.2), which runs `ssh` once more before the host program starts.
++one exception is installing (§6.2), which runs `ssh` once more before the bridge starts.
+ 
+ ### 4.4 Routes: plain SSH and Tailscale
+ 
+@@ -350,14 +397,14 @@ reason.
+ 
+ The same shape as herdr's, written fresh:
+ 
+-- **Preamble:** the host writes `\xFFCORRIDOR/1\n` first. The client skips up to 64 KiB before it (a login shell's
+-  motd), then fails, showing the first 200 bytes. The host moves its stdout to a private descriptor and points fd 1 at
++- **Preamble:** the bridge writes `\xFFCORRIDOR/1\n` first. The client skips up to 64 KiB before it (a login shell's
++  motd), then fails, showing the first 200 bytes. The bridge moves its stdout to a private descriptor and points fd 1 at
+   `/dev/null`, so a print in the handler can't corrupt the wire.
+ - **Frame:** `len: u32le` (everything after it) · `kind: u8` · `stream: u32le` · payload.
+ 
+   | kind | byte | | payload |
+   |---|---|---|---|
+-  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version), `app` (`name` and `version`: the protocol's `NAME` and `VERSION`), and from the host `host`: its `version`, `os`, `cpu`, `hostname`, `user` and `home` |
++  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version), `app` (`name` and `version`: the protocol's `NAME` and `VERSION`), and from the bridge `host`, the remote machine: the bridge's `version`, and the machine's `os`, `cpu`, `hostname`, `user` and `home` |
+   | `OPEN` | 2 | client | `{ "kind": "call" \| "subscribe" \| "bytes" \| "ping", "body": … }`; odd stream IDs, increasing |
+   | `MSG` | 3 | both | one serialized value (a reply, an event) |
+   | `DATA` | 4 | both | raw bytes (the `bytes` kind) |
+@@ -373,14 +420,14 @@ The same shape as herdr's, written fresh:
+   `CREDIT`, 64 open streams, a 1 MiB credit window per stream direction. Interactive streams (calls, subscriptions)
+   go before bulk ones (bytes), so a download can't hold up a call; within each, frames keep their order.
+ - **Streams:** an `OPEN` whose ID is even, not above the last, or past the 64 open is answered with `RESET`; one whose
+-  payload doesn't decode, with an `END` carrying `bad_request`. Only the host sends `MSG` and `DATA` on a stream, so
++  payload doesn't decode, with an `END` carrying `bad_request`. Only the bridge sends `MSG` and `DATA` on a stream, so
+   the client sending them, or `CREDIT` on a stream that isn't a bytes stream, resets the stream. Frames for a stream
+   that is no longer open are ignored, since they may have crossed its end. A `HELLO` other than the first, a frame
+   that breaks the rules above, or a client whose wire, `NAME` or `VERSION` differ ends the connection (exit 70).
+-  A `ping` is the client's keep-alive (§7.2): the host ends it at once with `END {}`, with no handler.
+-- **The client's side:** a host whose `HELLO` doesn't match fails the connection with `ProtocolMismatch`. A host that
+-  sends `MSG` or `DATA` a stream doesn't take, or `DATA` past its credit, has that stream reset and failed. A host
+-  that sends a second `HELLO`, opens a stream, or sends a malformed frame loses the link, and the client reconnects.
++  A `ping` is the client's keep-alive (§7.2): the bridge ends it at once with `END {}`, with no handler.
++- **The client's side:** a bridge whose `HELLO` doesn't match fails the connection with `ProtocolMismatch`. A bridge
++  that sends `MSG` or `DATA` a stream doesn't take, or `DATA` past its credit, has that stream reset and failed. A
++  bridge that sends a second `HELLO`, opens a stream, or sends a malformed frame loses the link, and the client reconnects.
+   The client opens at most 64 streams; more requests wait for a free slot.
+ - **Flow control** counts `DATA` payloads only. The receiver gives credit back once the app has read half the window;
+   a sender past its credit has its stream reset, and a `CREDIT` that would take the window past 1 MiB is the peer's
+@@ -388,11 +435,11 @@ The same shape as herdr's, written fresh:
+ - **Pipelined start:** the client writes HELLO, OPEN and the first request together.
+ - **Golden vectors** in the crate's tests fix the encoding.
+ 
+-## 6. The host program: built, installed, versioned, started
++## 6. The bridge: built, installed, versioned, started
+ 
+ ### 6.1 Built
+ 
+-The app builds its host program for each remote platform it supports, as part of its own release, and corridor finds
++The app builds its bridge for each remote platform it supports, as part of its own release, and corridor finds
+ the one for the remote's `uname -sm`:
+ 
+ | Remote | Target | Notes |
+@@ -402,7 +449,7 @@ the one for the remote's `uname -sm`:
+ | macOS | `aarch64-apple-darwin`, `x86_64-apple-darwin` (or one universal binary) | signed with the app's identity |
+ | Windows | not in the first version | (Q5) |
+ 
+-`HostProgram` says where the binaries come from:
++`Bridge` says where the binaries come from:
+ 
+ - `bundled(dir)`: in the app's own bundle, one file per target, named for it (`dir/x86_64-unknown-linux-musl`, …;
+   `universal-apple-darwin` serves both Macs). The simplest, but each binary adds a few MB to the app. A remote whose
+@@ -414,7 +461,7 @@ the one for the remote's `uname -sm`:
+   command is a path or a name on the remote's `PATH`, of letters, digits, `_`, `.`, `/` and `-`, optionally after
+   `~/`; one that isn't there (`sh`'s exit 127) is `InstallFailed`.
+ 
+-Without a `HostProgram`, a remote that lacks the host program is `InstallFailed`.
++Without a `Bridge`, a remote that lacks the bridge is `InstallFailed`.
+ 
+ ### 6.2 Installed: uploaded by the client (proposed), not downloaded by the remote
+ 
+@@ -448,8 +495,8 @@ sequenceDiagram
+   `.part` that fails is deleted, and the client fails with `InstallFailed` saying which check: the sum (66), the run
+   (67), or no tool to sum with (68).
+ - **While installing**, the state is `Installing { sent, total }`, updated every 64 KiB. Requests the app makes wait
+-  for the connection, as they do while connecting: no host program ran, so the first connection's pipelined requests
+-  were never seen, and they go again. A connection that breaks mid-install is retried after a backoff; a host program
++  for the connection, as they do while connecting: no bridge ran, so the first connection's pipelined requests
++  were never seen, and they go again. A connection that breaks mid-install is retried after a backoff; a bridge
+   still missing right after an install is `InstallFailed`.
+ - **The install folder** is `$XDG_DATA_HOME/<app>/corridor/` (default `~/.local/share/<app>/corridor/`), mode 0700,
+   files 0700. On macOS the same path, not `~/Library`: it's a CLI-style tool reached over SSH.
+@@ -466,7 +513,7 @@ sequenceDiagram
+ 
+ ### 6.4 Started, and stopped
+ 
+-The host program lives exactly as long as its channel: when stdin ends, it exits. It opens no port, starts nothing that stays,
++The bridge lives exactly as long as its channel: when stdin ends, it exits. It opens no port, starts nothing that stays,
+ and never asks for root. Exit codes: 0 when the client ends, 64 for bad usage, 65 when missing (the start command's
+ own), 70 for a protocol failure (the reason on stderr, which the client logs).
+ 
+@@ -495,11 +542,11 @@ stateDiagram-v2
+ - `Installing` carries its progress (bytes uploaded), so the app can show it.
+ - `AwaitingApproval` carries the URL to open (§4.4). It never times out on corridor's side: the server decides how
+   long it holds the login.
+-- `Connected` carries the host's HELLO (OS, CPU, user, host name, versions).
++- `Connected` carries the bridge's HELLO (OS, CPU, user, host name, versions).
+ - `Reconnecting` carries the attempt number and when the next one is. Backoff is 1 s, doubling to 60 s, with jitter:
+   each wait is a random point in the upper half of its step. The count starts over once a connection gets as far as
+-  the host's HELLO. A network change the OS reports retries at once, as the app's `retry()` does.
+-- A host program that ends before its HELLO is a network error, and is retried, unless its exit says otherwise (65,
++  the bridge's HELLO. A network change the OS reports retries at once, as the app's `retry()` does.
++- A bridge that ends before its HELLO is a network error, and is retried, unless its exit says otherwise (65,
+   missing).
+ - **`Failed` never retries on its own.** Each of its reasons needs the user (confirm a key, fix a key, install a
+   build).
+@@ -512,7 +559,7 @@ stateDiagram-v2
+ - **Subscriptions** are opened again by corridor after the reconnect. Each stream then yields `Resubscribed`, so the
+   app knows it missed events and reloads what it shows.
+ - **Detecting a drop:** `ServerAliveInterval` covers the TCP side. A `ping` stream (§5), opened once nothing has come
+-  from the host for 30 s, covers a host program that hangs: if nothing comes in the 30 s after it, the link is lost.
++  from the bridge for 30 s, covers a bridge that hangs: if nothing comes in the 30 s after it, the link is lost.
+ 
+ ## 8. Security
+ 
+@@ -528,8 +575,8 @@ further. Its answers are data.
+ | The approval URL is only handed over | `https:` only; corridor never fetches it, and the app opens it on the user's click |
+ | No command built from untrusted strings | the install and start commands are fixed; only a version and a name that match a strict pattern go in (§6.2) |
+ | What's installed is what was released | checksums checked before upload and again on the remote; `--version` run before the rename; a `.part` file until then (§6.2) |
+-| The host program can do only what its handler does | corridor adds no generic exec, file or network service on the host |
+-| The host program runs as the SSH user, opens no port, stays only as long as its channel | §6.4 |
++| The bridge can do only what its handler does | corridor adds no generic exec, file or network service on the remote |
++| The bridge runs as the SSH user, opens no port, stays only as long as its channel | §6.4 |
+ | The client treats every frame as untrusted | typed decoding, the size and stream limits (§5), errors from a closed set |
+ | No port forwarding through corridor | if an app ever needs one, it's SSH's own `-L`, so the server's `AllowTcpForwarding` still decides |
+ 
+@@ -550,8 +597,8 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
+ 
+ - **The wire:** golden vectors, frame limits, flow control (a sender that exceeds its credit is reset), interactive
+   before bulk, the preamble behind 64 KiB of noise and past it. All in memory, over duplex pipes.
+-- **Host and client together** over the `Local` transport (no SSH), with a test protocol: calls, subscriptions,
+-  bytes, a handler error, a host that exits mid-stream (`LinkLost`, then `Resubscribed`), a version mismatch. The
++- **Bridge and client together** over the `Local` transport (no SSH), with a test protocol: calls, subscriptions,
++  bytes, a handler error, a bridge that exits mid-stream (`LinkLost`, then `Resubscribed`), a version mismatch. The
+   scenario suite (`tests/scenarios.rs`) writes these once against the public API, with the limits and the connection
+   states, and runs each over every transport's fixture: `Local`, and `SystemSsh` in the SSH test job.
+ - **Installing**, over `Local` with a temporary home: missing, uploaded, checked, a wrong checksum refused, a cut
+@@ -586,13 +633,13 @@ Tracked in this repository's task list (atm, `.agentic-task-manager/`), as `COR-
+ 
+ 1. **The repository:** Cargo project, license, README, CI on three platforms, `cargo deny`.
+ 2. **The wire:** framing, HELLO, streams, flow control, limits, golden vectors; the `Local` transport.
+-3. **The host half:** `run`, the `Handle` trait, preamble and stdout handling, exit codes, pruning versions.
++3. **The bridge half:** `run`, the `Handle` trait, preamble and stdout handling, exit codes, pruning versions.
+ 4. **The client half:** `Client`, calls, subscriptions, bytes, the connection states, reconnecting, `Resubscribed`.
+ 5. **`SystemSsh` and the `Route` trait, with `OpenSsh`:** the `ssh` command, `BatchMode`, keep-alives, error
+    mapping (auth, unknown and changed keys), the known-hosts file and fingerprint flow.
+ 6. **The `Tailscale` route** (§4.4): finding the CLI, the machine list, the tailnet's host keys, the userspace
+    `ProxyCommand`, the approval banner and `AwaitingApproval`; the fake-CLI tests, and the check by hand on a real
+    tailnet.
+-7. **Installing:** platform detection, upload, checksums, `.part` and rename, `HostProgram` sources.
++7. **Installing:** platform detection, upload, checksums, `.part` and rename, `Bridge` sources.
+ 8. **The SSH test job:** the container and the real-SSH tests in Linux CI. CI work, so its own task.
+ 9. **The README's security section** (§8) with the test behind each rule, and 0.1.0 published.
+diff --git a/docs/guides/rust.md b/docs/guides/rust.md
+index 75e525b..35deb6b 100644
+--- a/docs/guides/rust.md
++++ b/docs/guides/rust.md
+@@ -20,7 +20,7 @@ Written in American English, names, messages and comments alike: `canceled`, `be
+ 
+ - **One library crate**, `corridor`, until a split earns its keep (a second crate only for something an app may
+   want without the rest, such as the wire alone).
+-- **The public API is the design's §3:** `Protocol`, `Client`, `Target`, `HostProgram`, `host::run`, `host::Handle`,
++- **The public API is the design's §3:** `Protocol`, `Client`, `Target`, `Bridge`, `bridge::run`, `bridge::Handle`,
+   `Ctx`, `EventSink`, `ByteSink`, `RemoteError`, the connection states and the error set. Anything else is
+   `pub(crate)`. A change to the public API updates the design in the same commit.
+ - **Module files:** `foo.rs` next to a `foo/` directory, never `foo/mod.rs`.
+@@ -56,7 +56,7 @@ Written in American English, names, messages and comments alike: `canceled`, `be
+ ## Documentation
+ 
+ - Every public item gets a `///` doc comment: what it does, and its arguments where not obvious.
+-- Public functions that can fail have an `# Errors` section; the key APIs (`Client`, `host::run`) have a runnable
++- Public functions that can fail have an `# Errors` section; the key APIs (`Client`, `bridge::run`) have a runnable
+   `# Examples` doctest, over the `Local` transport.
+ - `lib.rs` starts with a `//!` summary pointing to the design.
+ - No other comments unless the code can't say it: a non-obvious reason, an invariant or a link to the design.
+diff --git a/src/host.rs b/src/bridge.rs
+similarity index 90%
+rename from src/host.rs
+rename to src/bridge.rs
+index 4ebd7d3..f6d2901 100644
+--- a/src/host.rs
++++ b/src/bridge.rs
+@@ -1,6 +1,6 @@
+-//! The host half: what an app's host program is built from (the design's §3.3 and §3.4).
++//! The bridge half: what an app's bridge is built from (the design's §3.3 and §3.4).
+ //!
+-//! A host program is a stdio program, never a server: `sshd` starts it for the connection, it reads frames on its
++//! A bridge is a stdio program, never a server: `sshd` starts it for the connection, it reads frames on its
+ //! standard input and writes them on a private copy of its standard output, and it exits when its input ends. The
+ //! app writes its `main` around [`run`] and answers requests with a [`Handle`].
+ 
+@@ -67,7 +67,7 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
+     }
+ }
+ 
+-/// The host program's main loop. Call it from `main` and return what it returns.
++/// The bridge's main loop. Call it from `main` and return what it returns.
+ ///
+ /// - `<program> corridor` serves one connection on standard input and output, and returns when the input ends. It
+ ///   first points standard output at `/dev/null`, keeping a private copy for the wire, so a print in a handler can't
+@@ -80,7 +80,7 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
+ ///
+ /// # Examples
+ ///
+-/// The host program of an imaginary notes app. (This example then runs itself as its host program, through a
++/// The bridge of an imaginary notes app. (This example then runs itself as its bridge, through a
+ /// [`Client`](crate::Client) over [`Target::local`](crate::Target::local), to check its answer.)
+ ///
+ /// ```rust,standalone_crate,ignore-windows
+@@ -98,7 +98,7 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
+ /// # #[derive(Serialize, Deserialize)]
+ /// # pub enum Call { Notebooks }
+ /// use corridor::RemoteError;
+-/// use corridor::host::{Ctx, Handle};
++/// use corridor::bridge::{Ctx, Handle};
+ ///
+ /// struct Handler;
+ ///
+@@ -125,7 +125,7 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
+ /// #       std::fs::remove_dir_all(&home).unwrap();
+ /// #       return std::process::ExitCode::SUCCESS;
+ /// #   }
+-///     corridor::host::run::<NotesLink, _>(Handler)
++///     corridor::bridge::run::<NotesLink, _>(Handler)
+ /// }
+ /// ```
+ pub fn run<P: Protocol, H: Handle<P>>(handler: H) -> ExitCode {
+diff --git a/src/host/process.rs b/src/bridge/process.rs
+similarity index 97%
+rename from src/host/process.rs
+rename to src/bridge/process.rs
+index c73af66..18aa10e 100644
+--- a/src/host/process.rs
++++ b/src/bridge/process.rs
+@@ -1,4 +1,4 @@
+-//! The host program as a process: its arguments, its standard output kept for the wire, what it says about its
++//! The bridge as a process: its arguments, its standard output kept for the wire, what it says about its
+ //! machine, and its exit codes (the design's §6.4).
+ 
+ use std::env;
+diff --git a/src/host/process/tests.rs b/src/bridge/process/tests.rs
+similarity index 92%
+rename from src/host/process/tests.rs
+rename to src/bridge/process/tests.rs
+index c72cf83..2685805 100644
+--- a/src/host/process/tests.rs
++++ b/src/bridge/process/tests.rs
+@@ -2,8 +2,8 @@ use std::ffi::OsString;
+ 
+ use super::*;
+ use crate::RemoteError;
+-use crate::host::Ctx;
+-use crate::host::testing::{CallsOnly, Handler, Notes};
++use crate::bridge::Ctx;
++use crate::bridge::testing::{CallsOnly, Handler, Notes};
+ 
+ fn args(list: &[&str]) -> Vec<OsString> {
+     list.iter().map(OsString::from).collect()
+@@ -86,11 +86,11 @@ fn the_hello_describes_this_machine() {
+     assert_ne!(host.hostname, "");
+ }
+ 
+-/// The host program the process tests start: this test binary, run again with only this test, as `<program>
++/// The bridge the process tests start: this test binary, run again with only this test, as `<program>
+ /// corridor` would run. It does nothing unless a process test started it.
+ #[test]
+-#[ignore = "the host program the process tests start"]
+-fn host_program() {
++#[ignore = "the bridge the process tests start"]
++fn bridge() {
+     let Ok(mode) = env::var("CORRIDOR_TEST_HOST") else {
+         return;
+     };
+@@ -111,14 +111,14 @@ mod over_local {
+     use crate::wire::messages::{Hello, from_payload};
+     use crate::wire::streams::StreamId;
+ 
+-    /// Starts this test binary as the host program, with `mode` as its argument. libtest prints a line or two first,
++    /// Starts this test binary as the bridge, with `mode` as its argument. libtest prints a line or two first,
+     /// as a login shell's motd would.
+     async fn start(mode: &str) -> Channel {
+         let exe = env::current_exe().unwrap();
+         let exe = exe.to_str().unwrap();
+         assert!(!exe.contains('\''), "the test binary's path has a quote");
+         let command = format!(
+-            "CORRIDOR_TEST_HOST='{mode}' exec '{exe}' host::process::tests::host_program --exact --ignored --nocapture --test-threads=1"
++            "CORRIDOR_TEST_HOST='{mode}' exec '{exe}' bridge::process::tests::bridge --exact --ignored --nocapture --test-threads=1"
+         );
+         Local::new(env::temp_dir()).open(&command).await.unwrap()
+     }
+diff --git a/src/host/prune.rs b/src/bridge/prune.rs
+similarity index 100%
+rename from src/host/prune.rs
+rename to src/bridge/prune.rs
+diff --git a/src/host/serve.rs b/src/bridge/serve.rs
+similarity index 99%
+rename from src/host/serve.rs
+rename to src/bridge/serve.rs
+index 2ea2c87..0c946c0 100644
+--- a/src/host/serve.rs
++++ b/src/bridge/serve.rs
+@@ -41,7 +41,7 @@ pub(crate) enum Failure {
+     #[error("the client's HELLO didn't decode: {0}")]
+     BadHello(serde_json::Error),
+     #[error(
+-        "the client speaks wire {wire} with {name} {version}; this host program speaks wire {WIRE_VERSION} with {ours}"
++        "the client speaks wire {wire} with {name} {version}; this bridge speaks wire {WIRE_VERSION} with {ours}"
+     )]
+     Mismatch {
+         wire: u32,
+@@ -224,7 +224,7 @@ impl<P: Protocol, H: Handle<P>> Streams<P, H> {
+                 if self.running.contains_key(&id) {
+                     self.reset(
+                         id,
+-                        "the client sent on a stream that only the host sends on",
++                        "the client sent on a stream that only the bridge sends on",
+                     )
+                     .await;
+                 }
+diff --git a/src/host/serve/tests.rs b/src/bridge/serve/tests.rs
+similarity index 98%
+rename from src/host/serve/tests.rs
+rename to src/bridge/serve/tests.rs
+index d34a149..8e2c046 100644
+--- a/src/host/serve/tests.rs
++++ b/src/bridge/serve/tests.rs
+@@ -6,7 +6,7 @@ use tokio::io::{AsyncWriteExt, DuplexStream, duplex};
+ use tokio::task::JoinHandle;
+ 
+ use super::*;
+-use crate::host::testing::{CallsOnly, Handler, Notes};
++use crate::bridge::testing::{CallsOnly, Handler, Notes};
+ use crate::names::{AppName, Version};
+ use crate::wire::flow::WINDOW;
+ use crate::wire::streams::MAX_OPEN;
+@@ -58,7 +58,7 @@ impl Client {
+         }
+     }
+ 
+-    /// Starts, reads the host's greeting and sends the client's HELLO.
++    /// Starts, reads the bridge's greeting and sends the client's HELLO.
+     async fn connect<H: Handle<Notes>>(handler: H) -> Self {
+         let mut client = Self::start(handler);
+         client.greeting().await;
+@@ -107,7 +107,7 @@ impl Client {
+         )
+     }
+ 
+-    /// Ends the input and waits for the host to finish serving.
++    /// Ends the input and waits for the bridge to finish serving.
+     async fn close(mut self) -> Result<(), Failure> {
+         self.writer.take().unwrap().close().await.unwrap();
+         self.served.await.unwrap()
+diff --git a/src/host/sinks.rs b/src/bridge/sinks.rs
+similarity index 100%
+rename from src/host/sinks.rs
+rename to src/bridge/sinks.rs
+diff --git a/src/host/testing.rs b/src/bridge/testing.rs
+similarity index 95%
+rename from src/host/testing.rs
+rename to src/bridge/testing.rs
+index da664f5..b018c19 100644
+--- a/src/host/testing.rs
++++ b/src/bridge/testing.rs
+@@ -1,4 +1,4 @@
+-//! A test protocol and its handler, for the host half's tests.
++//! A test protocol and its handler, for the bridge half's tests.
+ 
+ use std::io::Write;
+ use std::sync::Arc;
+@@ -30,7 +30,7 @@ pub(crate) enum Call {
+     Print,
+     Hang,
+     Bytes(usize),
+-    /// Ends the host program's process, as a crash would. Only for a host program in a process of its own.
++    /// Ends the bridge's process, as a crash would. Only for a bridge in a process of its own.
+     Exit,
+ }
+ 
+diff --git a/src/client.rs b/src/client.rs
+index c23990c..a7d1239 100644
+--- a/src/client.rs
++++ b/src/client.rs
+@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, oneshot, watch};
+ 
+ pub(crate) use backoff::random;
+ pub use error::Error;
+-pub use install::HostProgram;
++pub use install::Bridge;
+ pub use state::{HostInfo, State};
+ pub use target::Target;
+ 
+@@ -50,7 +50,7 @@ use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
+ ///
+ /// # Examples
+ ///
+-/// A program that is both halves: started with `corridor`, it is the host program; otherwise the client, over
++/// A program that is both halves: started with `corridor`, it is the bridge; otherwise the client, over
+ /// [`Target::local`].
+ ///
+ /// ```rust,standalone_crate,ignore-windows
+@@ -68,8 +68,8 @@ use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
+ /// # #[derive(Serialize, Deserialize)]
+ /// # pub enum Call { Notebooks }
+ /// # struct Handler;
+-/// # impl corridor::host::Handle<NotesLink> for Handler {
+-/// #     async fn call(&self, _: Call, _: &corridor::host::Ctx) -> Result<Vec<String>, corridor::RemoteError> {
++/// # impl corridor::bridge::Handle<NotesLink> for Handler {
++/// #     async fn call(&self, _: Call, _: &corridor::bridge::Ctx) -> Result<Vec<String>, corridor::RemoteError> {
+ /// #         Ok(vec!["work".into(), "home".into()])
+ /// #     }
+ /// # }
+@@ -77,7 +77,7 @@ use crate::wire::messages::{App, Open, StreamKind, from_payload, to_payload};
+ ///
+ /// fn main() -> std::process::ExitCode {
+ ///     if std::env::args().nth(1).as_deref() == Some("corridor") {
+-///         return corridor::host::run::<NotesLink, _>(Handler);
++///         return corridor::bridge::run::<NotesLink, _>(Handler);
+ ///     }
+ ///     // The remote's home, with this program installed where the client looks for it.
+ /// #   let home = std::env::temp_dir().join(format!("notes-example-{}", std::process::id()));
+@@ -130,7 +130,7 @@ impl<P: Protocol> Client<P> {
+     pub fn builder(target: Target) -> Builder<P> {
+         Builder {
+             target,
+-            host_program: None,
++            bridge: None,
+             known_hosts: None,
+             timing: Timing::default(),
+             #[cfg(test)]
+@@ -170,7 +170,7 @@ impl<P: Protocol> Client<P> {
+         }
+     }
+ 
+-    /// Opens a subscription: its events, until the host ends it. After a reconnect corridor opens it again, and it
++    /// Opens a subscription: its events, until the bridge ends it. After a reconnect corridor opens it again, and it
+     /// yields [`Update::Resubscribed`] first, since events may have been missed. Dropping it ends it.
+     ///
+     /// # Errors
+@@ -185,7 +185,7 @@ impl<P: Protocol> Client<P> {
+         })
+     }
+ 
+-    /// Opens a bytes stream: the host's raw data for `call`, read with flow control, so the host sends only as fast
++    /// Opens a bytes stream: the bridge's raw data for `call`, read with flow control, so the bridge sends only as fast
+     /// as the app reads. Dropping it ends it.
+     ///
+     /// # Errors
+@@ -232,7 +232,7 @@ impl<P: Protocol> Client<P> {
+             .unwrap_or_else(|_| Err(crate::transport::no_key_waiting()))
+     }
+ 
+-    /// Ends the connection: the host program's input closes and it exits. Requests in flight, and any made after,
++    /// Ends the connection: the bridge's input closes and it exits. Requests in flight, and any made after,
+     /// fail with [`Error::Canceled`].
+     pub async fn close(&self) {
+         let (reply, closed) = oneshot::channel();
+@@ -273,7 +273,7 @@ impl<P: Protocol> Client<P> {
+ #[derive(Debug)]
+ pub struct Builder<P> {
+     target: Target,
+-    host_program: Option<HostProgram>,
++    bridge: Option<Bridge>,
+     known_hosts: Option<PathBuf>,
+     timing: Timing,
+     /// The `ssh` and `ssh-keygen` to run, in place of those on `PATH`.
+@@ -292,11 +292,11 @@ impl<P: Protocol> Builder<P> {
+         self
+     }
+ 
+-    /// Where the host program comes from when the remote doesn't have this release ([`HostProgram`]). Without one, a
++    /// Where the bridge comes from when the remote doesn't have this release ([`Bridge`]). Without one, a
+     /// remote that doesn't have it is [`Error::InstallFailed`].
+     #[must_use]
+-    pub fn host_program(mut self, program: HostProgram) -> Self {
+-        self.host_program = Some(program);
++    pub fn bridge(mut self, program: Bridge) -> Self {
++        self.bridge = Some(program);
+         self
+     }
+ 
+@@ -307,7 +307,7 @@ impl<P: Protocol> Builder<P> {
+     /// [`Error::ProtocolMismatch`] when the protocol's `NAME` or `RELEASE` don't match `^[a-z0-9][a-z0-9.-]{0,63}$`;
+     /// [`Error::AuthFailed`] for an ssh destination that is empty, starts with `-` or has spaces or control
+     /// characters, or when there is no home folder for the known-hosts file and none was given;
+-    /// [`Error::InstallFailed`] for an [`existing`](HostProgram::existing) command that can't be started as it is.
++    /// [`Error::InstallFailed`] for an [`existing`](Bridge::existing) command that can't be started as it is.
+     ///
+     /// # Panics
+     ///
+@@ -355,21 +355,21 @@ impl<P: Protocol> Builder<P> {
+             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
+         let release = Version::new(P::RELEASE)
+             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
+-        let start = match self.host_program.map(|program| program.0) {
++        let start = match self.bridge.map(|program| program.0) {
+             Some(Source::Existing(program)) => {
+                 install::check_existing(&program)?;
+                 Start {
+                     command: start::existing(&program),
+                     missing: start::NOT_FOUND,
+                     builds: None,
+-                    absent: format!("the host program {program} isn't on the remote"),
++                    absent: format!("the bridge {program} isn't on the remote"),
+                     release,
+                 }
+             }
+             builds => Start {
+                 command: start::command(&name, &release),
+                 missing: start::MISSING,
+-                absent: "the host program isn't installed on the remote, and the client has no \
++                absent: "the bridge isn't installed on the remote, and the client has no \
+                          builds to install"
+                     .into(),
+                 builds: match builds {
+@@ -486,7 +486,7 @@ impl<E: DeserializeOwned> Subscription<E> {
+     }
+ }
+ 
+-/// A bytes stream's data, from [`Client::bytes`]. Reading gives the host credit to send more. A failure reads as an
++/// A bytes stream's data, from [`Client::bytes`]. Reading gives the bridge credit to send more. A failure reads as an
+ /// [`io::Error`] whose inner error is the [`Error`].
+ #[derive(Debug)]
+ pub struct ByteStream {
+diff --git a/src/client/error.rs b/src/client/error.rs
+index 05e53a9..a0360b9 100644
+--- a/src/client/error.rs
++++ b/src/client/error.rs
+@@ -29,16 +29,16 @@ pub enum Error {
+     /// The `tailscale` CLI isn't there, or its daemon isn't running.
+     #[error("Tailscale isn't available")]
+     TailscaleUnavailable,
+-    /// There's no host program for the remote's platform.
+-    #[error("no host program for {os} {arch}")]
++    /// There's no bridge for the remote's platform.
++    #[error("no bridge for {os} {arch}")]
+     UnsupportedPlatform {
+         /// The remote's operating system, as `uname -s` says it.
+         os: String,
+         /// The remote's CPU, as `uname -m` says it.
+         arch: String,
+     },
+-    /// The host program couldn't be installed.
+-    #[error("the host program couldn't be installed: {reason}")]
++    /// The bridge couldn't be installed.
++    #[error("the bridge couldn't be installed: {reason}")]
+     InstallFailed {
+         /// Why.
+         reason: String,
+diff --git a/src/client/install.rs b/src/client/install.rs
+index 4684c79..d51e927 100644
+--- a/src/client/install.rs
++++ b/src/client/install.rs
+@@ -1,4 +1,4 @@
+-//! Installing the host program (the design's §6.1 and §6.2): on the start command's exit 65, the client finds the
++//! Installing the bridge (the design's §6.1 and §6.2): on the start command's exit 65, the client finds the
+ //! remote's platform with `uname -sm`, picks the app's build for it, and uploads it with fixed commands: to a `.part`
+ //! file, checked against its SHA-256 on the remote, run once with `--version`, then renamed into place.
+ 
+@@ -24,9 +24,9 @@ const BAD_SUM: i32 = 66;
+ const DOESNT_RUN: i32 = 67;
+ const NO_SHA256: i32 = 68;
+ 
+-/// Where the host program comes from (the design's §6.1).
++/// Where the bridge comes from (the design's §6.1).
+ #[derive(Debug, Clone, PartialEq, Eq)]
+-pub struct HostProgram(pub(super) Source);
++pub struct Bridge(pub(super) Source);
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub(super) enum Source {
+@@ -34,7 +34,7 @@ pub(super) enum Source {
+     Existing(String),
+ }
+ 
+-impl HostProgram {
++impl Bridge {
+     /// The app's builds, in its own bundle: one file per remote platform in `dir`, named for its Rust target:
+     /// `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, or
+     /// `universal-apple-darwin` for both Macs. A remote without its build is [`Error::UnsupportedPlatform`].
+@@ -42,7 +42,7 @@ impl HostProgram {
+         Self(Source::Bundled(dir.into()))
+     }
+ 
+-    /// A host program already on the remote (from a package manager, say), started as `<command> corridor`. Nothing
++    /// A bridge already on the remote (from a package manager, say), started as `<command> corridor`. Nothing
+     /// is installed; its HELLO says whether it speaks the client's protocol. `command` is a path or a program on the
+     /// remote's `PATH`: letters, digits, `_`, `.`, `/` and `-`, optionally after `~/`.
+     pub fn existing(command: impl Into<String>) -> Self {
+@@ -56,7 +56,7 @@ pub(super) fn check_existing(command: &str) -> Result<(), Error> {
+     let fits = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-');
+     if path.is_empty() || path.starts_with('-') || !path.chars().all(fits) {
+         return Err(Error::InstallFailed {
+-            reason: format!("{command:?} can't be started as an existing host program"),
++            reason: format!("{command:?} can't be started as an existing bridge"),
+         });
+     }
+     Ok(())
+@@ -122,7 +122,7 @@ async fn try_install<T: Transport>(
+     })?;
+     let sum = hex(&Sha256::digest(&program));
+     let total = program.len() as u64;
+-    tracing::info!(build = %build.display(), total, "installing the host program");
++    tracing::info!(build = %build.display(), total, "installing the bridge");
+     state.send_replace(State::Installing { sent: 0, total });
+     let upload = run(
+         transport,
+@@ -142,9 +142,9 @@ async fn try_install<T: Transport>(
+     let check = run(transport, &check_command(name, release, &sum), &[], |_| {}).await?;
+     match check.code {
+         Some(0) => Ok(()),
+-        Some(BAD_SUM) => Err(failed("the uploaded host program's checksum didn't match")),
++        Some(BAD_SUM) => Err(failed("the uploaded bridge's checksum didn't match")),
+         Some(DOESNT_RUN) => Err(failed(format!(
+-            "the uploaded host program didn't run on the remote as release {release} (a build for another platform?)"
++            "the uploaded bridge didn't run on the remote as release {release} (a build for another platform?)"
+         ))),
+         Some(NO_SHA256) => Err(failed("the remote has neither sha256sum nor shasum")),
+         _ => Err(failed(format!(
+diff --git a/src/client/start.rs b/src/client/start.rs
+index ae13312..33d4915 100644
+--- a/src/client/start.rs
++++ b/src/client/start.rs
+@@ -1,13 +1,13 @@
+-//! The fixed command that starts the host program on the remote (the design's §4 and §6.2). Only the app's name and
++//! The fixed command that starts the bridge on the remote (the design's §4 and §6.2). Only the app's name and
+ //! its release go into it, both checked against the name pattern.
+ 
+ use crate::names::{AppName, Version};
+ 
+-/// The start command's exit code when the host program isn't installed.
++/// The start command's exit code when the bridge isn't installed.
+ pub(crate) const MISSING: i32 = 65;
+ 
+ /// Runs `<install folder>/<name>-<release> corridor`, or exits [`MISSING`]. The install folder is
+-/// `$XDG_DATA_HOME/<name>/corridor` when that is an absolute path, as the host program's pruning reads it, and
++/// `$XDG_DATA_HOME/<name>/corridor` when that is an absolute path, as the bridge's pruning reads it, and
+ /// `$HOME/.local/share/<name>/corridor` otherwise.
+ pub(crate) fn command(name: &AppName, release: &Version) -> String {
+     format!(
+@@ -26,7 +26,7 @@ pub(crate) fn folder(name: &AppName) -> String {
+ /// What a command that is missing exits with in `sh`.
+ pub(crate) const NOT_FOUND: i32 = 127;
+ 
+-/// Starts an existing host program, checked with `install::check_existing`, as `<program> corridor`: exits
++/// Starts an existing bridge, checked with `install::check_existing`, as `<program> corridor`: exits
+ /// [`NOT_FOUND`] when it isn't there.
+ pub(crate) fn existing(program: &str) -> String {
+     format!("exec {program} corridor")
+@@ -78,7 +78,7 @@ mod tests {
+             (output, channel.exit.await.unwrap())
+         }
+ 
+-        /// Puts a host program at `folder/notes-1.4.0` that prints its argument and where it is.
++        /// Puts a bridge at `folder/notes-1.4.0` that prints its argument and where it is.
+         fn install(folder: &Path) {
+             fs::create_dir_all(folder).unwrap();
+             let program = folder.join("notes-1.4.0");
+@@ -87,7 +87,7 @@ mod tests {
+         }
+ 
+         #[tokio::test]
+-        async fn a_missing_host_program_exits_65() {
++        async fn a_missing_bridge_exits_65() {
+             let home = TempDir::new("start");
+             assert_eq!(
+                 start(home.path(), None).await,
+@@ -96,7 +96,7 @@ mod tests {
+         }
+ 
+         #[tokio::test]
+-        async fn a_host_program_that_isnt_executable_counts_as_missing() {
++        async fn a_bridge_that_isnt_executable_counts_as_missing() {
+             let home = TempDir::new("start");
+             let folder = home.path().join(".local/share/notes/corridor");
+             install(&folder);
+@@ -109,7 +109,7 @@ mod tests {
+         }
+ 
+         #[tokio::test]
+-        async fn the_host_program_in_the_home_folder_is_run_with_corridor() {
++        async fn the_bridge_in_the_home_folder_is_run_with_corridor() {
+             let home = TempDir::new("start");
+             let folder = home.path().join(".local/share/notes/corridor");
+             install(&folder);
+diff --git a/src/client/state.rs b/src/client/state.rs
+index 55a6d75..dc23227 100644
+--- a/src/client/state.rs
++++ b/src/client/state.rs
+@@ -8,13 +8,13 @@ use crate::wire::messages::Host;
+ /// Where the connection stands.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub enum State {
+-    /// Starting the host program, and waiting for its HELLO.
++    /// Starting the bridge, and waiting for its HELLO.
+     Connecting,
+-    /// Uploading the host program: `sent` of `total` bytes.
++    /// Uploading the bridge: `sent` of `total` bytes.
+     Installing {
+         /// Bytes uploaded so far.
+         sent: u64,
+-        /// The host program's size.
++        /// The bridge's size.
+         total: u64,
+     },
+     /// Waiting for the user to approve the login at `url` (Tailscale's check mode). It never times out on corridor's
+@@ -23,7 +23,7 @@ pub enum State {
+         /// The `https:` URL to open for the user.
+         url: String,
+     },
+-    /// Connected to the host program on the machine described.
++    /// Connected to the bridge on the machine described.
+     Connected(HostInfo),
+     /// The link was lost; the next attempt starts at `at`, unless [`retry`](super::Client::retry) starts it sooner.
+     Reconnecting {
+@@ -39,11 +39,11 @@ pub enum State {
+     Failed(Error),
+ }
+ 
+-/// The machine the host program runs on, from its HELLO. Data from the remote, to show.
++/// The machine the bridge runs on, from its HELLO. Data from the remote, to show.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ #[non_exhaustive]
+ pub struct HostInfo {
+-    /// The host program's release.
++    /// The bridge's release.
+     pub release: String,
+     /// Its operating system, as Rust names it (`linux`, `macos`).
+     pub os: String,
+diff --git a/src/client/supervisor.rs b/src/client/supervisor.rs
+index 1db8fb3..d6fe47b 100644
+--- a/src/client/supervisor.rs
++++ b/src/client/supervisor.rs
+@@ -51,7 +51,7 @@ pub(crate) struct Request {
+ pub(crate) enum Incoming {
+     Msg(Vec<u8>),
+     Data(Vec<u8>),
+-    /// The host ended the stream without an error.
++    /// The bridge ended the stream without an error.
+     End,
+     /// The subscription was opened again after a reconnect: events may have been missed.
+     Resubscribed,
+@@ -66,7 +66,7 @@ pub(crate) struct Timing {
+     pub(crate) max_backoff: Duration,
+     /// Silence after which a ping goes out, and then after which the link counts as lost.
+     pub(crate) ping_after: Duration,
+-    /// How long a host program that has closed its output gets to exit.
++    /// How long a bridge that has closed its output gets to exit.
+     pub(crate) exit_wait: Duration,
+ }
+ 
+@@ -101,25 +101,25 @@ impl Wanted {
+ #[derive(Debug)]
+ enum Outcome {
+     Lost,
+-    /// The start command said the host program isn't there.
++    /// The start command said the bridge isn't there.
+     Missing,
+     Offline,
+     Failed(Error),
+     Closed(Option<oneshot::Sender<()>>),
+ }
+ 
+-/// How the host program is started, and installed when it isn't there.
++/// How the bridge is started, and installed when it isn't there.
+ #[derive(Debug)]
+ pub(crate) struct Start {
+     /// The start command.
+     pub(crate) command: String,
+-    /// Its exit code when the host program isn't there.
++    /// Its exit code when the bridge isn't there.
+     pub(crate) missing: i32,
+     /// The app's builds to install from, if it has any.
+     pub(crate) builds: Option<PathBuf>,
+     /// The client's release, which the install names and checks.
+     pub(crate) release: Version,
+-    /// Why the client fails when the host program isn't there and it has no builds to install.
++    /// Why the client fails when the bridge isn't there and it has no builds to install.
+     pub(crate) absent: String,
+ }
+ 
+@@ -171,7 +171,7 @@ impl<T: Transport> Supervisor<T> {
+ 
+     pub(crate) async fn run(mut self) {
+         let mut attempt = 0_u32;
+-        // Whether the host program was installed since the last connection that reached the HELLO.
++        // Whether the bridge was installed since the last connection that reached the HELLO.
+         let mut installed = false;
+         let reply = loop {
+             self.state.send_replace(State::Connecting);
+@@ -223,7 +223,7 @@ impl<T: Transport> Supervisor<T> {
+         }
+     }
+ 
+-    /// Installs the host program from the app's builds, as [`State::Installing`], once between connections that
++    /// Installs the bridge from the app's builds, as [`State::Installing`], once between connections that
+     /// reach the HELLO. Streams the app opens meanwhile wait for the connection.
+     async fn install(&mut self, installed: &mut bool) -> Installing {
+         let Some(builds) = &self.start.builds else {
+@@ -233,7 +233,7 @@ impl<T: Transport> Supervisor<T> {
+         };
+         if *installed {
+             return Installing::Failed(Error::InstallFailed {
+-                reason: "the host program is still missing after it was installed".into(),
++                reason: "the bridge is still missing after it was installed".into(),
+             });
+         }
+         let work = install::install(
+diff --git a/src/client/supervisor/link.rs b/src/client/supervisor/link.rs
+index b872802..490a1aa 100644
+--- a/src/client/supervisor/link.rs
++++ b/src/client/supervisor/link.rs
+@@ -1,4 +1,4 @@
+-//! One connection: the pipelined start, the host's HELLO, the app's streams on it, the keep-alive ping, and how it
++//! One connection: the pipelined start, the bridge's HELLO, the app's streams on it, the keep-alive ping, and how it
+ //! ended. A reader task and a writer task move the frames; this loop decides.
+ 
+ use std::collections::HashMap;
+@@ -20,11 +20,11 @@ use crate::wire::messages::{
+ };
+ use crate::wire::streams::{Opener, StreamError, StreamId};
+ 
+-/// Frames read ahead of the loop; beyond them, the reader waits and the host's writes with it.
++/// Frames read ahead of the loop; beyond them, the reader waits and the bridge's writes with it.
+ const INBOUND: usize = 64;
+ /// Frames written in one flush.
+ const BATCH: usize = 32;
+-/// How much of the host program's standard error is kept, to log when the connection ends.
++/// How much of the bridge's standard error is kept, to log when the connection ends.
+ const STDERR_TAIL: usize = 4096;
+ 
+ /// What the reader task tells the loop.
+@@ -65,7 +65,7 @@ struct Link {
+     opener: Opener,
+     live: HashMap<StreamId, Live>,
+     by_ticket: HashMap<Ticket, StreamId>,
+-    /// Whether the host's HELLO has come.
++    /// Whether the bridge's HELLO has come.
+     hello: bool,
+     /// When a frame last came.
+     heard: Instant,
+@@ -79,7 +79,7 @@ impl Link {
+     fn send(&mut self, frame: Frame) {
+         if self.out.send(frame).is_err() {
+             self.broken
+-                .get_or_insert_with(|| "writing to the host program failed".into());
++                .get_or_insert_with(|| "writing to the bridge failed".into());
+         }
+     }
+ 
+@@ -136,7 +136,7 @@ impl Link {
+ 
+     fn on_deadline(&mut self) -> Option<Stop> {
+         if self.ping.is_some() {
+-            return Some(Stop::Lost("the host program stopped answering".into()));
++            return Some(Stop::Lost("the bridge stopped answering".into()));
+         }
+         let payload = to_payload(&Open {
+             kind: StreamKind::Ping,
+@@ -154,12 +154,12 @@ impl Link {
+ }
+ 
+ impl<T: Transport> Supervisor<T> {
+-    /// Runs one connection, to its end; and whether it got as far as the host's HELLO.
++    /// Runs one connection, to its end; and whether it got as far as the bridge's HELLO.
+     pub(super) async fn connection(&mut self) -> (Outcome, bool) {
+         let channel = match self.transport.open(&self.start.command).await {
+             Ok(channel) => channel,
+             Err(error) => {
+-                tracing::warn!(%error, "starting the host program failed");
++                tracing::warn!(%error, "starting the bridge failed");
+                 return (Outcome::Lost, false);
+             }
+         };
+@@ -225,7 +225,7 @@ impl<T: Transport> Supervisor<T> {
+         (self.wrap_up(stop, link, ending).await, connected)
+     }
+ 
+-    /// What a stopped connection's end comes to. A host program that ended before its HELLO is asked how it exited.
++    /// What a stopped connection's end comes to. A bridge that ended before its HELLO is asked how it exited.
+     async fn wrap_up(&mut self, stop: Stop, mut link: Link, ending: Ending) -> Outcome {
+         let Ending {
+             writing,
+@@ -263,7 +263,7 @@ impl<T: Transport> Supervisor<T> {
+                     .ok()
+                     .flatten()
+                     .unwrap_or_default();
+-                tracing::debug!(?code, stderr = %tail.escape_ascii(), "the host program ended");
++                tracing::debug!(?code, stderr = %tail.escape_ascii(), "the bridge ended");
+                 if link.hello {
+                     Outcome::Lost
+                 } else if code == Some(self.start.missing) {
+@@ -276,7 +276,7 @@ impl<T: Transport> Supervisor<T> {
+             }
+         };
+         let error = match &outcome {
+-            // No host program ran, so nothing the client sent was seen: its streams wait for the next connection.
++            // No bridge ran, so nothing the client sent was seen: its streams wait for the next connection.
+             Outcome::Missing => return outcome,
+             Outcome::Failed(error) => error.clone(),
+             _ => Error::LinkLost,
+@@ -355,8 +355,8 @@ impl<T: Transport> Supervisor<T> {
+         }
+         let id = frame.stream();
+         match frame.kind() {
+-            Kind::Hello => return Some(Stop::Lost("the host sent a second HELLO".into())),
+-            Kind::Open => return Some(Stop::Lost("the host opened a stream".into())),
++            Kind::Hello => return Some(Stop::Lost("the bridge sent a second HELLO".into())),
++            Kind::Open => return Some(Stop::Lost("the bridge opened a stream".into())),
+             Kind::Credit => {}
+             Kind::Msg => self.on_msg(link, id, frame.into_payload()),
+             Kind::Data => self.on_data(link, id, frame.into_payload()),
+@@ -367,7 +367,7 @@ impl<T: Transport> Supervisor<T> {
+                         &live,
+                         Incoming::Failed(Error::Remote(RemoteError::new(
+                             "reset",
+-                            "the host reset the stream",
++                            "the bridge reset the stream",
+                         ))),
+                     );
+                     if live.ticket.is_none() {
+@@ -383,7 +383,7 @@ impl<T: Transport> Supervisor<T> {
+     fn on_hello(&mut self, link: &mut Link, frame: &Frame) -> Option<Stop> {
+         if frame.kind() != Kind::Hello {
+             return Some(Stop::Failed(Error::mismatch(format!(
+-                "the host's first frame was a {:?}, not a HELLO",
++                "the bridge's first frame was a {:?}, not a HELLO",
+                 frame.kind()
+             ))));
+         }
+@@ -391,19 +391,19 @@ impl<T: Transport> Supervisor<T> {
+             Ok(hello) => hello,
+             Err(error) => {
+                 return Some(Stop::Failed(Error::mismatch(format!(
+-                    "the host's HELLO didn't decode: {error}"
++                    "the bridge's HELLO didn't decode: {error}"
+                 ))));
+             }
+         };
+         if hello.corridor != WIRE_VERSION || hello.app != self.app {
+             return Some(Stop::Failed(Error::mismatch(format!(
+-                "the host program speaks wire {} with {} {}; this client speaks wire {WIRE_VERSION} with {} {}",
++                "the bridge speaks wire {} with {} {}; this client speaks wire {WIRE_VERSION} with {} {}",
+                 hello.corridor, hello.app.name, hello.app.version, self.app.name, self.app.version
+             ))));
+         }
+         let Some(host) = hello.host else {
+             return Some(Stop::Failed(Error::mismatch(
+-                "the host's HELLO doesn't describe its machine",
++                "the bridge's HELLO doesn't describe its machine",
+             )));
+         };
+         link.hello = true;
+@@ -419,7 +419,7 @@ impl<T: Transport> Supervisor<T> {
+         match live.kind {
+             StreamKind::Call if !live.replied => live.replied = true,
+             StreamKind::Subscribe => {}
+-            _ => return self.refuse(link, id, "the host sent a MSG the stream doesn't take"),
++            _ => return self.refuse(link, id, "the bridge sent a MSG the stream doesn't take"),
+         }
+         let live = &link.live[&id];
+         self.deliver(live, Incoming::Msg(payload));
+@@ -433,11 +433,11 @@ impl<T: Transport> Supervisor<T> {
+             return self.refuse(
+                 link,
+                 id,
+-                "the host sent DATA on a stream that isn't a bytes stream",
++                "the bridge sent DATA on a stream that isn't a bytes stream",
+             );
+         };
+         if window.receive(payload.len()).is_err() {
+-            return self.refuse(link, id, "the host sent DATA past its credit");
++            return self.refuse(link, id, "the bridge sent DATA past its credit");
+         }
+         let live = &link.live[&id];
+         self.deliver(live, Incoming::Data(payload));
+@@ -453,11 +453,11 @@ impl<T: Transport> Supervisor<T> {
+         }
+         let incoming = match from_payload::<End>(payload) {
+             Err(error) => Incoming::Failed(Error::mismatch(format!(
+-                "the host's END didn't decode: {error}"
++                "the bridge's END didn't decode: {error}"
+             ))),
+             Ok(End { error: Some(error) }) => Incoming::Failed(remote(error)),
+             Ok(End { error: None }) if live.kind == StreamKind::Call && !live.replied => {
+-                Incoming::Failed(Error::mismatch("the host ended a call without a reply"))
++                Incoming::Failed(Error::mismatch("the bridge ended a call without a reply"))
+             }
+             Ok(End { error: None }) => Incoming::End,
+         };
+@@ -558,7 +558,7 @@ async fn write(
+     writer.close().await
+ }
+ 
+-/// Reads the host program's standard error to its end, so it never blocks on it; keeps the last part.
++/// Reads the bridge's standard error to its end, so it never blocks on it; keeps the last part.
+ async fn tail(mut errors: Box<dyn AsyncRead + Send + Unpin>) -> Vec<u8> {
+     let mut tail = Vec::new();
+     let mut buf = [0_u8; 4096];
+diff --git a/src/client/target.rs b/src/client/target.rs
+index a8e6033..11951ef 100644
+--- a/src/client/target.rs
++++ b/src/client/target.rs
+@@ -22,7 +22,7 @@ impl Target {
+         })
+     }
+ 
+-    /// This machine, with no SSH: the host program runs as a child process, through `sh -c` as `sshd` would run it,
++    /// This machine, with no SSH: the bridge runs as a child process, through `sh -c` as `sshd` would run it,
+     /// with `home` as its home folder and no environment but `PATH`. For tests, and for an app's own machine.
+     pub fn local(home: impl Into<PathBuf>) -> Self {
+         Self(Reach::Local { home: home.into() })
+diff --git a/src/client/tests.rs b/src/client/tests.rs
+index d9c5be2..6191e03 100644
+--- a/src/client/tests.rs
++++ b/src/client/tests.rs
+@@ -9,7 +9,7 @@ use tokio::time::{Instant, timeout};
+ 
+ use super::*;
+ use crate::RemoteError;
+-use crate::host::testing::{Call, Notes, Watch};
++use crate::bridge::testing::{Call, Notes, Watch};
+ use crate::transport::Channel;
+ use crate::wire::flow::WINDOW;
+ use crate::wire::frame::{Frame, Kind, MAX_DATA};
+@@ -130,7 +130,7 @@ impl Remote {
+         self.flush().await;
+     }
+ 
+-    /// The host program ends: its pipes close and it exits with `code`.
++    /// The bridge ends: its pipes close and it exits with `code`.
+     fn exit(self, code: Option<i32>) {
+         let _ = self.exit.send(code);
+     }
+@@ -182,7 +182,7 @@ fn spawn_call(
+ }
+ 
+ #[tokio::test(start_paused = true)]
+-async fn the_client_starts_the_host_program_and_greets_it_with_its_hello() {
++async fn the_client_starts_the_bridge_and_greets_it_with_its_hello() {
+     let (client, mut opened) = client();
+     let mut remote = opened.recv().await.unwrap();
+     assert!(remote.command.ends_with(
+@@ -286,7 +286,7 @@ async fn a_reply_that_doesnt_fit_the_protocol_is_a_mismatch() {
+     remote.send(Kind::End, 3, b"{}").await;
+     assert_eq!(
+         call.await.unwrap(),
+-        Err(Error::mismatch("the host ended a call without a reply"))
++        Err(Error::mismatch("the bridge ended a call without a reply"))
+     );
+ }
+ 
+@@ -377,7 +377,7 @@ async fn a_host_sending_past_its_credit_has_its_stream_reset() {
+     let error = error.into_inner().unwrap().downcast::<Error>().unwrap();
+     assert_eq!(
+         *error,
+-        Error::mismatch("the host sent DATA past its credit")
++        Error::mismatch("the bridge sent DATA past its credit")
+     );
+ }
+ 
+@@ -476,7 +476,7 @@ async fn a_host_that_breaks_a_streams_rules_has_it_reset() {
+         call.await.unwrap(),
+         Err(Error::Remote(RemoteError::new(
+             "reset",
+-            "the host reset the stream"
++            "the bridge reset the stream"
+         )))
+     );
+ }
+@@ -532,7 +532,7 @@ async fn a_first_frame_other_than_a_hello_fails_the_connection() {
+ }
+ 
+ #[tokio::test(start_paused = true)]
+-async fn a_missing_host_program_fails_as_not_installed() {
++async fn a_missing_bridge_fails_as_not_installed() {
+     let (client, mut opened) = client();
+     let remote = opened.recv().await.unwrap();
+     remote.exit(Some(65));
+@@ -565,7 +565,7 @@ async fn a_remote_printing_more_than_64_kib_before_the_preamble_fails() {
+ }
+ 
+ #[tokio::test(start_paused = true)]
+-async fn a_host_program_that_ends_before_its_hello_is_tried_again() {
++async fn a_bridge_that_ends_before_its_hello_is_tried_again() {
+     let (client, mut opened) = client();
+     let mut remote = opened.recv().await.unwrap();
+     remote
+@@ -692,7 +692,7 @@ async fn going_offline_fails_calls_and_keeps_subscriptions_for_the_retry() {
+     );
+     assert!(
+         remote.read().await.is_none(),
+-        "the host program's input stays open"
++        "the bridge's input stays open"
+     );
+ 
+     client.retry();
+@@ -707,7 +707,7 @@ async fn going_offline_fails_calls_and_keeps_subscriptions_for_the_retry() {
+ }
+ 
+ #[tokio::test(start_paused = true)]
+-async fn closing_ends_the_host_programs_input_and_cancels_whats_left() {
++async fn closing_ends_the_bridges_input_and_cancels_whats_left() {
+     let (client, mut remote, _opened) = connected().await;
+     let mut changes = client.subscribe(Watch::Forever).unwrap();
+     remote.expect().await;
+diff --git a/src/client/tests/over_local.rs b/src/client/tests/over_local.rs
+index 67d61ae..27c9890 100644
+--- a/src/client/tests/over_local.rs
++++ b/src/client/tests/over_local.rs
+@@ -1,5 +1,5 @@
+-//! The client and the real host program together, over [`Local`]: the host program is this test binary, run again
+-//! as the process tests' `host_program`, installed where the start command looks for it.
++//! The client and the real bridge together, over [`Local`]: the bridge is this test binary, run again
++//! as the process tests' `bridge`, installed where the start command looks for it.
+ 
+ use std::fs;
+ use std::os::unix::fs::PermissionsExt;
+@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
+ use super::*;
+ use crate::testing::TempDir;
+ 
+-/// The test host program: a script that runs this test binary as the process tests' `host_program`. It answers
++/// The test bridge: a script that runs this test binary as the process tests' `bridge`. It answers
+ /// `--version` itself, since the test harness prints its own lines.
+ fn host_script() -> String {
+     let exe = std::env::current_exe().unwrap();
+@@ -15,7 +15,7 @@ fn host_script() -> String {
+     assert!(!exe.contains('\''), "the test binary's path has a quote");
+     format!(
+         "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.4.0; exit 0; fi\n\
+-         CORRIDOR_TEST_HOST=\"$1\" exec '{exe}' host::process::tests::host_program --exact --ignored --nocapture --test-threads=1\n"
++         CORRIDOR_TEST_HOST=\"$1\" exec '{exe}' bridge::process::tests::bridge --exact --ignored --nocapture --test-threads=1\n"
+     )
+ }
+ 
+@@ -24,8 +24,8 @@ fn write_program(path: &std::path::Path) {
+     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+ }
+ 
+-/// A home folder with the test host program installed in it.
+-pub(super) fn home_with_host_program() -> TempDir {
++/// A home folder with the test bridge installed in it.
++pub(super) fn home_with_bridge() -> TempDir {
+     let home = TempDir::new("client");
+     let folder = home.path().join(".local/share/notes/corridor");
+     fs::create_dir_all(&folder).unwrap();
+@@ -33,7 +33,7 @@ pub(super) fn home_with_host_program() -> TempDir {
+     home
+ }
+ 
+-/// A folder of builds holding the test host program for every platform the tests may run on.
++/// A folder of builds holding the test bridge for every platform the tests may run on.
+ fn builds() -> TempDir {
+     let dir = TempDir::new("builds");
+     for target in [
+@@ -46,19 +46,19 @@ fn builds() -> TempDir {
+     dir
+ }
+ 
+-fn connect_with_program(home: &TempDir, program: HostProgram) -> Client<Notes> {
++fn connect_with_program(home: &TempDir, program: Bridge) -> Client<Notes> {
+     Client::<Notes>::builder(Target::local(home.path()))
+-        .host_program(program)
++        .bridge(program)
+         .timing(quick())
+         .connect()
+         .unwrap()
+ }
+ 
+ #[tokio::test]
+-async fn a_missing_host_program_is_installed_from_the_apps_builds_and_connected() {
++async fn a_missing_bridge_is_installed_from_the_apps_builds_and_connected() {
+     let home = TempDir::new("client");
+     let builds = builds();
+-    let client = connect_with_program(&home, HostProgram::bundled(builds.path()));
++    let client = connect_with_program(&home, Bridge::bundled(builds.path()));
+     assert_eq!(
+         client.call(Call::Echo("hi".into())).await,
+         Ok("hi".into()),
+@@ -74,7 +74,7 @@ async fn a_missing_host_program_is_installed_from_the_apps_builds_and_connected(
+ async fn a_remote_without_a_build_for_it_is_unsupported() {
+     let home = TempDir::new("client");
+     let empty = TempDir::new("builds");
+-    let client = connect_with_program(&home, HostProgram::bundled(empty.path()));
++    let client = connect_with_program(&home, Bridge::bundled(empty.path()));
+     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
+     assert!(
+         matches!(failed, State::Failed(Error::UnsupportedPlatform { .. })),
+@@ -83,35 +83,35 @@ async fn a_remote_without_a_build_for_it_is_unsupported() {
+ }
+ 
+ #[tokio::test]
+-async fn an_existing_host_program_is_started_where_it_is_and_nothing_is_installed() {
++async fn an_existing_bridge_is_started_where_it_is_and_nothing_is_installed() {
+     let home = TempDir::new("client");
+     let elsewhere = TempDir::new("existing");
+     let program = elsewhere.path().join("notes-host");
+     write_program(&program);
+-    let client = connect_with_program(&home, HostProgram::existing(program.to_str().unwrap()));
++    let client = connect_with_program(&home, Bridge::existing(program.to_str().unwrap()));
+     assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
+     assert!(!home.path().join(".local").exists());
+     client.close().await;
+ }
+ 
+ #[tokio::test]
+-async fn an_existing_host_program_that_isnt_there_fails_as_not_installed() {
++async fn an_existing_bridge_that_isnt_there_fails_as_not_installed() {
+     let home = TempDir::new("client");
+-    let client = connect_with_program(&home, HostProgram::existing("corridor-test-no-such-host"));
++    let client = connect_with_program(&home, Bridge::existing("corridor-test-no-such-host"));
+     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
+     assert_eq!(
+         failed,
+         State::Failed(Error::InstallFailed {
+-            reason: "the host program corridor-test-no-such-host isn't on the remote".into()
++            reason: "the bridge corridor-test-no-such-host isn't on the remote".into()
+         })
+     );
+ }
+ 
+ #[tokio::test]
+-async fn an_existing_host_program_that_cant_be_started_as_it_is_is_refused() {
++async fn an_existing_bridge_that_cant_be_started_as_it_is_is_refused() {
+     let home = TempDir::new("client");
+     let error = Client::<Notes>::builder(Target::local(home.path()))
+-        .host_program(HostProgram::existing("notes; rm -rf ~"))
++        .bridge(Bridge::existing("notes; rm -rf ~"))
+         .connect()
+         .unwrap_err();
+     assert!(matches!(error, Error::InstallFailed { .. }), "{error:?}");
+@@ -143,8 +143,8 @@ pub(super) async fn wait_for<P: Protocol>(
+ }
+ 
+ #[tokio::test]
+-async fn calls_subscriptions_and_bytes_reach_the_host_program_and_back() {
+-    let home = home_with_host_program();
++async fn calls_subscriptions_and_bytes_reach_the_bridge_and_back() {
++    let home = home_with_bridge();
+     let client = connect::<Notes>(&home);
+     assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
+     let State::Connected(host) = wait_for(&client, |s| matches!(s, State::Connected(_))).await
+@@ -187,13 +187,13 @@ async fn calls_subscriptions_and_bytes_reach_the_host_program_and_back() {
+     client.close().await;
+     assert!(
+         started.elapsed() < Duration::from_secs(5),
+-        "the host program didn't exit"
++        "the bridge didn't exit"
+     );
+ }
+ 
+ #[tokio::test]
+-async fn a_host_program_that_dies_loses_its_calls_and_resubscribes() {
+-    let home = home_with_host_program();
++async fn a_bridge_that_dies_loses_its_calls_and_resubscribes() {
++    let home = home_with_bridge();
+     let client = connect::<Notes>(&home);
+     let mut changes = client.subscribe(Watch::Forever).unwrap();
+     assert_eq!(changes.next().await, Some(Ok(Update::Event(0))));
+@@ -215,7 +215,7 @@ async fn a_host_program_that_dies_loses_its_calls_and_resubscribes() {
+     );
+ }
+ 
+-/// The test protocol at a later `VERSION`, which the installed host program doesn't speak.
++/// The test protocol at a later `VERSION`, which the installed bridge doesn't speak.
+ struct NotesV4;
+ 
+ impl Protocol for NotesV4 {
+@@ -229,20 +229,20 @@ impl Protocol for NotesV4 {
+ }
+ 
+ #[tokio::test]
+-async fn a_host_program_of_another_version_is_a_protocol_mismatch() {
+-    let home = home_with_host_program();
++async fn a_bridge_of_another_version_is_a_protocol_mismatch() {
++    let home = home_with_bridge();
+     let client = connect::<NotesV4>(&home);
+     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
+     assert_eq!(
+         failed,
+         State::Failed(Error::mismatch(
+-            "the host program speaks wire 1 with notes 3; this client speaks wire 1 with notes 4"
++            "the bridge speaks wire 1 with notes 3; this client speaks wire 1 with notes 4"
+         ))
+     );
+ }
+ 
+ #[tokio::test]
+-async fn a_missing_host_program_fails_as_not_installed() {
++async fn a_missing_bridge_fails_as_not_installed() {
+     let home = TempDir::new("client");
+     let client = connect::<Notes>(&home);
+     assert!(matches!(
+diff --git a/src/client/tests/over_ssh.rs b/src/client/tests/over_ssh.rs
+index 060c7e7..4a731ae 100644
+--- a/src/client/tests/over_ssh.rs
++++ b/src/client/tests/over_ssh.rs
+@@ -1,12 +1,12 @@
+ //! The client over `SystemSsh` and the `OpenSsh` route, with a fake `ssh` in place of the system's: it plays a
+ //! server as the test's `mode` file says (an unknown or changed key, a refused login, a host that is down), and
+-//! otherwise runs the command in a home with the real host program installed. Real SSH is CI's SSH test job.
++//! otherwise runs the command in a home with the real bridge installed. Real SSH is CI's SSH test job.
+ 
+ use std::fs;
+ use std::os::unix::fs::PermissionsExt;
+ use std::path::{Path, PathBuf};
+ 
+-use super::over_local::{home_with_host_program, quick, wait_for};
++use super::over_local::{home_with_bridge, quick, wait_for};
+ use super::*;
+ use crate::testing::TempDir;
+ 
+@@ -26,7 +26,7 @@ fn executable(path: &Path, script: &str) {
+ 
+ fn setup(mode: &str) -> Setup {
+     let folder = TempDir::new("ssh");
+-    let home = home_with_host_program();
++    let home = home_with_bridge();
+     let dir = folder.path().to_str().unwrap().to_owned();
+     let known_hosts = folder.path().join("keys/known_hosts");
+     let ours = known_hosts.to_str().unwrap().to_owned();
+diff --git a/src/lib.rs b/src/lib.rs
+index 0cec284..a4b03a6 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -2,11 +2,11 @@
+ //!
+ //! **This is a placeholder release (0.0.0)** that holds the crate's name. The library is designed in
+ //! [`docs/design.md`](https://github.com/solo-swe/corridor/blob/main/docs/design.md) and arrives in 0.1.0: one SSH
+-//! connection per machine carrying many streams (calls, subscriptions, bytes), a host program the library installs
++//! connection per machine carrying many streams (calls, subscriptions, bytes), a bridge the library installs
+ //! and versions on the remote, plain SSH and Tailscale routes, and reconnecting.
+ 
++pub mod bridge;
+ mod client;
+-pub mod host;
+ mod names;
+ mod protocol;
+ mod remote_error;
+@@ -16,7 +16,7 @@ mod transport;
+ mod wire;
+ 
+ pub use client::{
+-    Builder, ByteStream, Client, Error, HostInfo, HostProgram, State, Subscription, Target, Update,
++    Bridge, Builder, ByteStream, Client, Error, HostInfo, State, Subscription, Target, Update,
+ };
+ pub use protocol::Protocol;
+ pub use remote_error::RemoteError;
+diff --git a/src/names.rs b/src/names.rs
+index ca921a4..92947fa 100644
+--- a/src/names.rs
++++ b/src/names.rs
+@@ -27,7 +27,7 @@ fn check(what: &'static str, value: &str) -> Result<(), InvalidName> {
+     }
+ }
+ 
+-/// An app's name, as its protocol's `NAME`: it names the host program and its folder.
++/// An app's name, as its protocol's `NAME`: it names the bridge and its folder.
+ #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+ #[serde(try_from = "String", into = "String")]
+ pub(crate) struct AppName(String);
+@@ -42,7 +42,7 @@ impl AppName {
+     }
+ }
+ 
+-/// A host program's release version, as it appears in the host program's file name.
++/// A bridge's release version, as it appears in the bridge's file name.
+ #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+ #[serde(try_from = "String", into = "String")]
+ pub(crate) struct Version(String);
+diff --git a/src/protocol.rs b/src/protocol.rs
+index 3621bde..956e4a5 100644
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -1,10 +1,10 @@
+-//! The protocol: the one type an app's client and host program share (the design's §3.1).
++//! The protocol: the one type an app's client and bridge share (the design's §3.1).
+ 
+ use serde::Serialize;
+ use serde::de::DeserializeOwned;
+ 
+ /// What an app exchanges with its remote side. An app implements it once, on a type in a crate that both its client
+-/// and its host program depend on, so both sides of one release agree.
++/// and its bridge depend on, so both sides of one release agree.
+ ///
+ /// ```
+ /// use serde::{Deserialize, Serialize};
+@@ -31,13 +31,13 @@ use serde::de::DeserializeOwned;
+ /// pub enum Change { NoteChanged { id: String } }
+ /// ```
+ pub trait Protocol: Send + Sync + 'static {
+-    /// Names the host program, its file and its folder on the remote, and is checked in the HELLO. It must match
++    /// Names the bridge, its file and its folder on the remote, and is checked in the HELLO. It must match
+     /// `^[a-z0-9][a-z0-9.-]{0,63}$`.
+     const NAME: &'static str;
+-    /// The app's own protocol version, checked in the HELLO: a client and a host program with different versions
++    /// The app's own protocol version, checked in the HELLO: a client and a bridge with different versions
+     /// don't talk.
+     const VERSION: u32;
+-    /// The app's release, which the host program's file name carries (`<NAME>-<RELEASE>`) and which the client
++    /// The app's release, which the bridge's file name carries (`<NAME>-<RELEASE>`) and which the client
+     /// starts. Usually `env!("CARGO_PKG_VERSION")` of the shared crate. It must match `^[a-z0-9][a-z0-9.-]{0,63}$`.
+     const RELEASE: &'static str;
+ 
+diff --git a/src/remote_error.rs b/src/remote_error.rs
+index 24b6c8f..f041e01 100644
+--- a/src/remote_error.rs
++++ b/src/remote_error.rs
+@@ -1,4 +1,4 @@
+-//! The error a host program's handler answers with, carried to the client in the stream's END.
++//! The error a bridge's handler answers with, carried to the client in the stream's END.
+ 
+ use std::fmt;
+ 
+@@ -62,7 +62,7 @@ impl RemoteError {
+     pub(crate) fn unsupported(kind: &str) -> Self {
+         Self::new(
+             "unsupported",
+-            format!("this host program offers no {kind} streams"),
++            format!("this bridge offers no {kind} streams"),
+         )
+     }
+ }
+diff --git a/src/transport.rs b/src/transport.rs
+index f17af63..f9769db 100644
+--- a/src/transport.rs
++++ b/src/transport.rs
+@@ -29,7 +29,7 @@ pub(crate) struct Channel {
+ pub(crate) trait Transport: Send + Sync {
+     fn open(&self, command: &str) -> impl Future<Output = io::Result<Channel>> + Send;
+ 
+-    /// What a command that ended before the host's HELLO, with `code` and `stderr` (its last bytes), says about the
++    /// What a command that ended before the bridge's HELLO, with `code` and `stderr` (its last bytes), says about the
+     /// connection: an error the user has to act on, or `None` for one to retry.
+     fn explain(
+         &self,
+diff --git a/src/wire/messages.rs b/src/wire/messages.rs
+index 8c3224d..ac792d0 100644
+--- a/src/wire/messages.rs
++++ b/src/wire/messages.rs
+@@ -14,7 +14,7 @@ pub(crate) struct Hello {
+     /// The wire's version.
+     pub(crate) corridor: u32,
+     pub(crate) app: App,
+-    /// The host's side only.
++    /// The bridge's side only.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub(crate) host: Option<Host>,
+ }
+@@ -26,10 +26,10 @@ pub(crate) struct App {
+     pub(crate) version: u32,
+ }
+ 
+-/// The machine the host program runs on. Data from the remote, shown to the app and never put into a command.
++/// The machine the bridge runs on. Data from the remote, shown to the app and never put into a command.
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+ pub(crate) struct Host {
+-    /// The host program's release version.
++    /// The bridge's release version.
+     pub(crate) version: Version,
+     pub(crate) os: String,
+     pub(crate) cpu: String,
+@@ -45,7 +45,7 @@ pub(crate) enum StreamKind {
+     Call,
+     Subscribe,
+     Bytes,
+-    /// The client's keep-alive: the host ends it at once, with no handler.
++    /// The client's keep-alive: the bridge ends it at once, with no handler.
+     Ping,
+ }
+ 
+diff --git a/src/wire/preamble.rs b/src/wire/preamble.rs
+index f5a8352..26bf596 100644
+--- a/src/wire/preamble.rs
++++ b/src/wire/preamble.rs
+@@ -1,7 +1,7 @@
+-//! The preamble: the host writes it before its first frame. The client skips up to [`MAX_NOISE`] bytes before it (a
++//! The preamble: the bridge writes it before its first frame. The client skips up to [`MAX_NOISE`] bytes before it (a
+ //! login shell's motd), then gives up.
+ 
+-/// The host's first bytes; the `1` is the wire's version.
++/// The bridge's first bytes; the `1` is the wire's version.
+ pub(crate) const PREAMBLE: &[u8] = b"\xFFCORRIDOR/1\n";
+ 
+ /// The most bytes the client skips before the preamble.
+diff --git a/src/wire/streams.rs b/src/wire/streams.rs
+index 71c73ad..4769d18 100644
+--- a/src/wire/streams.rs
++++ b/src/wire/streams.rs
+@@ -83,7 +83,7 @@ impl Opener {
+     }
+ }
+ 
+-/// The host's side: checks the client's OPENs against the same rules.
++/// The bridge's side: checks the client's OPENs against the same rules.
+ #[derive(Debug)]
+ pub(crate) struct Acceptor {
+     last: StreamId,
+diff --git a/tests/scenarios.rs b/tests/scenarios.rs
+index 9f39f01..7ca5d38 100644
+--- a/tests/scenarios.rs
++++ b/tests/scenarios.rs
+@@ -1,21 +1,21 @@
+-//! The client-host scenarios: a client and the host program together, each scenario run over every transport this
++//! The client-host scenarios: a client and the bridge together, each scenario run over every transport this
+ //! machine has (`Local` now; the SSH test job adds the container's `SystemSsh`). Written once, against the public API
+ //! only.
+ //!
+-//! This binary is also the scenarios' host program: started as `<binary> corridor`, it serves the suite's protocol.
++//! This binary is also the scenarios' bridge: started as `<binary> corridor`, it serves the suite's protocol.
+ //! So it has its own `main` rather than libtest's: `cargo test --test scenarios [filter]` runs the scenarios whose
+ //! name contains `filter`.
+ //!
+ //! The scenarios:
+ //!
+ //! - **Happy paths:** a call; 200 calls at once; a subscription with its events; a bytes stream of several windows; a
+-//!   first call pipelined behind the HELLO; `close` ending the host program.
+-//! - **Failures:** a handler error (`Remote`); the host killed mid-call (`LinkLost`) and mid-subscription
+-//!   (`Resubscribed`); another protocol version, and another app's name (`ProtocolMismatch`); no host program (exit
++//!   first call pipelined behind the HELLO; `close` ending the bridge.
++//! - **Failures:** a handler error (`Remote`); the bridge killed mid-call (`LinkLost`) and mid-subscription
++//!   (`Resubscribed`); another protocol version, and another app's name (`ProtocolMismatch`); no bridge (exit
+ //!   65, `InstallFailed`); the preamble behind a 60 KiB banner, and lost behind 70 KiB (`ProtocolMismatch`); a call
+ //!   canceled by dropping it, the connection kept.
+ //! - **Limits:** a request of 4 MiB and one byte more (`TooLarge`); a reply of 4 MiB and one byte more; 64 open streams
+-//!   and the 65th waiting for a slot; a slow reader holding the host to one window; a call answered while a download
++//!   and the 65th waiting for a slot; a slow reader holding the bridge to one window; a call answered while a download
+ //!   runs.
+ //! - **Connection states:** connecting then connected; a lost link reconnecting after the first backoff; offline and
+ //!   back; failed, then retried once the user acted; closed for good.
+@@ -44,7 +44,7 @@ use std::process::ExitCode;
+ #[cfg(unix)]
+ fn main() -> ExitCode {
+     if std::env::args().nth(1).as_deref() == Some("corridor") {
+-        return corridor::host::run::<protocol::Notes, _>(protocol::Handler::default());
++        return corridor::bridge::run::<protocol::Notes, _>(protocol::Handler::default());
+     }
+     runner::run(scenarios())
+ }
+@@ -76,12 +76,12 @@ fn scenarios() -> Vec<runner::Scenario> {
+         happy::a_subscription_with_events,
+         happy::a_bytes_stream_of_several_windows,
+         happy::a_pipelined_first_call,
+-        happy::close_ends_the_host_program,
++        happy::close_ends_the_bridge,
+         failures::a_handler_error,
+-        failures::a_host_killed_mid_call_and_mid_subscription,
++        failures::a_bridge_killed_mid_call_and_mid_subscription,
+         failures::a_version_mismatch,
+         failures::a_name_mismatch,
+-        failures::a_missing_host_program,
++        failures::a_missing_bridge,
+         failures::the_preamble_behind_a_banner,
+         failures::the_preamble_lost_behind_too_much_noise,
+         failures::a_call_canceled_by_dropping_it,
+diff --git a/tests/scenarios/failures.rs b/tests/scenarios/failures.rs
+index 9830b1b..b7251df 100644
+--- a/tests/scenarios/failures.rs
++++ b/tests/scenarios/failures.rs
+@@ -1,4 +1,4 @@
+-//! Failures: the handler's, the host program's, the protocol's, and the app's own cancels.
++//! Failures: the handler's, the bridge's, the protocol's, and the app's own cancels.
+ 
+ use std::time::Duration;
+ 
+@@ -19,7 +19,7 @@ pub async fn a_handler_error(transport: Transport) {
+     assert!(error.is_retryable());
+ }
+ 
+-pub async fn a_host_killed_mid_call_and_mid_subscription(transport: Transport) {
++pub async fn a_bridge_killed_mid_call_and_mid_subscription(transport: Transport) {
+     let fixture = Fixture::new(transport, Remote::Installed);
+     let client = fixture.client::<Notes>();
+     let mut events = client.subscribe(Watch::Forever).unwrap();
+@@ -66,7 +66,7 @@ pub async fn a_name_mismatch(transport: Transport) {
+     );
+ }
+ 
+-pub async fn a_missing_host_program(transport: Transport) {
++pub async fn a_missing_bridge(transport: Transport) {
+     let fixture = Fixture::new(transport, Remote::Missing);
+     let client = fixture.client::<Notes>();
+     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
+diff --git a/tests/scenarios/fixture.rs b/tests/scenarios/fixture.rs
+index 41eb30c..2f51ab9 100644
+--- a/tests/scenarios/fixture.rs
++++ b/tests/scenarios/fixture.rs
+@@ -1,5 +1,5 @@
+-//! Fixtures: a remote with the suite's host program, reached by one transport, giving clients connected to it. The
+-//! host program is this test binary, which serves when started as `<binary> corridor`.
++//! Fixtures: a remote with the suite's bridge, reached by one transport, giving clients connected to it. The
++//! bridge is this test binary, which serves when started as `<binary> corridor`.
+ 
+ use std::fs;
+ use std::os::unix::fs::PermissionsExt;
+@@ -33,13 +33,13 @@ impl Transport {
+ /// What the remote has when the scenario starts.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum Remote {
+-    /// The host program, installed for `notes`.
++    /// The bridge, installed for `notes`.
+     Installed,
+-    /// No host program.
++    /// No bridge.
+     Missing,
+-    /// The host program, printing this many bytes before it starts, as a login banner would.
++    /// The bridge, printing this many bytes before it starts, as a login banner would.
+     Noisy(usize),
+-    /// The host program installed under another app's name.
++    /// The bridge installed under another app's name.
+     InstalledAs(&'static str),
+ }
+ 
+@@ -69,7 +69,7 @@ impl Fixture {
+         fixture
+     }
+ 
+-    /// Installs the host program for the app `name` at release 1.4.0, running `prelude` first.
++    /// Installs the bridge for the app `name` at release 1.4.0, running `prelude` first.
+     pub fn install(&self, name: &str, prelude: &str) {
+         let folder = self
+             .home
+diff --git a/tests/scenarios/happy.rs b/tests/scenarios/happy.rs
+index a3dce36..ee1f9ed 100644
+--- a/tests/scenarios/happy.rs
++++ b/tests/scenarios/happy.rs
+@@ -69,7 +69,7 @@ pub async fn a_pipelined_first_call(transport: Transport) {
+     );
+ }
+ 
+-pub async fn close_ends_the_host_program(transport: Transport) {
++pub async fn close_ends_the_bridge(transport: Transport) {
+     let fixture = Fixture::new(transport, Remote::Installed);
+     let client = fixture.client::<Notes>();
+     let pid = client.call(Call::Pid).await.unwrap();
+@@ -82,5 +82,5 @@ pub async fn close_ends_the_host_program(transport: Transport) {
+         }
+         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+     }
+-    panic!("the host program {pid} still runs after close");
++    panic!("the bridge {pid} still runs after close");
+ }
+diff --git a/tests/scenarios/limits.rs b/tests/scenarios/limits.rs
+index 74e390d..b5dc271 100644
+--- a/tests/scenarios/limits.rs
++++ b/tests/scenarios/limits.rs
+@@ -94,7 +94,7 @@ pub async fn a_slow_reader_holds_back_a_bytes_stream(transport: Transport) {
+     let written: usize = client.call(Call::Written).await.unwrap().parse().unwrap();
+     assert!(
+         written > 0 && written <= WINDOW,
+-        "the host wrote {written} bytes with nothing read"
++        "the bridge wrote {written} bytes with nothing read"
+     );
+     let mut data = Vec::new();
+     stream.read_to_end(&mut data).await.unwrap();
+diff --git a/tests/scenarios/protocol.rs b/tests/scenarios/protocol.rs
+index 4a5a920..e617a3a 100644
+--- a/tests/scenarios/protocol.rs
++++ b/tests/scenarios/protocol.rs
+@@ -1,10 +1,10 @@
+-//! The suite's protocol and its handler: the host program the scenarios talk to.
++//! The suite's protocol and its handler: the bridge the scenarios talk to.
+ 
+ use std::sync::Arc;
+ use std::sync::atomic::{AtomicUsize, Ordering};
+ use std::time::Duration;
+ 
+-use corridor::host::{ByteSink, Ctx, EventSink, Handle};
++use corridor::bridge::{ByteSink, Ctx, EventSink, Handle};
+ use corridor::{Protocol, RemoteError};
+ use serde::{Deserialize, Serialize};
+ 
+@@ -39,7 +39,7 @@ impl Protocol for NotesV2 {
+     type Event = u32;
+ }
+ 
+-/// Another app, whose host program is found where `notes` is installed under its name.
++/// Another app, whose bridge is found where `notes` is installed under its name.
+ pub struct Jots;
+ 
+ impl Protocol for Jots {
+@@ -61,9 +61,9 @@ pub enum Call {
+     /// Answers after this many milliseconds.
+     Sleep(u64),
+     Hang,
+-    /// Ends the host program's process, as a crash would.
++    /// Ends the bridge's process, as a crash would.
+     Exit,
+-    /// The host program's process ID.
++    /// The bridge's process ID.
+     Pid,
+     /// How many bytes the bytes streams have written so far.
+     Written,
+@@ -88,7 +88,7 @@ pub struct Handler {
+     written: Arc<AtomicUsize>,
+ }
+ 
+-fn send_error(error: corridor::host::SendError) -> RemoteError {
++fn send_error(error: corridor::bridge::SendError) -> RemoteError {
+     RemoteError::new("send", error.to_string())
+ }
+ 
+diff --git a/tests/scenarios/states.rs b/tests/scenarios/states.rs
+index b26c82b..77eda84 100644
+--- a/tests/scenarios/states.rs
++++ b/tests/scenarios/states.rs
+@@ -1,5 +1,5 @@
+ //! Connection states: each transition a fixture can drive. The backoff's timing on a paused clock is the client's
+-//! unit tests' (`src/client/tests.rs`): a real host program runs on the real clock.
++//! unit tests' (`src/client/tests.rs`): a real bridge runs on the real clock.
+ 
+ use std::time::Duration;
+ 

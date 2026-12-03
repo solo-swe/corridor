@@ -934,7 +934,7 @@
       "description": "Agreed in CR-7 (c1–c3): \"host program\" reads like the app's own remote server, while it is the bridge corridor installs between the client and the app's remote side.\n\n## Change\n- Public API: `HostProgram` → `Bridge` (`Bridge::bundled`, `Bridge::existing`), `Builder::host_program` → `Builder::bridge`, the module `corridor::host` → `corridor::bridge` (`bridge::run`, `bridge::Handle`, `Ctx`, `EventSink`, `ByteSink`), and their docs and doctests.\n- Internal names, test names, error reasons and log messages that say \"host program\" for the bridge.\n- [The design](docs/design.md): \"host program\" → \"bridge\" throughout, and a new **Glossary** section that defines the three architectural entities (the client: the app with `corridor::Client`; the bridge: the app's binary built from `corridor::bridge`, which corridor installs and starts; the app's remote side, which corridor never installs or touches) and corridor's other concepts (target, route, transport, connection, stream and its kinds, ticket, HELLO, preamble, protocol, release and version, install folder, known-hosts file, states).\n- The README and the open tasks' descriptions that use the old names (`atm task edit`).\n- No change to the wire or to behavior: the start command's `corridor` argument and the install paths stay.\n\n## Tests\nEverything passes under the new names; no test is dropped.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9f8282d4bc",
         "01a237a3-87a0-7533-8ac9-bb2e74b09c05"
@@ -946,7 +946,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T05:14:09Z",
-      "updated_at": "2026-12-03T05:20:28Z",
+      "updated_at": "2026-12-03T05:28:18Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -958,7 +958,44 @@
       "sprint": "Corridor on SSH",
       "number": 18,
       "started_at": "2026-12-03T05:20:28Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "95157b0708fcabac1be2f7661e387dfb174662ba",
+      "code_reviews": [
+        {
+          "id": "01a23a5d-5881-7606-9ee9-336c580f9c22",
+          "ref": "CR-9"
+        }
+      ],
+      "review_requested_at": "2026-12-03T05:25:25Z",
+      "notes": [
+        {
+          "at": "2026-12-03T05:25:25Z",
+          "kind": "review",
+          "text": "CR-9: Rename the host program to the bridge, and a glossary",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T05:28:12Z",
+          "kind": "note",
+          "text": "Approved: in CR-9 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T05:28:18Z",
+          "kind": "outcome",
+          "text": "Approved in CR-9: Bridge, Builder::bridge, corridor::bridge; the design’s §1.1 Glossary.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-03T05:25:25Z",
+          "to": "2026-12-03T05:28:12Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-03T05:28:18Z",
+      "completed_by": "claude:3d78b292"
     }
   ]
 }

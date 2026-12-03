@@ -1,0 +1,234 @@
+{
+  "number": 1,
+  "kind": {
+    "kind": "range",
+    "base": "881c519e1698c8675f3ae16222baa7ff911922e1",
+    "head": "95157b0708fcabac1be2f7661e387dfb174662ba"
+  },
+  "files": [
+    {
+      "path": "Cargo.toml",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "README.md",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "docs/design.md",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "docs/guides/rust.md",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/bridge.rs",
+      "status": {
+        "renamed": {
+          "from": "src/host.rs"
+        }
+      },
+      "binary": false
+    },
+    {
+      "path": "src/bridge/process.rs",
+      "status": {
+        "renamed": {
+          "from": "src/host/process.rs"
+        }
+      },
+      "binary": false
+    },
+    {
+      "path": "src/bridge/process/tests.rs",
+      "status": {
+        "renamed": {
+          "from": "src/host/process/tests.rs"
+        }
+      },
+      "binary": false
+    },
+    {
+      "path": "src/bridge/prune.rs",
+      "status": {
+        "renamed": {
+          "from": "src/host/prune.rs"
+        }
+      },
+      "binary": false
+    },
+    {
+      "path": "src/bridge/serve.rs",
+      "status": {
+        "renamed": {
+          "from": "src/host/serve.rs"
+        }
+      },
+      "binary": false
+    },
+    {
+      "path": "src/bridge/serve/tests.rs",
+      "status": {
+        "renamed": {
+          "from": "src/host/serve/tests.rs"
+        }
+      },
+      "binary": false
+    },
+    {
+      "path": "src/bridge/sinks.rs",
+      "status": {
+        "renamed": {
+          "from": "src/host/sinks.rs"
+        }
+      },
+      "binary": false
+    },
+    {
+      "path": "src/bridge/testing.rs",
+      "status": {
+        "renamed": {
+          "from": "src/host/testing.rs"
+        }
+      },
+      "binary": false
+    },
+    {
+      "path": "src/client.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/error.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/install.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/start.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/state.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/supervisor.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/supervisor/link.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/target.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/tests.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/tests/over_local.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/client/tests/over_ssh.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/lib.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/names.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/protocol.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/remote_error.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/transport.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/wire/messages.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/wire/preamble.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "src/wire/streams.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/failures.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/fixture.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/happy.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/limits.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/protocol.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/states.rs",
+      "status": "modified",
+      "binary": false
+    }
+  ],
+  "by": "claude:3d78b292",
+  "at": "2026-12-03T05:25:25Z"
+}
