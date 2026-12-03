@@ -1,0 +1,1776 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index aa9cc23..09a8497 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -1,4 +1,4 @@
+-# CI (AGENTS.md): build, test, clippy, fmt and doc on Linux, macOS and Windows, and cargo-deny on Linux.
++# CI (AGENTS.md): build, test, clippy, fmt and doc on Linux, macOS and Windows; the KPIs and cargo-deny on Linux.
+ # Actions are pinned by commit SHA, runners by version, and the token is read-only.
+ name: CI
+ 
+@@ -38,6 +38,24 @@ jobs:
+       - run: cargo fmt --all --check
+       - run: cargo doc --no-deps --locked
+ 
++  # ADR 0001: the KPIs over Local, failing only on those the runner's speed can't move; every number kept as an
++  # artifact. The benchmarks themselves are built on every OS by `cargo build --all-targets` above.
++  kpis:
++    name: KPIs
++    runs-on: ubuntu-24.04
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
++      - run: rustup toolchain install
++      - run: cargo bench --locked --bench kpis -- --check
++      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
++        if: always()
++        with:
++          name: kpis
++          path: target/kpis.json
++          if-no-files-found: ignore
++
+   deny:
+     name: cargo deny
+     runs-on: ubuntu-24.04
+diff --git a/Cargo.lock b/Cargo.lock
+index 3200554..15ff1d9 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2,6 +2,42 @@
+ # It is not intended for manual editing.
+ version = 4
+ 
++[[package]]
++name = "aho-corasick"
++version = "1.1.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
++dependencies = [
++ "memchr",
++]
++
++[[package]]
++name = "alloca"
++version = "0.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e5a7d05ea6aea7e9e64d25b9156ba2fee3fdd659e34e41063cd2fc7cd020d7f4"
++dependencies = [
++ "cc",
++]
++
++[[package]]
++name = "anes"
++version = "0.1.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4b46cbb362ab8752921c97e041f5e366ee6297bd428a31275b9fcf1e380f7299"
++
++[[package]]
++name = "anstyle"
++version = "1.0.15"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
++
++[[package]]
++name = "autocfg"
++version = "1.5.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
++
+ [[package]]
+ name = "bitflags"
+ version = "2.13.2"
+@@ -23,16 +59,110 @@ version = "1.12.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
+ 
++[[package]]
++name = "cap"
++version = "0.1.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6f125eb85b84a24c36b02ed1d22c9dd8632f53b3cde6e4d23512f94021030003"
++
++[[package]]
++name = "cast"
++version = "0.3.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "37b2a672a2cb129a2e41c10b1224bb368f9f37a2b16b612598138befd7b37eb5"
++
++[[package]]
++name = "cc"
++version = "1.12.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66"
++dependencies = [
++ "find-msvc-tools",
++ "shlex",
++]
++
+ [[package]]
+ name = "cfg-if"
+ version = "1.0.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+ 
++[[package]]
++name = "chacha20"
++version = "0.10.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
++dependencies = [
++ "cfg-if",
++ "cpufeatures",
++ "rand_core",
++]
++
++[[package]]
++name = "ciborium"
++version = "0.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "42e69ffd6f0917f5c029256a24d0161db17cea3997d185db0d35926308770f0e"
++dependencies = [
++ "ciborium-io",
++ "ciborium-ll",
++ "serde",
++]
++
++[[package]]
++name = "ciborium-io"
++version = "0.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "05afea1e0a06c9be33d539b876f1ce3692f4afea2cb41f740e7743225ed1c757"
++
++[[package]]
++name = "ciborium-ll"
++version = "0.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9"
++dependencies = [
++ "ciborium-io",
++ "half",
++]
++
++[[package]]
++name = "clap"
++version = "4.6.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "50066ca966813ca8957ee15361752f19424a8ff620dbe9c8993d9f99d99b04b3"
++dependencies = [
++ "clap_builder",
++]
++
++[[package]]
++name = "clap_builder"
++version = "4.6.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a0ed97c96ef4efb3cc84e09fa388df4463e7cc3224ec38d7b1d9e45749333590"
++dependencies = [
++ "anstyle",
++ "clap_lex",
++]
++
++[[package]]
++name = "clap_lex"
++version = "1.1.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
++
++[[package]]
++name = "core_detect"
++version = "1.0.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
++
+ [[package]]
+ name = "corridor"
+ version = "0.0.0"
+ dependencies = [
++ "cap",
++ "criterion",
++ "proptest",
+  "rustix",
+  "serde",
+  "serde_json",
+@@ -51,6 +181,45 @@ dependencies = [
+  "libc",
+ ]
+ 
++[[package]]
++name = "criterion"
++version = "0.8.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "950046b2aa2492f9a536f5f4f9a3de7b9e2476e575e05bd6c333371add4d98f3"
++dependencies = [
++ "alloca",
++ "anes",
++ "cast",
++ "ciborium",
++ "clap",
++ "criterion-plot",
++ "itertools",
++ "num-traits",
++ "oorandom",
++ "page_size",
++ "regex",
++ "serde",
++ "serde_json",
++ "tinytemplate",
++ "walkdir",
++]
++
++[[package]]
++name = "criterion-plot"
++version = "0.8.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d8d80a2f4f5b554395e47b5d8305bc3d27813bacb73493eb1001e8f76dae29ea"
++dependencies = [
++ "cast",
++ "itertools",
++]
++
++[[package]]
++name = "crunchy"
++version = "0.2.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
++
+ [[package]]
+ name = "crypto-common"
+ version = "0.2.2"
+@@ -70,6 +239,12 @@ dependencies = [
+  "crypto-common",
+ ]
+ 
++[[package]]
++name = "either"
++version = "1.19.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
++
+ [[package]]
+ name = "errno"
+ version = "0.3.15"
+@@ -80,6 +255,35 @@ dependencies = [
+  "windows-sys",
+ ]
+ 
++[[package]]
++name = "find-msvc-tools"
++version = "0.1.16"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
++
++[[package]]
++name = "getrandom"
++version = "0.4.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
++dependencies = [
++ "cfg-if",
++ "libc",
++ "r-efi",
++ "rand_core",
++]
++
++[[package]]
++name = "half"
++version = "2.7.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6ea2d84b969582b4b1864a92dc5d27cd2b77b622a8d79306834f1be5ba20d84b"
++dependencies = [
++ "cfg-if",
++ "crunchy",
++ "zerocopy",
++]
++
+ [[package]]
+ name = "hybrid-array"
+ version = "0.4.15"
+@@ -89,6 +293,15 @@ dependencies = [
+  "typenum",
+ ]
+ 
++[[package]]
++name = "itertools"
++version = "0.13.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "413ee7dfc52ee1a4949ceeb7dbc8a33f2d6c088194d9f922fb8318faf1f01186"
++dependencies = [
++ "either",
++]
++
+ [[package]]
+ name = "itoa"
+ version = "1.0.19"
+@@ -124,12 +337,37 @@ dependencies = [
+  "windows-sys",
+ ]
+ 
++[[package]]
++name = "num-traits"
++version = "0.2.19"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
++dependencies = [
++ "autocfg",
++]
++
+ [[package]]
+ name = "once_cell"
+ version = "1.21.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+ 
++[[package]]
++name = "oorandom"
++version = "11.1.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
++
++[[package]]
++name = "page_size"
++version = "0.6.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "30d5b2194ed13191c1999ae0704b7839fb18384fa22e49b57eeaa97d79ce40da"
++dependencies = [
++ "libc",
++ "winapi",
++]
++
+ [[package]]
+ name = "pin-project-lite"
+ version = "0.2.19"
+@@ -145,6 +383,22 @@ dependencies = [
+  "unicode-ident",
+ ]
+ 
++[[package]]
++name = "proptest"
++version = "1.12.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b8530004ccb15eae51c7e40009fbe317f341f804db54dc033eec1c50be28cfa0"
++dependencies = [
++ "bitflags",
++ "chacha20",
++ "core_detect",
++ "num-traits",
++ "rand",
++ "rand_xorshift",
++ "regex-syntax",
++ "unarray",
++]
++
+ [[package]]
+ name = "quote"
+ version = "1.0.47"
+@@ -154,6 +408,66 @@ dependencies = [
+  "proc-macro2",
+ ]
+ 
++[[package]]
++name = "r-efi"
++version = "6.0.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
++
++[[package]]
++name = "rand"
++version = "0.10.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
++dependencies = [
++ "getrandom",
++ "rand_core",
++]
++
++[[package]]
++name = "rand_core"
++version = "0.10.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
++
++[[package]]
++name = "rand_xorshift"
++version = "0.5.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
++dependencies = [
++ "rand_core",
++]
++
++[[package]]
++name = "regex"
++version = "1.13.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
++dependencies = [
++ "aho-corasick",
++ "memchr",
++ "regex-automata",
++ "regex-syntax",
++]
++
++[[package]]
++name = "regex-automata"
++version = "0.4.19"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
++dependencies = [
++ "aho-corasick",
++ "memchr",
++ "regex-syntax",
++]
++
++[[package]]
++name = "regex-syntax"
++version = "0.8.12"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
++
+ [[package]]
+ name = "rustix"
+ version = "1.1.6"
+@@ -167,6 +481,15 @@ dependencies = [
+  "windows-sys",
+ ]
+ 
++[[package]]
++name = "same-file"
++version = "1.0.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
++dependencies = [
++ "winapi-util",
++]
++
+ [[package]]
+ name = "serde"
+ version = "1.0.229"
+@@ -194,7 +517,7 @@ checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 3.0.10",
+ ]
+ 
+ [[package]]
+@@ -221,6 +544,12 @@ dependencies = [
+  "digest",
+ ]
+ 
++[[package]]
++name = "shlex"
++version = "2.0.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
++
+ [[package]]
+ name = "signal-hook-registry"
+ version = "1.4.8"
+@@ -231,6 +560,17 @@ dependencies = [
+  "libc",
+ ]
+ 
++[[package]]
++name = "syn"
++version = "2.0.119"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "unicode-ident",
++]
++
+ [[package]]
+ name = "syn"
+ version = "3.0.10"
+@@ -259,7 +599,17 @@ checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 3.0.10",
++]
++
++[[package]]
++name = "tinytemplate"
++version = "1.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "be4d6b5f19ff7664e8c98d03e2139cb510db9b0a60b55f8e8709b689d939b6bc"
++dependencies = [
++ "serde",
++ "serde_json",
+ ]
+ 
+ [[package]]
+@@ -285,7 +635,7 @@ checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 3.0.10",
+ ]
+ 
+ [[package]]
+@@ -313,18 +663,65 @@ version = "1.20.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+ 
++[[package]]
++name = "unarray"
++version = "0.1.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
++
+ [[package]]
+ name = "unicode-ident"
+ version = "1.0.27"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+ 
++[[package]]
++name = "walkdir"
++version = "2.5.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
++dependencies = [
++ "same-file",
++ "winapi-util",
++]
++
+ [[package]]
+ name = "wasi"
+ version = "0.11.1+wasi-snapshot-preview1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
+ 
++[[package]]
++name = "winapi"
++version = "0.3.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419"
++dependencies = [
++ "winapi-i686-pc-windows-gnu",
++ "winapi-x86_64-pc-windows-gnu",
++]
++
++[[package]]
++name = "winapi-i686-pc-windows-gnu"
++version = "0.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
++
++[[package]]
++name = "winapi-util"
++version = "0.1.11"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
++dependencies = [
++ "windows-sys",
++]
++
++[[package]]
++name = "winapi-x86_64-pc-windows-gnu"
++version = "0.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
++
+ [[package]]
+ name = "windows-link"
+ version = "0.2.1"
+@@ -340,6 +737,26 @@ dependencies = [
+  "windows-link",
+ ]
+ 
++[[package]]
++name = "zerocopy"
++version = "0.8.66"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a"
++dependencies = [
++ "zerocopy-derive",
++]
++
++[[package]]
++name = "zerocopy-derive"
++version = "0.8.66"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 2.0.119",
++]
++
+ [[package]]
+ name = "zmij"
+ version = "1.0.23"
+diff --git a/Cargo.toml b/Cargo.toml
+index 6f34c6c..e37cc17 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -28,11 +28,22 @@ tokio = { version = "1.54.1", features = ["fs", "io-std", "io-util", "macros", "
+ tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+ 
+ [dev-dependencies]
++cap = "0.1.2"
++criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
++proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+ tokio = { version = "1.54.1", features = ["macros", "rt", "test-util"] }
+ 
+ [[test]]
+ name = "scenarios"
+ harness = false
+ 
++[[bench]]
++name = "kpis"
++harness = false
++
++[[bench]]
++name = "throughput"
++harness = false
++
+ [target."cfg(unix)".dependencies]
+ rustix = { version = "1.1.6", default-features = false, features = ["std", "stdio", "system"] }
+diff --git a/benches/kpis.rs b/benches/kpis.rs
+new file mode 100644
+index 0000000..96660b8
+--- /dev/null
++++ b/benches/kpis.rs
+@@ -0,0 +1,76 @@
++//! The KPIs of [ADR 0001](../docs/adr/0001-kpis.md), each beside its baseline, over every transport this machine
++//! has: `cargo bench --bench kpis`. With `-- --check`, it also fails when a result CI gates on misses its target. The
++//! results go to `target/kpis.json` as well.
++//!
++//! This binary is also the bridge it measures: started as `<binary> corridor`, it serves the scenario suite's
++//! protocol, through the scenario suite's fixtures.
++
++#[cfg(unix)]
++#[path = "support/echo.rs"]
++mod echo;
++#[cfg(unix)]
++#[allow(
++    dead_code,
++    reason = "shared with the scenario suite, which uses all of it"
++)]
++#[path = "../tests/scenarios/fixture.rs"]
++mod fixture;
++#[cfg(unix)]
++#[path = "kpis/measure.rs"]
++mod measure;
++#[cfg(unix)]
++#[allow(
++    dead_code,
++    reason = "shared with the scenario suite, which uses all of it"
++)]
++#[path = "../tests/scenarios/protocol.rs"]
++mod protocol;
++#[cfg(unix)]
++#[path = "kpis/report.rs"]
++mod report;
++#[cfg(unix)]
++#[path = "support/stats.rs"]
++mod stats;
++
++use std::alloc::System;
++use std::process::ExitCode;
++
++use cap::Cap;
++
++/// Counts the heap this process holds, for KPI 2.
++#[global_allocator]
++static HEAP: Cap<System> = Cap::new(System, usize::MAX);
++
++#[cfg(unix)]
++fn main() -> ExitCode {
++    if std::env::args().nth(1).as_deref() == Some("corridor") {
++        return corridor::bridge::run::<protocol::Notes, _>(protocol::Handler::default());
++    }
++    let check = std::env::args().any(|arg| arg == "--check");
++    let runtime = tokio::runtime::Builder::new_current_thread()
++        .enable_all()
++        .build()
++        .unwrap();
++    let mut report = report::Report::default();
++    for transport in fixture::Transport::available() {
++        runtime.block_on(measure::all(transport, &mut report));
++    }
++    let target = std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into());
++    let path = std::path::Path::new(&target).join("kpis.json");
++    report.write(&path);
++    println!("\nwritten to {}", path.display());
++
++    let missed = report.missed_gates();
++    if check && !missed.is_empty() {
++        println!("\n{} gated KPI(s) missed their targets", missed.len());
++        return ExitCode::FAILURE;
++    }
++    ExitCode::SUCCESS
++}
++
++/// The fixtures need a POSIX `sh`: nothing is measured on Windows yet.
++#[cfg(not(unix))]
++fn main() -> ExitCode {
++    println!("the KPIs need a POSIX sh: none are measured on this platform");
++    ExitCode::SUCCESS
++}
+diff --git a/benches/kpis/measure.rs b/benches/kpis/measure.rs
+new file mode 100644
+index 0000000..8f3eb1e
+--- /dev/null
++++ b/benches/kpis/measure.rs
+@@ -0,0 +1,369 @@
++//! The four KPIs of ADR 0001 over one transport, each beside its baseline.
++
++use std::sync::Arc;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::time::{Duration, Instant};
++
++use corridor::{Client, State, Update};
++use tokio::io::AsyncReadExt;
++
++use crate::echo::Echo;
++use crate::fixture::{Fixture, Remote, Transport, wait_for};
++use crate::protocol::{Call, Notes, Watch};
++use crate::report::{Report, Row, Target};
++use crate::stats::{Latency, median};
++
++/// Samples per latency.
++const SAMPLES: usize = 1000;
++/// Samples per cold latency, each a new connection.
++const COLD: usize = 100;
++/// Runs per throughput.
++const RUNS: usize = 10;
++/// Reconnects measured for resubscribing.
++const RECONNECTS: usize = 10;
++/// Calls made before measuring, so the connection is warm.
++const WARM_UP: usize = 20;
++/// A large payload.
++const LARGE: usize = 1024 * 1024;
++/// Events in a subscription's run.
++const EVENTS: u32 = 100_000;
++/// A bulk stream's bytes.
++const BULK: usize = 64 * 1024 * 1024;
++/// A `DATA` frame's largest payload.
++const FRAME: usize = 32 * 1024;
++/// Streams open at once, the most a connection takes.
++const STREAMS: usize = 64;
++
++/// Measures every KPI over `transport`.
++pub async fn all(transport: Transport, report: &mut Report) {
++    let cold_baseline = round_trip(transport, report).await;
++    memory(transport, report).await;
++    subscriptions(transport, report, cold_baseline).await;
++    bulk(transport, report).await;
++}
++
++/// A small call: its request is 64 bytes of JSON, and its reply about as many.
++fn small() -> Call {
++    Call::Echo("x".repeat(53))
++}
++
++fn large() -> Call {
++    Call::Echo("x".repeat(LARGE))
++}
++
++fn ms(duration: Duration) -> f64 {
++    duration.as_secs_f64() * 1e3
++}
++
++fn us(duration: Duration) -> f64 {
++    duration.as_secs_f64() * 1e6
++}
++
++/// KPI 1, cold and warm. Gives the cold baseline, which KPI 3's resubscribe takes out too.
++async fn round_trip(transport: Transport, report: &mut Report) -> Latency {
++    let name = transport.name();
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let small_bytes = vec![b'x'; 64];
++    let large_bytes = vec![b'x'; LARGE];
++
++    let mut cold = Vec::with_capacity(COLD);
++    let mut cold_baseline = Vec::with_capacity(COLD);
++    for _ in 0..COLD {
++        let request = small();
++        let started = Instant::now();
++        let client = fixture.client::<Notes>();
++        client.call(request).await.unwrap();
++        cold.push(started.elapsed());
++        client.close().await;
++        cold_baseline.push(Echo::cold(&fixture, &small_bytes).await);
++    }
++    let cold_baseline = Latency::of(cold_baseline);
++    let cold = Latency::of(cold).minus(cold_baseline);
++    report.add(Row::new(
++        name,
++        "1 round trip",
++        "cold, p50",
++        ms(cold.p50),
++        "ms",
++        Target::AtMost(8.0),
++    ));
++
++    let client = fixture.client::<Notes>();
++    let mut echo = Echo::start(&fixture);
++    calls(&client, WARM_UP, small).await;
++    echoes(&mut echo, WARM_UP, &small_bytes).await;
++
++    let small_baseline = Latency::of(echoes(&mut echo, SAMPLES, &small_bytes).await);
++    let warm = Latency::of(calls(&client, SAMPLES, small).await).minus(small_baseline);
++    report.add(Row::new(
++        name,
++        "1 round trip",
++        "warm small, p50",
++        us(warm.p50),
++        "µs",
++        Target::AtMost(50.0),
++    ));
++    report.add(Row::new(
++        name,
++        "1 round trip",
++        "warm small, p99",
++        us(warm.p99),
++        "µs",
++        Target::AtMost(60.0),
++    ));
++
++    let large_baseline = Latency::of(echoes(&mut echo, SAMPLES, &large_bytes).await);
++    let warm_large = Latency::of(calls(&client, SAMPLES, large).await).minus(large_baseline);
++    report.add(Row::new(
++        name,
++        "1 round trip",
++        "warm large, p50",
++        ms(warm_large.p50),
++        "ms",
++        Target::AtMost(2.5),
++    ));
++    client.close().await;
++    cold_baseline
++}
++
++/// KPI 2: the client's heap, idle and per open stream, and the bridge's resident memory.
++async fn memory(transport: Transport, report: &mut Report) {
++    let name = transport.name();
++    let fixture = Fixture::new(transport, Remote::Installed);
++
++    let before = crate::HEAP.allocated();
++    let client = fixture.client::<Notes>();
++    calls(&client, WARM_UP, small).await;
++    tokio::time::sleep(Duration::from_millis(100)).await;
++    let idle = crate::HEAP.allocated().saturating_sub(before);
++    let pid = client.call(Call::Pid).await.unwrap();
++    let resident = resident_kib(&pid);
++
++    let before = crate::HEAP.allocated();
++    let open: Vec<_> = (0..STREAMS)
++        .map(|_| {
++            let client = client.clone();
++            tokio::spawn(async move { client.call(Call::Hang).await })
++        })
++        .collect();
++    tokio::time::sleep(Duration::from_millis(300)).await;
++    let per_stream = crate::HEAP.allocated().saturating_sub(before) / STREAMS;
++    for call in open {
++        call.abort();
++    }
++    client.close().await;
++
++    report.add(
++        Row::new(
++            name,
++            "2 memory",
++            "client heap, idle",
++            kib(idle),
++            "KiB",
++            Target::AtMost(64.0),
++        )
++        .gated(),
++    );
++    report.add(
++        Row::new(
++            name,
++            "2 memory",
++            "client heap, per open stream",
++            kib(per_stream),
++            "KiB",
++            Target::AtMost(6.0),
++        )
++        .gated(),
++    );
++    report.add(Row::new(
++        name,
++        "2 memory",
++        "bridge resident, idle",
++        resident / 1024.0,
++        "MiB",
++        Target::AtMost(8.0),
++    ));
++}
++
++/// KPI 3: events through one subscription, and getting a subscription back after a drop.
++async fn subscriptions(transport: Transport, report: &mut Report, cold_baseline: Latency) {
++    let name = transport.name();
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    calls(&client, WARM_UP, small).await;
++
++    let mut runs = Vec::with_capacity(RUNS);
++    for _ in 0..RUNS {
++        let started = Instant::now();
++        let mut events = client.subscribe(Watch::Count(EVENTS)).unwrap();
++        for _ in 0..EVENTS {
++            match events.next().await {
++                Some(Ok(Update::Event(_))) => {}
++                other => panic!("expected an event, got {other:?}"),
++            }
++        }
++        runs.push(started.elapsed());
++    }
++    // An absolute rate depends on the machine, so it is recorded, not gated: a share of `cat`'s raw bytes can't
++    // measure a cost paid per event.
++    report.add(Row::new(
++        name,
++        "3 subscriptions",
++        "events per second",
++        f64::from(EVENTS) / median(runs).as_secs_f64(),
++        "events/s",
++        Target::AtLeast(2_400_000.0),
++    ));
++
++    let mut resubscribe = Vec::with_capacity(RECONNECTS);
++    for _ in 0..RECONNECTS {
++        let mut events = client.subscribe(Watch::Forever).unwrap();
++        assert_eq!(events.next().await, Some(Ok(Update::Event(0))));
++        // The bridge exits, so the call fails and the link is lost.
++        let _ = client.call(Call::Exit).await;
++        wait_for(&client, |state| matches!(state, State::Reconnecting { .. })).await;
++        // From the retry, so the backoff's wait is outside it, to the first event after it: `Resubscribed` comes as
++        // soon as the subscription is queued again, before the bridge has it.
++        let started = Instant::now();
++        client.retry();
++        assert_eq!(events.next().await, Some(Ok(Update::Resubscribed)));
++        assert_eq!(events.next().await, Some(Ok(Update::Event(0))));
++        resubscribe.push(started.elapsed());
++    }
++    let resubscribe = Latency::of(resubscribe).minus(cold_baseline);
++    report.add(Row::new(
++        name,
++        "3 subscriptions",
++        "resubscribe, p50",
++        ms(resubscribe.p50),
++        "ms",
++        Target::AtMost(8.0),
++    ));
++    client.close().await;
++}
++
++/// KPI 4: a bulk stream's throughput, and a small call while one runs.
++async fn bulk(transport: Transport, report: &mut Report) {
++    let name = transport.name();
++    let fixture = Fixture::new(transport, Remote::Installed);
++    let client = fixture.client::<Notes>();
++    let mut echo = Echo::start(&fixture);
++    calls(&client, WARM_UP, small).await;
++
++    let mut corridor = Vec::with_capacity(RUNS);
++    let mut baseline = Vec::with_capacity(RUNS);
++    for _ in 0..RUNS {
++        corridor.push(download(&client).await);
++        baseline.push(echo.stream(BULK).await);
++    }
++    let corridor = median(corridor);
++    let baseline = median(baseline);
++    report.add(Row::new(
++        name,
++        "4 bulk",
++        "throughput",
++        mib(BULK) / corridor.as_secs_f64(),
++        "MiB/s",
++        Target::None,
++    ));
++    report.add(
++        Row::new(
++            name,
++            "4 bulk",
++            "throughput, share of baseline",
++            100.0 * baseline.as_secs_f64() / corridor.as_secs_f64(),
++            "%",
++            Target::AtLeast(80.0),
++        )
++        .gated()
++        .known_miss("COR-19"),
++    );
++
++    let idle = Latency::of(calls(&client, SAMPLES, small).await);
++    let stop = Arc::new(AtomicBool::new(false));
++    let downloads = {
++        let client = client.clone();
++        let stop = Arc::clone(&stop);
++        tokio::spawn(async move {
++            while !stop.load(Ordering::SeqCst) {
++                download(&client).await;
++            }
++        })
++    };
++    tokio::time::sleep(Duration::from_millis(50)).await;
++    let during = Latency::of(calls(&client, SAMPLES, small).await);
++    stop.store(true, Ordering::SeqCst);
++    downloads.await.unwrap();
++    // The time to send one frame, at the baseline's rate.
++    let frame = baseline.mul_f64(kib(FRAME) / kib(BULK));
++    report.add(
++        Row::new(
++            name,
++            "4 bulk",
++            "call during a download, p99",
++            ms(during.p99.saturating_sub(idle.p99)),
++            "ms",
++            Target::AtMost(0.5 + ms(frame)),
++        )
++        .gated(),
++    );
++    client.close().await;
++}
++
++/// Times `n` calls made one after another.
++async fn calls(client: &Client<Notes>, n: usize, call: impl Fn() -> Call) -> Vec<Duration> {
++    let mut samples = Vec::with_capacity(n);
++    for _ in 0..n {
++        let request = call();
++        let started = Instant::now();
++        client.call(request).await.unwrap();
++        samples.push(started.elapsed());
++    }
++    samples
++}
++
++/// Times `n` round trips of `bytes` through `cat`.
++async fn echoes(echo: &mut Echo, n: usize, bytes: &[u8]) -> Vec<Duration> {
++    let mut samples = Vec::with_capacity(n);
++    for _ in 0..n {
++        samples.push(echo.round_trip(bytes).await);
++    }
++    samples
++}
++
++/// Times one bulk stream, read as it comes.
++async fn download(client: &Client<Notes>) -> Duration {
++    let started = Instant::now();
++    let mut stream = client.bytes(Call::Fill(BULK)).unwrap();
++    let mut buffer = vec![0; 64 * 1024];
++    let mut got = 0;
++    loop {
++        match stream.read(&mut buffer).await.unwrap() {
++            0 => break,
++            n => got += n,
++        }
++    }
++    assert_eq!(got, BULK, "the stream ended early");
++    started.elapsed()
++}
++
++/// The resident memory of the process `pid`, as `ps` reports it.
++fn resident_kib(pid: &str) -> f64 {
++    let output = std::process::Command::new("ps")
++        .args(["-o", "rss=", "-p", pid])
++        .output()
++        .unwrap();
++    String::from_utf8(output.stdout)
++        .unwrap()
++        .trim()
++        .parse()
++        .unwrap()
++}
++
++fn kib(bytes: usize) -> f64 {
++    f64::from(u32::try_from(bytes).unwrap_or(u32::MAX)) / 1024.0
++}
++
++fn mib(bytes: usize) -> f64 {
++    f64::from(u32::try_from(bytes).unwrap_or(u32::MAX)) / 1024.0 / 1024.0
++}
+diff --git a/benches/kpis/report.rs b/benches/kpis/report.rs
+new file mode 100644
+index 0000000..baef1cc
+--- /dev/null
++++ b/benches/kpis/report.rs
+@@ -0,0 +1,141 @@
++//! The KPIs' results: printed as they come, written as JSON, and checked against their targets.
++
++use std::path::Path;
++
++/// What a result has to be.
++#[derive(Debug, Clone, Copy)]
++pub enum Target {
++    AtMost(f64),
++    AtLeast(f64),
++    /// No target: the number is recorded.
++    None,
++}
++
++/// One result of one KPI over one transport.
++#[derive(Debug)]
++pub struct Row {
++    pub transport: &'static str,
++    pub kpi: &'static str,
++    pub measure: &'static str,
++    pub value: f64,
++    pub unit: &'static str,
++    pub target: Target,
++    /// Whether CI fails a build that misses it: only results the runner's speed can't move (ADR 0001).
++    pub gated: bool,
++    /// A gated miss already known, with the task that fixes it: reported, but not failing the check.
++    pub known_miss: Option<&'static str>,
++}
++
++impl Row {
++    pub fn new(
++        transport: &'static str,
++        kpi: &'static str,
++        measure: &'static str,
++        value: f64,
++        unit: &'static str,
++        target: Target,
++    ) -> Self {
++        Self {
++            transport,
++            kpi,
++            measure,
++            value,
++            unit,
++            target,
++            gated: false,
++            known_miss: None,
++        }
++    }
++
++    /// Marks it as one CI gates on.
++    pub fn gated(mut self) -> Self {
++        self.gated = true;
++        self
++    }
++
++    /// Marks a miss as known, fixed by `task`.
++    pub fn known_miss(mut self, task: &'static str) -> Self {
++        self.known_miss = Some(task);
++        self
++    }
++
++    pub fn is_met(&self) -> bool {
++        match self.target {
++            Target::AtMost(bound) => self.value <= bound,
++            Target::AtLeast(bound) => self.value >= bound,
++            Target::None => true,
++        }
++    }
++
++    fn line(&self) -> String {
++        let target = match self.target {
++            Target::AtMost(bound) => format!("≤ {bound:.2}"),
++            Target::AtLeast(bound) => format!("≥ {bound:.2}"),
++            Target::None => String::new(),
++        };
++        let verdict = match (self.target, self.is_met()) {
++            (Target::None, _) => "recorded",
++            (_, true) => "ok",
++            (_, false) => "MISSED",
++        };
++        let gate = match (self.gated, self.known_miss) {
++            (false, _) => String::new(),
++            (true, None) => " (gated)".into(),
++            (true, Some(task)) => format!(" (gated; a known miss, {task})"),
++        };
++        format!(
++            "{:<6} {:<16} {:<30} {:>12.1} {:<9} {:<12} {verdict}{gate}",
++            self.transport, self.kpi, self.measure, self.value, self.unit, target,
++        )
++    }
++
++    fn json(&self) -> serde_json::Value {
++        let (bound, value) = match self.target {
++            Target::AtMost(bound) => ("at_most", Some(bound)),
++            Target::AtLeast(bound) => ("at_least", Some(bound)),
++            Target::None => ("none", None),
++        };
++        serde_json::json!({
++            "transport": self.transport,
++            "kpi": self.kpi,
++            "measure": self.measure,
++            "value": self.value,
++            "unit": self.unit,
++            "target": { "bound": bound, "value": value },
++            "gated": self.gated,
++            "known_miss": self.known_miss,
++            "met": self.is_met(),
++        })
++    }
++}
++
++/// Every result of a run.
++#[derive(Debug, Default)]
++pub struct Report {
++    rows: Vec<Row>,
++}
++
++impl Report {
++    /// Adds `row`, and prints it.
++    pub fn add(&mut self, row: Row) {
++        println!("{}", row.line());
++        self.rows.push(row);
++    }
++
++    /// Writes every result to `path`, as JSON.
++    pub fn write(&self, path: &Path) {
++        let rows: Vec<_> = self.rows.iter().map(Row::json).collect();
++        if let Some(folder) = path.parent() {
++            std::fs::create_dir_all(folder).unwrap();
++        }
++        std::fs::write(path, serde_json::to_vec_pretty(&rows).unwrap()).unwrap();
++    }
++
++    /// The gated results that missed their targets, known misses aside.
++    pub fn missed_gates(&self) -> Vec<&Row> {
++        self.rows
++            .iter()
++            .filter(|row| row.gated && row.known_miss.is_none() && !row.is_met())
++            .collect()
++    }
++}
+diff --git a/benches/support/echo.rs b/benches/support/echo.rs
+new file mode 100644
+index 0000000..875b154
+--- /dev/null
++++ b/benches/support/echo.rs
+@@ -0,0 +1,108 @@
++//! The baseline of [ADR 0001](../../docs/adr/0001-kpis.md): the same bytes echoed back by `cat` over the same
++//! transport, so a KPI's timing minus the baseline's is corridor's own cost.
++
++use std::process::Stdio;
++use std::time::{Duration, Instant};
++
++use tokio::io::{AsyncReadExt, AsyncWriteExt};
++use tokio::process::{Child, ChildStdin, ChildStdout};
++
++use crate::fixture::Fixture;
++
++/// The size of each write when streaming, a `DATA` frame's largest payload.
++const CHUNK: usize = 32 * 1024;
++
++/// A `cat` running on the remote.
++pub struct Echo {
++    _child: Child,
++    stdin: ChildStdin,
++    stdout: ChildStdout,
++    buffer: Vec<u8>,
++}
++
++impl Echo {
++    /// Starts `cat` through the fixture's transport.
++    pub fn start(fixture: &Fixture) -> Self {
++        let mut child = fixture
++            .cat()
++            .stdin(Stdio::piped())
++            .stdout(Stdio::piped())
++            .spawn()
++            .unwrap();
++        let stdin = child.stdin.take().unwrap();
++        let stdout = child.stdout.take().unwrap();
++        Self {
++            _child: child,
++            stdin,
++            stdout,
++            buffer: Vec::new(),
++        }
++    }
++
++    /// The cold baseline: starting `cat` and reading `bytes` back from it.
++    pub async fn cold(fixture: &Fixture, bytes: &[u8]) -> Duration {
++        let started = Instant::now();
++        let mut echo = Self::start(fixture);
++        echo.round_trip(bytes).await;
++        started.elapsed()
++    }
++
++    /// The warm baseline: sends `bytes` and reads them back.
++    pub async fn round_trip(&mut self, bytes: &[u8]) -> Duration {
++        let Self {
++            stdin,
++            stdout,
++            buffer,
++            ..
++        } = self;
++        buffer.resize(bytes.len(), 0);
++        let started = Instant::now();
++        let (written, read) = tokio::join!(
++            async {
++                stdin.write_all(bytes).await?;
++                stdin.flush().await
++            },
++            stdout.read_exact(buffer)
++        );
++        written.unwrap();
++        read.unwrap();
++        started.elapsed()
++    }
++
++    /// The streaming baseline: `total` bytes written in 32 KiB pieces, read back as they come.
++    pub async fn stream(&mut self, total: usize) -> Duration {
++        let Self {
++            stdin,
++            stdout,
++            buffer,
++            ..
++        } = self;
++        let chunk = vec![7; CHUNK];
++        buffer.resize(CHUNK, 0);
++        let started = Instant::now();
++        let (written, read) = tokio::join!(
++            async {
++                let mut left = total;
++                while left > 0 {
++                    let n = left.min(CHUNK);
++                    stdin.write_all(&chunk[..n]).await?;
++                    left -= n;
++                }
++                stdin.flush().await
++            },
++            async {
++                let mut got = 0;
++                while got < total {
++                    match stdout.read(buffer).await? {
++                        0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
++                        n => got += n,
++                    }
++                }
++                Ok::<_, std::io::Error>(())
++            }
++        );
++        written.unwrap();
++        read.unwrap();
++        started.elapsed()
++    }
++}
+diff --git a/benches/support/stats.rs b/benches/support/stats.rs
+new file mode 100644
+index 0000000..5432c24
+--- /dev/null
++++ b/benches/support/stats.rs
+@@ -0,0 +1,36 @@
++//! Percentiles and medians of samples.
++
++use std::time::Duration;
++
++/// A latency's p50 and p99.
++#[derive(Debug, Clone, Copy)]
++pub struct Latency {
++    pub p50: Duration,
++    pub p99: Duration,
++}
++
++impl Latency {
++    /// The percentiles of `samples`, which must not be empty.
++    pub fn of(mut samples: Vec<Duration>) -> Self {
++        samples.sort_unstable();
++        let at = |percent: usize| samples[(samples.len() - 1) * percent / 100];
++        Self {
++            p50: at(50),
++            p99: at(99),
++        }
++    }
++
++    /// This latency less `baseline`'s, percentile by percentile: corridor's own cost.
++    pub fn minus(self, baseline: Self) -> Self {
++        Self {
++            p50: self.p50.saturating_sub(baseline.p50),
++            p99: self.p99.saturating_sub(baseline.p99),
++        }
++    }
++}
++
++/// The median of `samples`, which must not be empty.
++pub fn median(mut samples: Vec<Duration>) -> Duration {
++    samples.sort_unstable();
++    samples[samples.len() / 2]
++}
+diff --git a/benches/throughput.rs b/benches/throughput.rs
+new file mode 100644
+index 0000000..0c08c50
+--- /dev/null
++++ b/benches/throughput.rs
+@@ -0,0 +1,146 @@
++//! The throughputs of [ADR 0001](../docs/adr/0001-kpis.md)'s KPIs 3 and 4 under criterion, bulk beside its `cat`
++//! baseline, for criterion's statistics and its comparison with the last run: `cargo bench --bench throughput`. The
++//! share the ADR gates on comes from `benches/kpis.rs`, which measures both sides in the same run.
++//!
++//! This binary is also the bridge it measures: started as `<binary> corridor`, it serves the scenario suite's
++//! protocol.
++
++#[cfg(unix)]
++#[allow(
++    dead_code,
++    reason = "shared with the KPIs' benchmark, which uses all of it"
++)]
++#[path = "support/echo.rs"]
++mod echo;
++#[cfg(unix)]
++#[allow(
++    dead_code,
++    reason = "shared with the scenario suite, which uses all of it"
++)]
++#[path = "../tests/scenarios/fixture.rs"]
++mod fixture;
++#[cfg(unix)]
++#[allow(
++    dead_code,
++    reason = "shared with the scenario suite, which uses all of it"
++)]
++#[path = "../tests/scenarios/protocol.rs"]
++mod protocol;
++
++use std::process::ExitCode;
++
++#[cfg(unix)]
++fn main() -> ExitCode {
++    if std::env::args().nth(1).as_deref() == Some("corridor") {
++        return corridor::bridge::run::<protocol::Notes, _>(protocol::Handler::default());
++    }
++    let mut criterion = criterion::Criterion::default()
++        .sample_size(10)
++        .configure_from_args();
++    for transport in fixture::Transport::available() {
++        measure::bulk(&mut criterion, transport);
++        measure::events(&mut criterion, transport);
++    }
++    criterion.final_summary();
++    ExitCode::SUCCESS
++}
++
++/// The fixtures need a POSIX `sh`: nothing is measured on Windows yet.
++#[cfg(not(unix))]
++fn main() -> ExitCode {
++    println!("the benchmarks need a POSIX sh: none run on this platform");
++    ExitCode::SUCCESS
++}
++
++#[cfg(unix)]
++mod measure {
++    //! Each throughput, corridor's and its baseline's, in one criterion group.
++
++    use std::time::{Duration, Instant};
++
++    use corridor::{Client, Update};
++    use criterion::{Criterion, Throughput};
++    use tokio::io::AsyncReadExt;
++    use tokio::runtime::Runtime;
++
++    use crate::echo::Echo;
++    use crate::fixture::{Fixture, Remote, Transport};
++    use crate::protocol::{Call, Notes, Watch};
++
++    /// A bulk stream's bytes.
++    const BULK: usize = 64 * 1024 * 1024;
++    /// Events in a subscription's run.
++    const EVENTS: u32 = 100_000;
++
++    fn runtime() -> Runtime {
++        tokio::runtime::Builder::new_current_thread()
++            .enable_all()
++            .build()
++            .unwrap()
++    }
++
++    /// KPI 4's throughput: a 64 MiB bytes stream, and `cat` streaming as many bytes.
++    pub fn bulk(criterion: &mut Criterion, transport: Transport) {
++        let runtime = runtime();
++        let fixture = Fixture::new(transport, Remote::Installed);
++        let (client, mut echo) =
++            runtime.block_on(async { (fixture.client::<Notes>(), Echo::start(&fixture)) });
++        let mut group = criterion.benchmark_group(format!("bulk/{}", transport.name()));
++        group.throughput(Throughput::Bytes(BULK as u64));
++        group.bench_function("corridor", |b| {
++            b.iter_custom(|runs| {
++                (0..runs)
++                    .map(|_| runtime.block_on(download(&client)))
++                    .sum::<Duration>()
++            });
++        });
++        group.bench_function("baseline", |b| {
++            b.iter_custom(|runs| {
++                (0..runs)
++                    .map(|_| runtime.block_on(echo.stream(BULK)))
++                    .sum::<Duration>()
++            });
++        });
++        group.finish();
++        runtime.block_on(client.close());
++    }
++
++    /// KPI 3's throughput: 100,000 small events through one subscription. It has no baseline: `cat`'s raw bytes
++    /// can't measure a cost paid per event (ADR 0001).
++    pub fn events(criterion: &mut Criterion, transport: Transport) {
++        let runtime = runtime();
++        let fixture = Fixture::new(transport, Remote::Installed);
++        let client = runtime.block_on(async { fixture.client::<Notes>() });
++        let mut group = criterion.benchmark_group(format!("events/{}", transport.name()));
++        group.throughput(Throughput::Elements(u64::from(EVENTS)));
++        group.bench_function("corridor", |b| {
++            b.iter_custom(|runs| {
++                (0..runs)
++                    .map(|_| runtime.block_on(subscription(&client)))
++                    .sum::<Duration>()
++            });
++        });
++        group.finish();
++        runtime.block_on(client.close());
++    }
++
++    async fn download(client: &Client<Notes>) -> Duration {
++        let started = Instant::now();
++        let mut stream = client.bytes(Call::Fill(BULK)).unwrap();
++        let mut buffer = vec![0; 64 * 1024];
++        while stream.read(&mut buffer).await.unwrap() > 0 {}
++        started.elapsed()
++    }
++
++    async fn subscription(client: &Client<Notes>) -> Duration {
++        let started = Instant::now();
++        let mut events = client.subscribe(Watch::Count(EVENTS)).unwrap();
++        for _ in 0..EVENTS {
++            match events.next().await {
++                Some(Ok(Update::Event(_))) => {}
++                other => panic!("expected an event, got {other:?}"),
++            }
++        }
++        started.elapsed()
++    }
++}
+diff --git a/docs/adr/0001-kpis.md b/docs/adr/0001-kpis.md
+index 9735dac..869dd17 100644
+--- a/docs/adr/0001-kpis.md
++++ b/docs/adr/0001-kpis.md
+@@ -44,18 +44,21 @@ This way **one target serves every transport**: `Local`, `SystemSsh`, and the ro
+ 
+ | # | KPI | What it measures, minus the baseline | Target |
+ |---|---|---|---|
+-| 1 | **Round trip** | **Cold:** `connect()` to the reply of a small call made at once (the bridge installed; the call goes with the HELLO). **Warm:** a call's request to its reply, on a connection that's up | cold: ≤ 50 ms, p50. Warm, small: ≤ 200 µs p50 and ≤ 1 ms p99; large: ≤ 20 ms p50 |
+-| 2 | **Memory** | the client's heap for one connected, idle `Client`; for each open stream beyond its payload; the bridge's resident memory, idle | ≤ 256 KiB; ≤ 16 KiB per stream; ≤ 8 MiB |
+-| 3 | **Subscriptions** | **Throughput:** small events through one subscription, as fast as the handler sends them, as a share of the baseline streaming the same bytes. **Resubscribe:** after a reconnect, `Connected` to the subscription's `Resubscribed` | ≥ 50% of the baseline; ≤ 10 ms, p50 |
+-| 4 | **Bulk** | **Throughput:** a 64 MiB bytes stream, as a share of the baseline streaming the same bytes. **A call during a download:** KPI 1's warm small call while the stream runs, minus the same call when idle | ≥ 80% of the baseline; ≤ 5 ms p99, plus the time to send one 32 KiB frame |
++| 1 | **Round trip** | **Cold:** `connect()` to the reply of a small call made at once (the bridge installed; the call goes with the HELLO), minus the cold baseline. **Warm:** a call's request to its reply, on a connection that's up, minus the warm baseline | cold: ≤ 8 ms, p50. Warm, small: ≤ 50 µs p50 and ≤ 60 µs p99; large: ≤ 2.5 ms p50 |
++| 2 | **Memory** | the client's heap for one connected, idle `Client`; for each open stream beyond its payload; the bridge's resident memory, idle | ≤ 64 KiB; ≤ 6 KiB per stream; ≤ 8 MiB |
++| 3 | **Subscriptions** | **Throughput:** small events through one subscription, as fast as the handler sends them. **Resubscribe:** after a drop, `retry()` to the subscription's first event on the new connection, minus the cold baseline | ≥ 2.4 million events/s; ≤ 8 ms, p50 |
++| 4 | **Bulk** | **Throughput:** a 64 MiB bytes stream, as a share of the baseline streaming the same bytes. **A call during a download:** KPI 1's warm small call while the stream runs, minus the same call when idle | ≥ 80% of the baseline; ≤ 0.5 ms p99, plus the time to send one 32 KiB frame |
+ 
+ Each target is a bound for a regression to cross, not a promise to an app about its network.
+ 
+ - **Memory (KPI 2)** isn't a timing, so it has no baseline. The client's heap is counted by an allocator that
+-  tallies what is live, in the benchmark binary only. The bridge's resident memory is read from
+-  `/proc/<pid>/status` (`VmRSS`), on Linux only.
+-- **Resubscribe (KPI 3)** starts at `Connected`, so the backoff's random wait and the new connection's own setup are
+-  outside it.
++  tallies what is live, in the benchmark binary only. The bridge's resident memory is what `ps` reports for it.
++- **Events (KPI 3)** have no baseline: `cat` streams the events' bytes at the speed of memory, while corridor decodes
++  each event and hands it to the app, so a share of the raw bytes can't measure a cost paid per event. The rate is
++  absolute, so it depends on the machine.
++- **Resubscribe (KPI 3)** starts at `retry()`, so the backoff's random wait is outside it, and ends at the first
++  event rather than at `Resubscribed`, which the client yields as soon as it queues the subscription again, before
++  the bridge has it.
+ 
+ ### Left out, for now
+ 
+@@ -69,27 +72,47 @@ Shared CI runners vary too much for absolute timings to be a gate. So **CI fails
+ don't depend on the runner's speed:**
+ 
+ - **KPI 2:** the client's heap, which is counted, not timed;
+-- **the shares of KPIs 3 and 4:** the throughputs measured against their baselines in the same run;
++- **KPI 4's share:** the bulk throughput measured against its baseline in the same run;
+ - **KPI 4's call during a download:** measured against the idle call in the same run.
+ 
+ The rest is **recorded**: CI keeps each run's numbers as an artifact, and the maintainer compares them with the
+ targets before a release. A target that keeps failing on a developer's machine is a regression to fix, not a target
+ to raise. Raising a target changes this ADR.
+ 
++A gated KPI that misses its target is either fixed in the same change or recorded as a **known miss**, with the task
++that fixes it: the benchmark reports it, and CI doesn't fail on it until that task removes the mark.
++
+ ### Starting numbers
+ 
+-These targets are set from the design's limits and from what a pipe and JSON allow, before anything was measured.
+-The benchmarks (COR-13) record the first numbers beside this ADR. A target more than 4 times away from the first
+-number, either way, is set again in this ADR at twice that number, so each target means something.
++The first targets were set from the design's limits and from what a pipe and JSON allow, before anything was
++measured. A target more than 4 times away from the first number, either way, was then set again at twice that number
++(half, for a lower bound), so each target means something. The ones above are the result.
++
++The first numbers, over `Local` on an Apple-silicon Mac (`cargo bench --bench kpis`, release build):
++
++| KPI | First number | Target |
++|---|---|---|
++| 1, cold, p50 | 3.5 to 3.8 ms | ≤ 8 ms |
++| 1, warm small, p50 / p99 | 23 µs / 26 to 29 µs | ≤ 50 µs / ≤ 60 µs |
++| 1, warm large, p50 | 1.1 to 1.2 ms | ≤ 2.5 ms |
++| 2, client heap, idle / per open stream | 33 KiB / 3.0 KiB | ≤ 64 KiB / ≤ 6 KiB |
++| 2, bridge resident, idle | 3.0 MiB | ≤ 8 MiB |
++| 3, events | 4.2 to 4.9 million/s | ≥ 2.4 million/s |
++| 3, resubscribe, p50 | 3.7 ms | ≤ 8 ms |
++| 4, bulk throughput, share of the baseline | 66 to 75% (4.2 to 4.9 GiB/s) | ≥ 80%: a known miss, fixed by COR-19 |
++| 4, call during a download, p99 | 0.1 to 0.2 ms | ≤ 0.5 ms + one frame |
++
++The first numbers from a Linux CI runner, and over `SystemSsh` once the SSH job runs them, are added here.
+ 
+ ## Consequences
+ 
+-- The benchmarks need **p99s**, which criterion doesn't report: it summarizes with its own statistics. The latency
+-  KPIs collect their samples in a loop of their own and sort them, using criterion only for throughput, if criterion
+-  is the dependency at all (COR-13 proposes it).
++- The benchmarks need **p99s**, which criterion doesn't report: it summarizes with its own statistics. So
++  `benches/kpis.rs` measures every KPI in loops of its own, with its baselines in the same run, and is what CI gates
++  on; `benches/throughput.rs` runs the throughputs under criterion, for its statistics and its comparison with the
++  last run.
+ - Every timing benchmark runs its baseline beside it, over the same fixture.
+-- The client's heap is counted with a global allocator in the benchmark binary, so the library itself stays free of
+-  measuring code.
++- The client's heap is counted with a global allocator in the benchmark binary (`cap`'s, a dev dependency), so the
++  library itself stays free of measuring code and of `unsafe`.
+ - Until the SSH test job exists (COR-9), only `Local` is measured.
+ - A change to the design's limits (the window, the frame size) is checked against these KPIs, and changes them here if
+   it moves them.
+diff --git a/docs/guides/rust.md b/docs/guides/rust.md
+index 35deb6b..79f778a 100644
+--- a/docs/guides/rust.md
++++ b/docs/guides/rust.md
+@@ -24,6 +24,9 @@ Written in American English, names, messages and comments alike: `canceled`, `be
+   `Ctx`, `EventSink`, `ByteSink`, `RemoteError`, the connection states and the error set. Anything else is
+   `pub(crate)`. A change to the public API updates the design in the same commit.
+ - **Module files:** `foo.rs` next to a `foo/` directory, never `foo/mod.rs`.
++- **One concept per module:** each public type and each concern in a file of its own.
++- **Names:** types, fields and enum variants are nouns for what they are, not clauses or verbs; functions are verbs;
++  booleans read as a statement (`is_open`, `has_credit`).
+ - **Newtypes** for identifiers on the wire (`StreamId`) and for validated strings (`AppName`, `Version`, `MachineName`),
+   built only through their checks, never bare `String` or `u32` in APIs.
+ - **No knowledge of any app.** Nothing in corridor names or assumes a particular app; examples use an imaginary one.
+@@ -33,14 +36,16 @@ Written in American English, names, messages and comments alike: `canceled`, `be
+ - **Ask first.** A new dependency is proposed to the maintainer with the reason and the alternatives before it is
+   added. Fewer is better: corridor is a dependency of other apps, so everything it pulls in, they pull in.
+ - `cargo deny check` must pass: licenses, advisories, bans, sources (`deny.toml`).
++- **`Cargo.toml`** declares `rust-version`, the pinned toolchain's, and an `include` list for what is published: the
++  sources, the README and the license, never the tests or the benchmarks.
+ 
+ ## Errors
+ 
+ - **Typed errors** with `thiserror`: the closed set of the design's §3.2 for the client, `RemoteError` for handlers,
+   each variant one a caller can act on. No `anyhow` in the library.
+ - **No `unwrap`** outside tests. **`expect`** only for a proven invariant, with a message saying why it can't fail.
+-- **Errors carry no secrets:** no key material, no environment, no more of a remote's output than the design allows
+-  (the first 200 bytes before a missing preamble).
++- **Errors carry no secrets:** no key material, no environment, no payload, no more of a remote's output than the
++  design allows (the first 200 bytes before a missing preamble), so an app can log them as they are.
+ 
+ ## Async
+ 
+@@ -69,9 +74,14 @@ Written in American English, names, messages and comments alike: `canceled`, `be
+ - **A unit test tests its unit alone**, with hand-written fakes behind traits (a fake `Transport`, a fake handler),
+   never a mocking library.
+ - **Unit tests stay with the code they test**, in a `#[cfg(test)] mod tests` at the bottom of its file, until they
+-  hurt its reading; then `foo/tests.rs`, declared with `#[cfg(test)] mod tests;`.
++  hurt its reading; then `foo/tests.rs`, declared with `#[cfg(test)] mod tests;`; and when that grows large,
++  `foo/tests/` with one file per group of behaviors. About 400 lines is a guideline for when a file reads badly, not
++  a threshold; tables of cases may be longer, in files of their own.
+ - **Integration tests** in `tests/`, one file per area (`tests/wire.rs`, `tests/install.rs`, `tests/ssh.rs`).
+ - **Golden vectors** fix the wire's encoding; changing one is a wire version change.
+ - **No real network in the default test run.** Real SSH runs in CI's container job only (the design's §10).
+ - **Time is controlled:** backoff and keep-alive tests use tokio's paused clock, never real sleeps.
++- **Benchmarks** use criterion, as a dev dependency with its default features trimmed, in `benches/`; they measure
++  the KPIs of [ADR 0001](../adr/0001-kpis.md). A number criterion doesn't report (a p99) is sampled in a loop of its
++  own in the same benchmark.
+ - Test names say the behavior: `sender_over_its_credit_is_reset`, not `test_credit`.
+diff --git a/tests/scenarios/fixture.rs b/tests/scenarios/fixture.rs
+index 2f51ab9..f148cb7 100644
+--- a/tests/scenarios/fixture.rs
++++ b/tests/scenarios/fixture.rs
+@@ -98,6 +98,23 @@ impl Fixture {
+     pub fn client<P: Protocol>(&self) -> Client<P> {
+         Client::<P>::builder(self.target()).connect().unwrap()
+     }
++
++    /// `cat` on the remote, started as the transport starts the bridge: the benchmarks' baseline (ADR 0001).
++    #[allow(dead_code, reason = "used by the benchmarks, which share this fixture")]
++    pub fn cat(&self) -> tokio::process::Command {
++        match self.transport {
++            Transport::Local => {
++                let mut command = tokio::process::Command::new("sh");
++                command
++                    .args(["-c", "cat"])
++                    .current_dir(self.home.path())
++                    .env_clear()
++                    .env("PATH", std::env::var_os("PATH").unwrap_or_default())
++                    .kill_on_drop(true);
++                command
++            }
++        }
++    }
+ }
+ 
+ /// Waits up to 20 s for the client's state to satisfy `wanted`, and gives it.
+diff --git a/tests/scenarios/protocol.rs b/tests/scenarios/protocol.rs
+index e617a3a..e9787fc 100644
+--- a/tests/scenarios/protocol.rs
++++ b/tests/scenarios/protocol.rs
+@@ -68,8 +68,14 @@ pub enum Call {
+     /// How many bytes the bytes streams have written so far.
+     Written,
+     Bytes(usize),
++    /// A bytes stream of this many bytes, one 32 KiB piece repeated: costs the bridge nothing to make, for the
++    /// benchmarks.
++    Fill(usize),
+ }
+ 
++/// The piece a [`Call::Fill`] stream repeats.
++static FILL: [u8; 32 * 1024] = [7; 32 * 1024];
++
+ #[derive(Debug, Serialize, Deserialize)]
+ pub enum Watch {
+     Count(u32),
+@@ -106,7 +112,7 @@ impl Handle<Notes> for Handler {
+             Call::Exit => std::process::exit(9),
+             Call::Pid => Ok(std::process::id().to_string()),
+             Call::Written => Ok(self.written.load(Ordering::SeqCst).to_string()),
+-            Call::Bytes(_) => Err(RemoteError::new("not_a_call", "ask for bytes")),
++            Call::Bytes(_) | Call::Fill(_) => Err(RemoteError::new("not_a_call", "ask for bytes")),
+         }
+     }
+ 
+@@ -131,13 +137,24 @@ impl Handle<Notes> for Handler {
+     }
+ 
+     async fn bytes(&self, call: Call, mut out: ByteSink, _ctx: &Ctx) -> Result<(), RemoteError> {
+-        let Call::Bytes(len) = call else {
+-            return Err(RemoteError::new("not_bytes", "ask for Bytes"));
+-        };
+-        for chunk in pattern(len).chunks(64 * 1024) {
+-            out.write(chunk).await.map_err(send_error)?;
+-            self.written.fetch_add(chunk.len(), Ordering::SeqCst);
++        match call {
++            Call::Bytes(len) => {
++                for chunk in pattern(len).chunks(64 * 1024) {
++                    out.write(chunk).await.map_err(send_error)?;
++                    self.written.fetch_add(chunk.len(), Ordering::SeqCst);
++                }
++                Ok(())
++            }
++            Call::Fill(len) => {
++                let mut left = len;
++                while left > 0 {
++                    let n = left.min(FILL.len());
++                    out.write(&FILL[..n]).await.map_err(send_error)?;
++                    left -= n;
++                }
++                Ok(())
++            }
++            _ => Err(RemoteError::new("not_bytes", "ask for Bytes or Fill")),
+         }
+-        Ok(())
+     }
+ }

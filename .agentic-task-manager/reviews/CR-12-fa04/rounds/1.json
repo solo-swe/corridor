@@ -1,0 +1,77 @@
+{
+  "number": 1,
+  "kind": {
+    "kind": "range",
+    "base": "c30d2690da09ad4e7c3597103234e70d92d3a06c",
+    "head": "8752a17df95b3b4eb56668ffb80cdceb965643dd"
+  },
+  "files": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "Cargo.lock",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "Cargo.toml",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "benches/kpis.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "benches/kpis/measure.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "benches/kpis/report.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "benches/support/echo.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "benches/support/stats.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "benches/throughput.rs",
+      "status": "added",
+      "binary": false
+    },
+    {
+      "path": "docs/adr/0001-kpis.md",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "docs/guides/rust.md",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/fixture.rs",
+      "status": "modified",
+      "binary": false
+    },
+    {
+      "path": "tests/scenarios/protocol.rs",
+      "status": "modified",
+      "binary": false
+    }
+  ],
+  "by": "claude:3d78b292",
+  "at": "2026-12-03T06:58:23Z"
+}

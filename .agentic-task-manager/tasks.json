@@ -1149,7 +1149,7 @@
         "docs/guides/rust.md"
       ],
       "created_at": "2026-12-03T06:54:59Z",
-      "updated_at": "2026-12-03T07:23:25Z",
+      "updated_at": "2026-12-03T07:25:46Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1161,7 +1161,8 @@
       "sprint": "Corridor on SSH",
       "number": 20,
       "started_at": "2026-12-03T07:23:25Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "0cb9458d1024c7edbd875fb1a2de6969773ab562"
     }
   ]
 }
