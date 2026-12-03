@@ -1,0 +1,101 @@
+diff --git a/docs/adr/0001-kpis.md b/docs/adr/0001-kpis.md
+new file mode 100644
+index 0000000..78659a4
+--- /dev/null
++++ b/docs/adr/0001-kpis.md
+@@ -0,0 +1,95 @@
++# ADR 0001: corridor's KPIs
++
++**Status:** proposed
++
++## Context
++
++corridor sits between an app and its remote side, so every call, event and byte the app sends pays corridor's cost
++on top of the network's. What that cost may be has not been written down, so nothing says when a change makes
++corridor slower, and the benchmarks have nothing to measure against.
++
++Most timings also depend on the network: its round trip, its bandwidth, and `ssh`'s handshake. Those differ from one
++user to the next and aren't corridor's to improve. So corridor's KPIs measure **corridor's own cost**, with the
++network taken out.
++
++[The design](../design.md) fixes the limits the KPIs work within: 4 MiB per message, 32 KiB per `DATA` frame, a
++1 MiB credit window, 64 open streams, and interactive streams before bulk ones (§5).
++
++## Decision
++
++### The network taken out: the baseline
++
++Every timing is measured beside a **baseline**: the same bytes echoed back by `cat` over the same transport, in the
++same run. A KPI's timing is corridor's result **minus the baseline's**.
++
++- **Warm:** an open channel to `cat`, sent the same request bytes; the baseline is the time to read them back. Over
++  SSH, that's one network round trip and `sshd`'s relaying. Over `Local`, it's a pipe's.
++- **Cold:** a new `cat` started through the transport (`ssh <host> cat`, or `Local`'s `sh -c cat`), sent one line;
++  the baseline is the time from starting it to reading the line back. Over SSH, that's the connection, its
++  handshake and one round trip.
++
++This way **one target serves every transport**: `Local`, `SystemSsh`, and the routes to come.
++
++### How everything is measured
++
++- A **release build**, against the scenario suite's fixtures (`tests/scenarios/`), so every transport runs the same
++  code and the same bridge.
++- **Payloads:** *small* is a call whose request and reply are each 64 bytes of JSON; *large* is 1 MiB.
++- **Latencies** are reported as p50 and p99 over at least 1,000 samples (100 for cold); **throughputs** as the median
++  of at least 10 runs.
++- **Transports:** `Local` on every CI runner and on a developer's machine; `SystemSsh` against the CI container's
++  sshd (COR-9) once that job exists.
++
++### The KPIs
++
++| # | KPI | What it measures, minus the baseline | Target |
++|---|---|---|---|
++| 1 | **Round trip** | **Cold:** `connect()` to the reply of a small call made at once (the bridge installed; the call goes with the HELLO). **Warm:** a call's request to its reply, on a connection that's up | cold: ≤ 50 ms, p50. Warm, small: ≤ 200 µs p50 and ≤ 1 ms p99; large: ≤ 20 ms p50 |
++| 2 | **Memory** | the client's heap for one connected, idle `Client`; for each open stream beyond its payload; the bridge's resident memory, idle | ≤ 256 KiB; ≤ 16 KiB per stream; ≤ 8 MiB |
++| 3 | **Subscriptions** | **Throughput:** small events through one subscription, as fast as the handler sends them, as a share of the baseline streaming the same bytes. **Resubscribe:** after a reconnect, `Connected` to the subscription's `Resubscribed` | ≥ 50% of the baseline; ≤ 10 ms, p50 |
++| 4 | **Bulk** | **Throughput:** a 64 MiB bytes stream, as a share of the baseline streaming the same bytes. **A call during a download:** KPI 1's warm small call while the stream runs, minus the same call when idle | ≥ 80% of the baseline; ≤ 5 ms p99, plus the time to send one 32 KiB frame |
++
++Each target is a bound for a regression to cross, not a promise to an app about its network.
++
++- **Memory (KPI 2)** isn't a timing, so it has no baseline. The client's heap is counted by an allocator that
++  tallies what is live, in the benchmark binary only. The bridge's resident memory is read from
++  `/proc/<pid>/status` (`VmRSS`), on Linux only.
++- **Resubscribe (KPI 3)** starts at `Connected`, so the backoff's random wait and the new connection's own setup are
++  outside it.
++
++### Left out, for now
++
++The install of a bridge, reconnect time as a whole, the cost of many open streams on a call's latency, and the wire's
++encoding alone. Each can become a KPI of its own once one of the four points to it. Detecting a hung bridge (a ping
++after 30 s of silence, then 30 s more, §7.2) is the design's timing, tested on a paused clock rather than measured.
++
++### What CI checks, and what it records
++
++Shared CI runners vary too much for absolute timings to be a gate. So **CI fails a build only on the KPIs that
++don't depend on the runner's speed:**
++
++- **KPI 2:** the client's heap, which is counted, not timed;
++- **the shares of KPIs 3 and 4:** the throughputs measured against their baselines in the same run;
++- **KPI 4's call during a download:** measured against the idle call in the same run.
++
++The rest is **recorded**: CI keeps each run's numbers as an artifact, and the maintainer compares them with the
++targets before a release. A target that keeps failing on a developer's machine is a regression to fix, not a target
++to raise. Raising a target changes this ADR.
++
++### Starting numbers
++
++These targets are set from the design's limits and from what a pipe and JSON allow, before anything was measured.
++The benchmarks (COR-13) record the first numbers beside this ADR. A target more than 4 times away from the first
++number, either way, is set again in this ADR at twice that number, so each target means something.
++
++## Consequences
++
++- The benchmarks need **p99s**, which criterion doesn't report: it summarizes with its own statistics. The latency
++  KPIs collect their samples in a loop of their own and sort them, using criterion only for throughput, if criterion
++  is the dependency at all (COR-13 proposes it).
++- Every timing benchmark runs its baseline beside it, over the same fixture.
++- The client's heap is counted with a global allocator in the benchmark binary, so the library itself stays free of
++  measuring code.
++- Until the SSH test job exists (COR-9), only `Local` is measured.
++- A change to the design's limits (the window, the frame size) is checked against these KPIs, and changes them here if
++  it moves them.

@@ -1,0 +1,12 @@
+diff --git a/docs/adr/0001-kpis.md b/docs/adr/0001-kpis.md
+index 78659a4..9735dac 100644
+--- a/docs/adr/0001-kpis.md
++++ b/docs/adr/0001-kpis.md
+@@ -1,6 +1,6 @@
+ # ADR 0001: corridor's KPIs
+ 
+-**Status:** proposed
++**Status:** accepted
+ 
+ ## Context
+ 

@@ -698,13 +698,13 @@
       "description": "Decide what corridor measures and what counts as good, before any benchmark is written. Agreed in CR-2.\n\n## Change\n`docs/adr/0001-kpis.md`, the repository's first ADR (context, decision, consequences). For each KPI: what it measures, how (which fixture and payload sizes, cold or warm), the unit, and a target or budget per transport where one can be set now (`Local` first; `SystemSsh` against the CI container later). Candidates to decide on:\n- time to connect: cold, and with a pipelined first call;\n- call round trip, p50 and p99, small and 1 MiB payloads;\n- bytes-stream throughput;\n- call latency while a download runs (interactive before bulk, [the design](docs/design.md) §5);\n- subscription events per second;\n- the cost of an open stream, up to the 64 limit;\n- memory per connection;\n- time to reconnect after a drop, and to `Resubscribed`;\n- time to install a bridge of a few MB;\n- frame encode and decode throughput (the wire alone).\n\nAlso which of them CI checks against a budget, and which are only recorded.\n\n## Review\nWith the user: commit the draft, open its review with `atm review create --file docs/adr/0001-kpis.md`, and settle it there.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "docs/adr/0001-kpis.md"
       ],
       "created_at": "2026-12-02T16:43:13Z",
-      "updated_at": "2026-12-03T06:27:31Z",
+      "updated_at": "2026-12-03T06:28:15Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -718,11 +718,15 @@
       "number": 11,
       "started_at": "2026-12-03T06:27:31Z",
       "started_by": "claude:3d78b292",
-      "commit": "a3e8c6b69cfef151ea462277d9c934afcb9c9f5b",
+      "commit": "16511addded2550aa332639c5ff8a80a1a78358a",
       "code_reviews": [
         {
           "id": "01a23a8e-126c-7730-b7ef-8d37bf515f00",
           "ref": "CR-10"
+        },
+        {
+          "id": "01a23a96-7988-7627-86a6-6f8afabcfe81",
+          "ref": "CR-11"
         }
       ],
       "notes": [
@@ -737,6 +741,24 @@
           "kind": "note",
           "text": "Approved: in CR-10 (round 2)",
           "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T06:27:49Z",
+          "kind": "review",
+          "text": "CR-11: ADR 0001 marked accepted",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T06:28:07Z",
+          "kind": "note",
+          "text": "Approved: in CR-11 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T06:28:15Z",
+          "kind": "outcome",
+          "text": "ADR 0001 accepted (CR-10, CR-11): four KPIs measured minus a same-transport cat baseline; CI gates on heap and ratios.",
+          "by": "claude:3d78b292"
         }
       ],
       "reviews": [
@@ -744,8 +766,16 @@
           "from": "2026-12-03T06:18:39Z",
           "to": "2026-12-03T06:27:17Z",
           "outcome": "approved"
+        },
+        {
+          "from": "2026-12-03T06:27:49Z",
+          "to": "2026-12-03T06:28:07Z",
+          "outcome": "approved"
         }
-      ]
+      ],
+      "review_requested_at": "2026-12-03T06:27:49Z",
+      "completed_at": "2026-12-03T06:28:15Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a237a3-87a0-7533-8ac9-bb2e74b09c05",
@@ -840,7 +870,7 @@
         ".github/workflows/ci.yml"
       ],
       "created_at": "2026-12-02T16:43:13Z",
-      "updated_at": "2026-12-02T16:43:13Z",
+      "updated_at": "2026-12-03T06:27:41Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -850,7 +880,15 @@
         }
       ],
       "sprint": "Corridor on SSH",
-      "number": 13
+      "number": 13,
+      "notes": [
+        {
+          "at": "2026-12-03T06:27:41Z",
+          "kind": "note",
+          "text": "From COR-11 (ADR 0001, accepted): four KPIs, round trip (cold, warm), memory, subscriptions, bulk. Every timing runs beside a baseline (the same bytes echoed by `cat` over the same transport) and is reported minus it. Latency p99s need a sampling loop of their own (criterion has none). CI gates only on the counted heap and the same-run ratios.",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a237a5-0a47-7650-a429-548a4e63d861",

@@ -1,0 +1,17 @@
+{
+  "number": 1,
+  "kind": {
+    "kind": "range",
+    "base": "a3e8c6b69cfef151ea462277d9c934afcb9c9f5b",
+    "head": "16511addded2550aa332639c5ff8a80a1a78358a"
+  },
+  "files": [
+    {
+      "path": "docs/adr/0001-kpis.md",
+      "status": "modified",
+      "binary": false
+    }
+  ],
+  "by": "claude:3d78b292",
+  "at": "2026-12-03T06:27:49Z"
+}
