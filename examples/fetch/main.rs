@@ -15,18 +15,53 @@ mod files;
 #[cfg(unix)]
 mod link;
 
+/// A remote file fetcher over corridor: lists a remote folder or downloads a remote file, or with `serve` is the
+/// remote side.
 #[cfg(unix)]
-const USAGE: &str = "usage: fetch <--local | ssh destination> ls [folder]\n       \
-     fetch <--local | ssh destination> get <remote path> [local path]\n       \
-     fetch serve";
+#[derive(clap::Parser)]
+#[command(
+    name = "fetch",
+    subcommand_negates_reqs = true,
+    override_usage = "fetch <--local | DESTINATION> ls [FOLDER]\n       \
+                      fetch <--local | DESTINATION> get <PATH> [LOCAL]\n       \
+                      fetch serve"
+)]
+struct Cli {
+    /// Both sides on this machine, with no SSH: the remote's home in the temporary folder, with a few files.
+    #[arg(long, conflicts_with = "destination")]
+    local: bool,
+    /// The SSH destination to fetch from (user@host).
+    #[arg(required_unless_present = "local")]
+    destination: Option<String>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[cfg(unix)]
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Lists a remote folder, under the remote user's home.
+    Ls {
+        /// The folder, relative to the remote user's home.
+        folder: Option<String>,
+    },
+    /// Downloads a remote file.
+    Get {
+        /// The file, relative to the remote user's home.
+        path: String,
+        /// Where to write it: by default, the file's name in this folder.
+        local: Option<std::path::PathBuf>,
+    },
+    /// Be the remote side, serving the remote user's home until stopped.
+    Serve,
+}
 
 #[cfg(unix)]
 fn main() -> std::process::ExitCode {
     use std::path::{Path, PathBuf};
     use std::process::ExitCode;
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let cli: Cli = clap::Parser::parse();
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -37,8 +72,8 @@ fn main() -> std::process::ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let (remote, rest) = match args.as_slice() {
-        ["serve"] => {
+    let command = match cli.command {
+        Command::Serve => {
             let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from);
             println!("serving {}; Ctrl-C to stop", home.display());
             return match runtime.block_on(files::serve(home)) {
@@ -49,33 +84,26 @@ fn main() -> std::process::ExitCode {
                 }
             };
         }
-        ["--local", rest @ ..] => (client::Remote::Local, rest),
-        [destination, rest @ ..] if !destination.starts_with('-') => {
-            (client::Remote::Ssh((*destination).to_owned()), rest)
-        }
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::from(64);
-        }
-    };
-    let command = match rest {
-        ["ls"] => client::Command::List(String::new()),
-        ["ls", folder] => client::Command::List((*folder).to_owned()),
-        ["get", path] | ["get", path, _] => client::Command::Get {
-            remote: (*path).to_owned(),
-            local: rest.get(2).map_or_else(
-                || {
-                    Path::new(path)
-                        .file_name()
-                        .map_or_else(|| PathBuf::from("download"), PathBuf::from)
-                },
-                PathBuf::from,
-            ),
+        Command::Ls { folder } => client::Command::List(folder.unwrap_or_default()),
+        Command::Get { path, local } => client::Command::Get {
+            local: local.unwrap_or_else(|| {
+                Path::new(&path)
+                    .file_name()
+                    .map_or_else(|| PathBuf::from("download"), PathBuf::from)
+            }),
+            remote: path,
         },
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::from(64);
-        }
+    };
+    // `serve` negates the requirement for a destination, so `ls` and `get` check for one here.
+    let remote = match (cli.local, cli.destination) {
+        (true, _) => client::Remote::Local,
+        (false, Some(destination)) => client::Remote::Ssh(destination),
+        (false, None) => <Cli as clap::CommandFactory>::command()
+            .error(
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "ls and get need --local or an SSH destination",
+            )
+            .exit(),
     };
     match runtime.block_on(client::run(remote, command)) {
         Ok(()) => ExitCode::SUCCESS,

@@ -58,6 +58,14 @@ Written in American English, names, messages and comments alike: `canceled`, `be
 - `tracing` events and spans, never a subscriber (that's the app's).
 - Never log a payload; log stream IDs, kinds, sizes and timings.
 
+## Command lines
+
+- **Every CLI, the examples included, parses its arguments with clap's derive API** (`#[derive(clap::Parser)]`),
+  with a doc comment on each command, argument and option for its help. For the examples clap is a dev-dependency,
+  with only the features help and errors need.
+- **The exception is `corridor-bridge`:** its two fixed forms (`corridor` and `--version`) are parsed in the library,
+  which every app depends on, so it takes no CLI dependency and stays small.
+
 ## Documentation
 
 - Every public item gets a `///` doc comment: what it does, and its arguments where not obvious.

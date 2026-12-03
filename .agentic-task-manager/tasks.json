@@ -1648,7 +1648,7 @@
       "description": "`Endpoint::command(&[program, args…])` ([ADR 0002](docs/adr/0002-corridor-owned-bridge.md)).\n\n## Behavior\n- The bridge runs the command once per stream, as an argument list and never through a shell. The program is a path or a name on `PATH`, checked against a strict pattern.\n- The stream's kind is the last argument (`call`, `subscribe` or `bytes`), and the request is JSON on stdin.\n- A call's reply is JSON on stdout. A subscription's events are JSON lines. A bytes stream's data is raw stdout, under flow control.\n- An exit other than 0 ends the stream with a `RemoteError`: the last stderr line if it parses as one, else `command_failed`.\n- A canceled stream sends `SIGTERM`.\n\n## Tests\nOver `Local`, with a small shell script as the command: each stream kind, a failing command, cancelation, and output that isn't JSON.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf4bd2e947e"
       ],
@@ -1659,7 +1659,7 @@
         "tests/scenarios/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T10:37:47Z",
+      "updated_at": "2026-12-03T10:48:31Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1671,7 +1671,44 @@
       "sprint": "Corridor on SSH",
       "number": 26,
       "started_at": "2026-12-03T10:37:47Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "303ddb949f40e08422995817a8beefe4da64ec29",
+      "code_reviews": [
+        {
+          "id": "01a23b83-2ee3-72cf-8d96-4bfb95b16ba3",
+          "ref": "CR-20"
+        }
+      ],
+      "review_requested_at": "2026-12-03T10:46:22Z",
+      "notes": [
+        {
+          "at": "2026-12-03T10:46:22Z",
+          "kind": "review",
+          "text": "CR-20: The command endpoint",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T10:48:19Z",
+          "kind": "note",
+          "text": "Approved: in CR-20 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T10:48:31Z",
+          "kind": "outcome",
+          "text": "Endpoint::command run once per stream by the bridge (argument list, no shell, SIGTERM on cancel), served with the remote side; design §3.4, §5, §8, §10. CR-20 approved.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-03T10:46:22Z",
+          "to": "2026-12-03T10:48:19Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-03T10:48:31Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23b1f-1dc7-72c0-a6c6-7bf79a836072",
