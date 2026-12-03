@@ -24,6 +24,9 @@ Written in American English, names, messages and comments alike: `canceled`, `be
   `Ctx`, `EventSink`, `ByteSink`, `RemoteError`, the connection states and the error set. Anything else is
   `pub(crate)`. A change to the public API updates the design in the same commit.
 - **Module files:** `foo.rs` next to a `foo/` directory, never `foo/mod.rs`.
+- **One concept per module:** each public type and each concern in a file of its own.
+- **Names:** types, fields and enum variants are nouns for what they are, not clauses or verbs; functions are verbs;
+  booleans read as a statement (`is_open`, `has_credit`).
 - **Newtypes** for identifiers on the wire (`StreamId`) and for validated strings (`AppName`, `Version`, `MachineName`),
   built only through their checks, never bare `String` or `u32` in APIs.
 - **No knowledge of any app.** Nothing in corridor names or assumes a particular app; examples use an imaginary one.
@@ -33,14 +36,16 @@ Written in American English, names, messages and comments alike: `canceled`, `be
 - **Ask first.** A new dependency is proposed to the maintainer with the reason and the alternatives before it is
   added. Fewer is better: corridor is a dependency of other apps, so everything it pulls in, they pull in.
 - `cargo deny check` must pass: licenses, advisories, bans, sources (`deny.toml`).
+- **`Cargo.toml`** declares `rust-version`, the pinned toolchain's, and an `include` list for what is published: the
+  sources, the README and the license, never the tests or the benchmarks.
 
 ## Errors
 
 - **Typed errors** with `thiserror`: the closed set of the design's §3.2 for the client, `RemoteError` for handlers,
   each variant one a caller can act on. No `anyhow` in the library.
 - **No `unwrap`** outside tests. **`expect`** only for a proven invariant, with a message saying why it can't fail.
-- **Errors carry no secrets:** no key material, no environment, no more of a remote's output than the design allows
-  (the first 200 bytes before a missing preamble).
+- **Errors carry no secrets:** no key material, no environment, no payload, no more of a remote's output than the
+  design allows (the first 200 bytes before a missing preamble), so an app can log them as they are.
 
 ## Async
 
@@ -69,9 +74,14 @@ Written in American English, names, messages and comments alike: `canceled`, `be
 - **A unit test tests its unit alone**, with hand-written fakes behind traits (a fake `Transport`, a fake handler),
   never a mocking library.
 - **Unit tests stay with the code they test**, in a `#[cfg(test)] mod tests` at the bottom of its file, until they
-  hurt its reading; then `foo/tests.rs`, declared with `#[cfg(test)] mod tests;`.
+  hurt its reading; then `foo/tests.rs`, declared with `#[cfg(test)] mod tests;`; and when that grows large,
+  `foo/tests/` with one file per group of behaviors. About 400 lines is a guideline for when a file reads badly, not
+  a threshold; tables of cases may be longer, in files of their own.
 - **Integration tests** in `tests/`, one file per area (`tests/wire.rs`, `tests/install.rs`, `tests/ssh.rs`).
 - **Golden vectors** fix the wire's encoding; changing one is a wire version change.
 - **No real network in the default test run.** Real SSH runs in CI's container job only (the design's §10).
 - **Time is controlled:** backoff and keep-alive tests use tokio's paused clock, never real sleeps.
+- **Benchmarks** use criterion, as a dev dependency with its default features trimmed, in `benches/`; they measure
+  the KPIs of [ADR 0001](../adr/0001-kpis.md). A number criterion doesn't report (a p99) is sampled in a loop of its
+  own in the same benchmark.
 - Test names say the behavior: `sender_over_its_credit_is_reset`, not `test_credit`.
