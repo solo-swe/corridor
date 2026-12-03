@@ -54,6 +54,10 @@ impl Row {
     }
 
     /// Marks a miss as known, fixed by `task`.
+    #[allow(
+        dead_code,
+        reason = "ADR 0001's way to record a gated KPI's miss; none is recorded now"
+    )]
     pub fn known_miss(mut self, task: &'static str) -> Self {
         self.known_miss = Some(task);
         self

@@ -120,7 +120,7 @@ mod over_local {
     }
 
     fn client_hello() -> serde_json::Value {
-        json!({"corridor": 2, "app": {"name": "notes", "version": 3}, "endpoint": {"unix": "~/notes.sock"}})
+        json!({"corridor": 3, "app": {"name": "notes", "version": 3}, "endpoint": {"unix": "~/notes.sock"}})
     }
 
     #[tokio::test]
@@ -194,7 +194,7 @@ mod over_local {
         channel.errors.read_to_string(&mut errors).await.unwrap();
         assert_eq!(channel.exit.await.unwrap(), Some(i32::from(PROTOCOL)));
         assert!(
-            errors.contains("corridor: the client speaks wire 1; this bridge speaks wire 2"),
+            errors.contains("corridor: the client speaks wire 1; this bridge speaks wire 3"),
             "{errors}"
         );
     }

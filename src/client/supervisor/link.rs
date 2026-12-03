@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::io;
 
+use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -444,7 +445,7 @@ impl<T: Transport> Supervisor<T> {
         None
     }
 
-    fn on_msg(&mut self, link: &mut Link, id: StreamId, payload: Vec<u8>) {
+    fn on_msg(&mut self, link: &mut Link, id: StreamId, payload: Bytes) {
         let Some(live) = link.live.get_mut(&id) else {
             return;
         };
@@ -457,7 +458,7 @@ impl<T: Transport> Supervisor<T> {
         self.deliver(live, Incoming::Msg(payload));
     }
 
-    fn on_data(&mut self, link: &mut Link, id: StreamId, payload: Vec<u8>) {
+    fn on_data(&mut self, link: &mut Link, id: StreamId, payload: Bytes) {
         let Some(live) = link.live.get_mut(&id) else {
             return;
         };

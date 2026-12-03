@@ -107,7 +107,7 @@ impl ByteSink {
         }
     }
 
-    /// Writes all of `data`, in frames of at most 32 KiB; waits for credit when the client hasn't read enough yet.
+    /// Writes all of `data`, in frames of at most 128 KiB; waits for credit when the client hasn't read enough yet.
     ///
     /// # Errors
     ///

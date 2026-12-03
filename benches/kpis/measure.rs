@@ -30,7 +30,7 @@ const EVENTS: u32 = 100_000;
 /// A bulk stream's bytes.
 const BULK: usize = 64 * 1024 * 1024;
 /// A `DATA` frame's largest payload.
-const FRAME: usize = 32 * 1024;
+const FRAME: usize = 128 * 1024;
 /// Streams open at once, the most a connection takes.
 const STREAMS: usize = 64;
 
@@ -295,8 +295,7 @@ async fn bulk(transport: Transport, report: &mut Report) {
             "%",
             Target::AtLeast(80.0),
         )
-        .gated()
-        .known_miss("COR-19"),
+        .gated(),
     );
 
     let idle = Latency::of(calls(&client, SAMPLES, small).await);

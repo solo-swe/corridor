@@ -53,7 +53,7 @@ impl Client {
         client.queue(
             Kind::Hello,
             0,
-            &json!({"corridor": 2, "app": {"name": "notes", "version": 3}, "endpoint": {"unix": "~/notes.sock"}}),
+            &json!({"corridor": 3, "app": {"name": "notes", "version": 3}, "endpoint": {"unix": "~/notes.sock"}}),
         );
         client
     }
@@ -143,7 +143,7 @@ async fn the_endpoint_greets_first_with_its_hello_and_no_preamble() {
     assert_eq!(
         hello,
         Hello {
-            corridor: 2,
+            corridor: 3,
             app: app("notes", 3),
             endpoint: None,
             host: None,
@@ -455,8 +455,8 @@ async fn fails_with(hello: Option<&Value>, then: Option<Frame>) -> Failure {
 async fn a_client_of_another_wire_protocol_or_version_is_refused() {
     for hello in [
         json!({"corridor": 1, "app": {"name": "notes", "version": 3}}),
-        json!({"corridor": 2, "app": {"name": "todo", "version": 3}}),
-        json!({"corridor": 2, "app": {"name": "notes", "version": 4}}),
+        json!({"corridor": 3, "app": {"name": "todo", "version": 3}}),
+        json!({"corridor": 3, "app": {"name": "notes", "version": 4}}),
     ] {
         let failure = fails_with(Some(&hello), None).await;
         assert!(
@@ -474,14 +474,14 @@ async fn a_first_frame_that_isnt_a_good_hello_is_refused() {
         Failure::NoHello(Kind::Open)
     ));
     assert!(matches!(
-        fails_with(Some(&json!({"corridor": 2})), None).await,
+        fails_with(Some(&json!({"corridor": 3})), None).await,
         Failure::BadHello(_)
     ));
 }
 
 #[tokio::test]
 async fn a_second_hello_is_refused() {
-    let hello = json!({"corridor": 2, "app": {"name": "notes", "version": 3}});
+    let hello = json!({"corridor": 3, "app": {"name": "notes", "version": 3}});
     let again = Frame::new(
         Kind::Hello,
         StreamId::CONNECTION,
@@ -498,7 +498,7 @@ async fn a_second_hello_is_refused() {
 async fn a_malformed_frame_is_refused() {
     let (mut client_out, host_in) = duplex(1024);
     let (host_out, _client_in) = duplex(1 << 20);
-    let hello = json!({"corridor": 2, "app": {"name": "notes", "version": 3}});
+    let hello = json!({"corridor": 3, "app": {"name": "notes", "version": 3}});
     let mut bytes = Vec::new();
     Frame::new(
         Kind::Hello,

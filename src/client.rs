@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 
+use bytes::{Buf, Bytes};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, ReadBuf};
@@ -195,8 +196,7 @@ impl<P: Protocol> Client<P> {
     pub fn bytes(&self, call: P::Call) -> Result<ByteStream, Error> {
         Ok(ByteStream {
             stream: self.open(StreamKind::Bytes, call)?,
-            chunk: Vec::new(),
-            read: 0,
+            chunk: Bytes::new(),
             finished: false,
             after: None,
         })
@@ -485,8 +485,8 @@ impl<E: DeserializeOwned> Subscription<E> {
 #[derive(Debug)]
 pub struct ByteStream {
     stream: AppStream,
-    chunk: Vec<u8>,
-    read: usize,
+    /// What is left of the DATA payload being read.
+    chunk: Bytes,
     finished: bool,
     /// What came after the data a read gave back, kept for the next read: the stream's end or its failure.
     after: Option<Incoming>,
@@ -510,10 +510,10 @@ impl AsyncRead for ByteStream {
         // Fills `buf` from every chunk already here, and gives credit back once for all of it.
         let mut given = 0;
         let outcome = loop {
-            if this.read < this.chunk.len() {
-                let n = (this.chunk.len() - this.read).min(buf.remaining());
-                buf.put_slice(&this.chunk[this.read..this.read + n]);
-                this.read += n;
+            if !this.chunk.is_empty() {
+                let n = this.chunk.len().min(buf.remaining());
+                buf.put_slice(&this.chunk[..n]);
+                this.chunk.advance(n);
                 given += n;
                 if buf.remaining() == 0 {
                     break Poll::Ready(Ok(()));
@@ -533,10 +533,7 @@ impl AsyncRead for ByteStream {
                 },
             };
             match incoming {
-                Incoming::Data(data) => {
-                    this.chunk = data;
-                    this.read = 0;
-                }
+                Incoming::Data(data) => this.chunk = data,
                 Incoming::Msg(_) | Incoming::Resubscribed => {}
                 // The data already given goes back first; the end or the failure comes with the next read.
                 end @ (Incoming::End | Incoming::Failed(_)) if given > 0 => {

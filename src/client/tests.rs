@@ -64,7 +64,7 @@ struct Remote {
 
 fn host_hello() -> Value {
     json!({
-        "corridor": 2,
+        "corridor": 3,
         "app": {"name": "notes", "version": 3},
         "host": {"version": "1.4.0", "os": "linux", "cpu": "aarch64", "hostname": "build-box", "user": "me", "home": "/home/me"}
     })
@@ -200,7 +200,7 @@ async fn the_client_starts_the_bridge_and_greets_it_with_its_hello() {
             hello.host
         ),
         (
-            2,
+            3,
             "notes",
             3,
             Some(crate::Endpoint::unix("~/notes.sock").spec().unwrap()),
@@ -555,11 +555,11 @@ async fn a_host_that_opens_a_stream_or_says_hello_twice_loses_the_link() {
 #[tokio::test(start_paused = true)]
 async fn a_host_of_another_protocol_fails_the_connection_until_the_app_retries() {
     let mismatched = [
-        json!({"corridor": 3, "app": {"name": "notes", "version": 3}, "host": host_hello()["host"]}),
-        json!({"corridor": 2, "app": {"name": "todos", "version": 3}, "host": host_hello()["host"]}),
-        json!({"corridor": 2, "app": {"name": "notes", "version": 4}, "host": host_hello()["host"]}),
-        json!({"corridor": 2, "app": {"name": "notes", "version": 3}}),
-        json!({"corridor": 2}),
+        json!({"corridor": 4, "app": {"name": "notes", "version": 3}, "host": host_hello()["host"]}),
+        json!({"corridor": 3, "app": {"name": "todos", "version": 3}, "host": host_hello()["host"]}),
+        json!({"corridor": 3, "app": {"name": "notes", "version": 4}, "host": host_hello()["host"]}),
+        json!({"corridor": 3, "app": {"name": "notes", "version": 3}}),
+        json!({"corridor": 3}),
     ];
     for hello in mismatched {
         let (client, mut opened) = client();

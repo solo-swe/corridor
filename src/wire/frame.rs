@@ -1,6 +1,7 @@
 //! Frames: `len: u32le` (everything after it) · `kind: u8` · `stream: u32le` · payload. Encoding and decoding are
 //! plain functions over buffers.
 
+use bytes::{Buf, Bytes, BytesMut};
 use thiserror::Error;
 
 use super::streams::StreamId;
@@ -8,7 +9,7 @@ use super::streams::StreamId;
 /// The largest MSG payload, and the largest of any frame (HELLO, OPEN and END carry one value too).
 pub(crate) const MAX_MSG: usize = 4 * 1024 * 1024;
 /// The largest DATA payload.
-pub(crate) const MAX_DATA: usize = 32 * 1024;
+pub(crate) const MAX_DATA: usize = 128 * 1024;
 /// A CREDIT's payload: one `u32le`.
 const CREDIT_LEN: usize = 4;
 
@@ -16,6 +17,8 @@ const CREDIT_LEN: usize = 4;
 const LEN_LEN: usize = 4;
 /// What `len` counts besides the payload: the kind and the stream.
 const HEADER_LEN: usize = 1 + 4;
+/// A frame's bytes before its payload: `len`, the kind and the stream.
+pub(crate) const PREFIX_LEN: usize = LEN_LEN + HEADER_LEN;
 
 /// What a frame is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,16 +96,30 @@ pub(crate) enum FrameError {
     WrongStream { kind: Kind, stream: StreamId },
 }
 
-/// One frame, valid by construction: its payload fits its kind, and only a HELLO is on stream 0.
+/// One frame, valid by construction: its payload fits its kind, and only a HELLO is on stream 0. The payload is
+/// shared, not copied: a frame read keeps a piece of the reader's buffer, and a frame written is sent from where it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Frame {
     kind: Kind,
     stream: StreamId,
-    payload: Vec<u8>,
+    payload: Bytes,
+}
+
+/// What a frame's header says, once the whole frame is in a buffer.
+struct Head {
+    kind: Kind,
+    stream: StreamId,
+    /// Where the frame ends in the buffer.
+    end: usize,
 }
 
 impl Frame {
-    pub(crate) fn new(kind: Kind, stream: StreamId, payload: Vec<u8>) -> Result<Self, FrameError> {
+    pub(crate) fn new(
+        kind: Kind,
+        stream: StreamId,
+        payload: impl Into<Bytes>,
+    ) -> Result<Self, FrameError> {
+        let payload = payload.into();
         let (min, max) = kind.payload_sizes();
         if payload.len() < min || payload.len() > max {
             return Err(FrameError::WrongSize {
@@ -127,7 +144,7 @@ impl Frame {
     }
 
     pub(crate) fn reset(stream: StreamId) -> Result<Self, FrameError> {
-        Self::new(Kind::Reset, stream, Vec::new())
+        Self::new(Kind::Reset, stream, Bytes::new())
     }
 
     pub(crate) const fn kind(&self) -> Kind {
@@ -142,35 +159,75 @@ impl Frame {
         &self.payload
     }
 
-    pub(crate) fn into_payload(self) -> Vec<u8> {
+    /// The payload, shared rather than copied.
+    pub(crate) fn payload_bytes(&self) -> Bytes {
+        self.payload.clone()
+    }
+
+    pub(crate) fn into_payload(self) -> Bytes {
         self.payload
     }
 
     /// A CREDIT's amount; `None` for any other kind.
     pub(crate) fn credit_amount(&self) -> Option<u32> {
-        match (
-            self.kind,
-            <[u8; CREDIT_LEN]>::try_from(self.payload.as_slice()),
-        ) {
+        match (self.kind, <[u8; CREDIT_LEN]>::try_from(&self.payload[..])) {
             (Kind::Credit, Ok(bytes)) => Some(u32::from_le_bytes(bytes)),
             _ => None,
         }
     }
 
-    /// Appends the frame's bytes to `out`.
-    pub(crate) fn encode(&self, out: &mut Vec<u8>) {
+    /// The frame's bytes before its payload.
+    pub(crate) fn prefix(&self) -> [u8; PREFIX_LEN] {
         let len = u32::try_from(HEADER_LEN + self.payload.len())
             .expect("a payload is at most 4 MiB, which Frame::new checked");
-        out.reserve(LEN_LEN + HEADER_LEN + self.payload.len());
-        out.extend_from_slice(&len.to_le_bytes());
-        out.push(self.kind.byte());
-        out.extend_from_slice(&self.stream.get().to_le_bytes());
+        let mut prefix = [0; PREFIX_LEN];
+        prefix[..LEN_LEN].copy_from_slice(&len.to_le_bytes());
+        prefix[LEN_LEN] = self.kind.byte();
+        prefix[LEN_LEN + 1..].copy_from_slice(&self.stream.get().to_le_bytes());
+        prefix
+    }
+
+    /// Appends the frame's bytes to `out`.
+    pub(crate) fn encode(&self, out: &mut Vec<u8>) {
+        out.reserve(PREFIX_LEN + self.payload.len());
+        out.extend_from_slice(&self.prefix());
         out.extend_from_slice(&self.payload);
     }
 
-    /// Reads one frame from the start of `buf`: the frame and how many bytes it took, or `None` until `buf` holds a
-    /// whole one. A length over the limits fails as soon as the header is in, before its payload is waited for.
+    /// Reads one frame from the start of `buf`, copying its payload: the frame and how many bytes it took, or `None`
+    /// until `buf` holds a whole one. A length over the limits fails as soon as the header is in, before its payload is
+    /// waited for.
+    #[cfg(test)]
     pub(crate) fn decode(buf: &[u8]) -> Result<Option<(Self, usize)>, FrameError> {
+        let Some(head) = Self::head(buf)? else {
+            return Ok(None);
+        };
+        let payload = Bytes::copy_from_slice(&buf[PREFIX_LEN..head.end]);
+        Ok(Some((
+            Self::new(head.kind, head.stream, payload)?,
+            head.end,
+        )))
+    }
+
+    /// Takes one frame from the start of `buf`, its payload kept where it is rather than copied, or `None` (`buf` left as
+    /// it was) until `buf` holds a whole one. A length over the limits fails as soon as the header is in.
+    pub(crate) fn split(buf: &mut BytesMut) -> Result<Option<Self>, FrameError> {
+        let Some(head) = Self::head(buf)? else {
+            return Ok(None);
+        };
+        let mut whole = buf.split_to(head.end);
+        whole.advance(PREFIX_LEN);
+        Self::new(head.kind, head.stream, whole.freeze()).map(Some)
+    }
+
+    /// How many bytes the frame at the start of `buf` takes in all, once its length is in: for a reader to make room.
+    pub(crate) fn needed(buf: &[u8]) -> Option<usize> {
+        let len = usize::try_from(read_u32(buf, 0)?).ok()?;
+        Some(LEN_LEN.saturating_add(len))
+    }
+
+    /// The checked header of the frame at the start of `buf`, once the whole frame is in.
+    fn head(buf: &[u8]) -> Result<Option<Head>, FrameError> {
         let Some(len) = read_u32(buf, 0) else {
             return Ok(None);
         };
@@ -207,8 +264,10 @@ impl Frame {
         let stream = StreamId::from_wire(
             read_u32(buf, LEN_LEN + 1).expect("the whole frame is in the buffer"),
         );
-        let frame = Self::new(kind, stream, buf[LEN_LEN + HEADER_LEN..end].to_vec())?;
-        Ok(Some((frame, end)))
+        if (kind == Kind::Hello) != (stream == StreamId::CONNECTION) {
+            return Err(FrameError::WrongStream { kind, stream });
+        }
+        Ok(Some(Head { kind, stream, end }))
     }
 }
 
@@ -282,6 +341,59 @@ mod tests {
     }
 
     #[test]
+    fn a_split_frame_keeps_its_payload_where_it_was_read() {
+        let mut bytes = Vec::new();
+        Frame::new(Kind::Data, id(5), vec![9; 1000])
+            .unwrap()
+            .encode(&mut bytes);
+        let mut buf = BytesMut::from(&bytes[..]);
+        let start = buf.as_ptr();
+        let frame = Frame::split(&mut buf).unwrap().unwrap();
+        assert_eq!(frame.payload(), &[9; 1000][..]);
+        assert_eq!(frame.payload().as_ptr(), start.wrapping_add(PREFIX_LEN));
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn a_split_takes_one_frame_and_leaves_the_rest_and_a_partial_one_untouched() {
+        let all: Vec<u8> = golden().into_iter().flat_map(|(_, bytes)| bytes).collect();
+        for cut in 0..all.len() {
+            let mut buf = BytesMut::from(&all[..cut]);
+            let mut taken = Vec::new();
+            while let Some(frame) = Frame::split(&mut buf).unwrap() {
+                taken.push(frame);
+            }
+            let used: usize = taken.iter().map(|frame| encoded(frame).len()).sum();
+            assert_eq!(&buf[..], &all[used..cut], "cut at {cut}");
+            let expected: Vec<Frame> = golden().into_iter().map(|(frame, _)| frame).collect();
+            assert_eq!(taken, expected[..taken.len()], "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn a_split_refuses_what_decode_refuses() {
+        for bytes in [
+            header(MAX_DATA + 1, 4, 1),
+            header(0, 1, 1),
+            header(0, 8, 1),
+            header(1, 7, 1),
+        ] {
+            assert_eq!(
+                Frame::split(&mut BytesMut::from(&bytes[..])).map(|_| ()),
+                Frame::decode(&bytes).map(|_| ())
+            );
+            assert!(Frame::decode(&bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn needed_is_the_whole_frame_once_its_length_is_in() {
+        let bytes = encoded(&Frame::new(Kind::Msg, id(3), b"\"hi\"".to_vec()).unwrap());
+        assert_eq!(Frame::needed(&bytes[..3]), None);
+        assert_eq!(Frame::needed(&bytes[..4]), Some(bytes.len()));
+    }
+
+    #[test]
     fn a_partial_frame_waits_for_more_at_every_cut() {
         for (_, bytes) in golden() {
             for cut in 0..bytes.len() {
@@ -331,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn a_data_frame_of_32_kib_goes_and_one_byte_more_is_refused() {
+    fn a_data_frame_of_128_kib_goes_and_one_byte_more_is_refused() {
         let frame = Frame::new(Kind::Data, id(1), vec![7; MAX_DATA]).unwrap();
         let bytes = encoded(&frame);
         assert_eq!(Frame::decode(&bytes), Ok(Some((frame, bytes.len()))));
@@ -466,7 +578,7 @@ mod tests {
             (frame.kind(), frame.stream(), frame.payload()),
             (Kind::Msg, id(3), &b"1"[..])
         );
-        assert_eq!(frame.into_payload(), b"1");
+        assert_eq!(frame.into_payload(), &b"1"[..]);
     }
 
     mod properties {

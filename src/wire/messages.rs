@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::endpoint::EndpointSpec;
 use crate::names::{AppName, Version};
 
-/// The wire's version, in the HELLO and the preamble.
-pub(crate) const WIRE_VERSION: u32 = 2;
+/// The wire's version, in the HELLO and the preamble. 3: `DATA` frames of up to 128 KiB (2 allowed 32 KiB).
+pub(crate) const WIRE_VERSION: u32 = 3;
 
 /// Each side's first frame. The client's names the endpoint; the endpoint's names its app; the bridge passes the
 /// endpoint's on with `host`, or answers itself with `error` when it can't reach the endpoint.
@@ -147,19 +147,19 @@ mod tests {
         let cases: [(Vec<u8>, &str); 9] = [
             (
                 to_payload(&client_hello).unwrap(),
-                r#"{"corridor":2,"app":{"name":"notes","version":3},"endpoint":{"unix":"~/notes.sock"}}"#,
+                r#"{"corridor":3,"app":{"name":"notes","version":3},"endpoint":{"unix":"~/notes.sock"}}"#,
             ),
             (
                 to_payload(&endpoint_hello()).unwrap(),
-                r#"{"corridor":2,"app":{"name":"notes","version":3}}"#,
+                r#"{"corridor":3,"app":{"name":"notes","version":3}}"#,
             ),
             (
                 to_payload(&host_hello()).unwrap(),
-                r#"{"corridor":2,"app":{"name":"notes","version":3},"host":{"version":"0.1.0","os":"linux","cpu":"aarch64","hostname":"build-box","user":"me","home":"/home/me"}}"#,
+                r#"{"corridor":3,"app":{"name":"notes","version":3},"host":{"version":"0.1.0","os":"linux","cpu":"aarch64","hostname":"build-box","user":"me","home":"/home/me"}}"#,
             ),
             (
                 to_payload(&refusal).unwrap(),
-                r#"{"corridor":2,"app":{"name":"notes","version":3},"host":{"version":"0.1.0","os":"linux","cpu":"aarch64","hostname":"build-box","user":"me","home":"/home/me"},"error":{"code":"endpoint_unavailable","message":"nothing listens","retryable":true}}"#,
+                r#"{"corridor":3,"app":{"name":"notes","version":3},"host":{"version":"0.1.0","os":"linux","cpu":"aarch64","hostname":"build-box","user":"me","home":"/home/me"},"error":{"code":"endpoint_unavailable","message":"nothing listens","retryable":true}}"#,
             ),
             (
                 to_payload(&Open {
@@ -222,10 +222,10 @@ mod tests {
     #[test]
     fn a_hello_with_fields_from_a_later_version_still_decodes() {
         let hello: Hello = from_payload(
-            br#"{"corridor":2,"app":{"name":"notes","version":3},"compression":true}"#,
+            br#"{"corridor":4,"app":{"name":"notes","version":3},"compression":true}"#,
         )
         .unwrap();
-        assert_eq!(hello.corridor, 2);
+        assert_eq!(hello.corridor, 4);
     }
 
     #[test]
@@ -238,8 +238,8 @@ mod tests {
             br#"{"corridor":-1,"app":{"name":"notes","version":3}}"#,
             br#"{"corridor":1,"app":{"name":"Notes; rm -rf","version":3}}"#,
             br#"{"corridor":1,"app":{"name":"notes","version":3},"host":{"version":"../x","os":"","cpu":"","hostname":"","user":"","home":""}}"#,
-            br#"{"corridor":2,"app":{"name":"notes","version":3},"endpoint":{"unix":"../x.sock"}}"#,
-            br#"{"corridor":2,"app":{"name":"notes","version":3},"endpoint":{"exec":"sh"}}"#,
+            br#"{"corridor":3,"app":{"name":"notes","version":3},"endpoint":{"unix":"../x.sock"}}"#,
+            br#"{"corridor":3,"app":{"name":"notes","version":3},"endpoint":{"exec":"sh"}}"#,
         ] {
             assert!(from_payload::<Hello>(payload).is_err(), "{}", String::from_utf8_lossy(payload));
         }

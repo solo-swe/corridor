@@ -33,7 +33,7 @@ pub fn as_remote() -> Option<ExitCode> {
 const RAW_CHUNK: usize = 64 * 1024;
 
 /// The baseline's endpoint (ADR 0001): listens at `socket`; on each connection, reads a byte count (8 bytes, little
-/// endian) and writes that many bytes back, raw, in 32 KiB pieces as the suite's `Fill` does, until killed.
+/// endian) and writes that many bytes back, raw, in 128 KiB pieces as the suite's `Fill` does, until killed.
 fn raw_source_main(socket: &str) -> ExitCode {
     use std::io::{Read, Write};
 
@@ -44,7 +44,7 @@ fn raw_source_main(socket: &str) -> ExitCode {
         };
         std::thread::spawn(move || {
             corridor::__private::widen_socket_buffers(&connection);
-            let piece = vec![7_u8; 32 * 1024];
+            let piece = vec![7_u8; 128 * 1024];
             let mut count = [0; 8];
             while connection.read_exact(&mut count).is_ok() {
                 let mut left = usize::try_from(u64::from_le_bytes(count)).unwrap();

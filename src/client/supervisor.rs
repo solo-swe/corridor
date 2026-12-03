@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::time::Duration;
 
+use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
@@ -48,8 +49,8 @@ pub(crate) struct Request {
 /// What reaches the app's side of a stream.
 #[derive(Debug)]
 pub(crate) enum Incoming {
-    Msg(Vec<u8>),
-    Data(Vec<u8>),
+    Msg(Bytes),
+    Data(Bytes),
     /// The bridge ended the stream without an error.
     End,
     /// The subscription was opened again after a reconnect: events may have been missed.

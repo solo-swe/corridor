@@ -78,7 +78,7 @@ connection, it connects to the endpoint, passes the HELLOs, and then copies byte
   client's keep-alive (§3.1, §5).
 - **Frame:** the wire's unit: a length, a kind (`HELLO`, `OPEN`, `MSG`, `DATA`, `CREDIT`, `END`, `RESET`), a stream
   ID and a payload (§5).
-- **Preamble:** the bytes the bridge writes before its first frame, `\xFFCORRIDOR/2\n`, which let the client skip
+- **Preamble:** the bytes the bridge writes before its first frame, `\xFFCORRIDOR/3\n`, which let the client skip
   what a login shell prints first (§5).
 - **HELLO:** the first frame each way, saying the wire version and the app's `NAME` and `VERSION`; the client's names
   the endpoint, and the one the client gets back carries the remote machine's details, or why the bridge couldn't
@@ -464,7 +464,7 @@ The same shape as herdr's, written fresh:
 The wire runs from the client, through the bridge, to the endpoint. The bridge writes the preamble and adds to the
 HELLOs; every other byte passes through it unchanged (§3.4).
 
-- **Preamble:** the bridge writes `\xFFCORRIDOR/2\n` first; the digit is the wire version. The client skips up to
+- **Preamble:** the bridge writes `\xFFCORRIDOR/3\n` first; the digit is the wire version. The client skips up to
   64 KiB before it (a login shell's motd), then fails, showing the first 200 bytes. The bridge moves its stdout to a
   private descriptor and points fd 1 at `/dev/null`, so a stray print can't corrupt the wire. The endpoint writes no
   preamble: its first bytes are its HELLO.
@@ -484,7 +484,7 @@ HELLOs; every other byte passes through it unchanged (§3.4).
   limits is a protocol failure, found from the header alone, before the payload is waited for.
 - **Serialization:** JSON (`serde_json`), readable in a trace. Unknown fields are ignored, so a later version may add
   some. Compression can come later, as a flag bit, if a measurement asks for it.
-- **Limits:** 4 MiB per `MSG` (and per `HELLO`, `OPEN` and `END`), 32 KiB per `DATA` frame, exactly 4 bytes per
+- **Limits:** 4 MiB per `MSG` (and per `HELLO`, `OPEN` and `END`), 128 KiB per `DATA` frame, exactly 4 bytes per
   `CREDIT`, 64 open streams, a 1 MiB credit window per stream direction. Interactive streams (calls, subscriptions)
   go before bulk ones (bytes), so a download can't hold up a call; within each, frames keep their order.
 - **Streams, at the endpoint:** an `OPEN` whose ID is even, not above the last, or past the 64 open is answered with
@@ -505,8 +505,13 @@ HELLOs; every other byte passes through it unchanged (§3.4).
   error.
 - **Pipelined start:** the client writes HELLO, OPEN and the first request together; the bridge forwards what came
   behind the HELLO with it, so the endpoint sees the same burst.
-- **Golden vectors** in the crate's tests fix the encoding. A change to a frame's encoding changes the wire version,
-  in the preamble and the HELLO.
+- **Golden vectors** in the crate's tests fix the encoding. A change to a frame's encoding or its limits changes the
+  wire version, in the preamble and the HELLO: wire 3 raised `DATA` from 32 KiB to 128 KiB.
+- **Copies:** a frame's payload is shared, not copied, between the reader's buffer and the app. The reader splits
+  each frame off the block it read it into, allocating blocks that grow from 32 KiB to 256 KiB while a bulk stream
+  fills them and fall back when reads are small, so an idle connection holds little. The writer gathers small frames
+  into one buffer and sends a payload of 4 KiB or more from where it is, in the same vectored write. What is left
+  is the copy from a `ByteSink`'s caller and the copy into the app's read buffer.
 
 ## 6. The bridge: built, installed, versioned, started
 
@@ -573,7 +578,7 @@ sequenceDiagram
   C->>R: ssh: umask 077, mkdir -p, cat > bridge-0.4.0.part   (the binary on stdin)
   C->>R: ssh: check sha256, chmod 700, run --version, mv into place
   C->>R: exec … corridor
-  R-->>C: \xFFCORRIDOR/2 + HELLO
+  R-->>C: \xFFCORRIDOR/3 + HELLO
 ```
 
 | | Uploaded by the client (the embedded builds) | Downloaded by the remote |

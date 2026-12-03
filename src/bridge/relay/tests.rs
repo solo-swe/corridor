@@ -31,7 +31,7 @@ fn app(version: u32) -> App {
 }
 
 fn client_hello() -> Value {
-    json!({"corridor": 2, "app": {"name": "notes", "version": 3}, "endpoint": {"unix": "~/notes.sock"}})
+    json!({"corridor": 3, "app": {"name": "notes", "version": 3}, "endpoint": {"unix": "~/notes.sock"}})
 }
 
 fn frame(kind: Kind, stream: u32, json: &Value) -> Frame {
@@ -164,7 +164,7 @@ async fn a_pipelined_start_reaches_the_endpoint_and_its_hello_comes_back_with_th
     assert_eq!(
         hello,
         Hello {
-            corridor: 2,
+            corridor: 3,
             app: app(3),
             endpoint: None,
             host: Some(host()),
@@ -316,7 +316,7 @@ async fn a_client_hello_the_bridge_cant_use_ends_it_with_a_protocol_failure() {
             frame(Kind::Open, 1, &json!({"kind": "call", "body": null})),
             "NoHello",
         ),
-        (frame(Kind::Hello, 0, &json!({"corridor": 2})), "BadHello"),
+        (frame(Kind::Hello, 0, &json!({"corridor": 3})), "BadHello"),
         (
             frame(
                 Kind::Hello,
@@ -329,7 +329,7 @@ async fn a_client_hello_the_bridge_cant_use_ends_it_with_a_protocol_failure() {
             frame(
                 Kind::Hello,
                 0,
-                &json!({"corridor": 2, "app": {"name": "notes", "version": 3}}),
+                &json!({"corridor": 3, "app": {"name": "notes", "version": 3}}),
             ),
             "NoEndpoint",
         ),
@@ -337,7 +337,7 @@ async fn a_client_hello_the_bridge_cant_use_ends_it_with_a_protocol_failure() {
             frame(
                 Kind::Hello,
                 0,
-                &json!({"corridor": 2, "app": {"name": "notes", "version": 3}, "endpoint": {"unix": "../x"}}),
+                &json!({"corridor": 3, "app": {"name": "notes", "version": 3}, "endpoint": {"unix": "../x"}}),
             ),
             "BadHello",
         ),

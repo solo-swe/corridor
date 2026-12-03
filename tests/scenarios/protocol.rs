@@ -148,13 +148,13 @@ pub enum Call {
     /// How many bytes the bytes streams have written so far.
     Written,
     Bytes(usize),
-    /// A bytes stream of this many bytes, one 32 KiB piece repeated: costs the endpoint nothing to make, for the
-    /// benchmarks.
+    /// A bytes stream of this many bytes, one 128 KiB piece (a whole `DATA` frame) repeated: costs the endpoint nothing
+    /// to make, for the benchmarks.
     Fill(usize),
 }
 
 /// The piece a [`Call::Fill`] stream repeats.
-static FILL: [u8; 32 * 1024] = [7; 32 * 1024];
+static FILL: [u8; 128 * 1024] = [7; 128 * 1024];
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Watch {

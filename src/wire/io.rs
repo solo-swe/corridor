@@ -1,17 +1,27 @@
 //! Frames over a byte stream: the reader finds the preamble and then reads frames; the writer queues frames and
 //! sends them together, so a pipelined start (HELLO, OPEN and the request) is one write.
 
-use std::io;
+use std::collections::VecDeque;
+use std::io::{self, IoSlice};
 
+use bytes::{Buf, Bytes, BytesMut};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use super::frame::{Frame, FrameError};
+use super::frame::{Frame, FrameError, MAX_MSG, PREFIX_LEN};
 use super::preamble::{self, PREAMBLE, SHOWN, Scan};
 
-/// How much room the reader makes before each read: a whole DATA frame's worth, and small enough that an idle
-/// connection stays inside ADR 0001's heap target. The buffer grows past it as frames need.
+/// How much room the reader makes before each read, at least: small enough that an idle connection stays inside ADR
+/// 0001's heap target. It makes room for a whole frame once its length is in, so a large one takes few reads.
 const READ_CHUNK: usize = 32 * 1024;
+/// The largest block of memory the reader reads into, while a bulk stream keeps filling them.
+const MAX_BLOCK: usize = 256 * 1024;
+/// The largest frame, with its prefix.
+const MAX_FRAME: usize = PREFIX_LEN + MAX_MSG;
+/// A payload this large or larger is written from where it is rather than copied into the writer's buffer.
+const SENT_AS_IS: usize = 4 * 1024;
+/// The most pieces given to one vectored write (POSIX guarantees at least 16).
+const MAX_PIECES: usize = 16;
 
 /// The preamble didn't come. Carries at most the first [`SHOWN`] bytes of what came instead.
 #[derive(Debug, Error)]
@@ -34,47 +44,61 @@ pub(crate) enum ReadError {
     Io(#[from] io::Error),
 }
 
+/// Reads frames. Each frame's payload is split off the buffer it was read into, not copied out of it; the buffer's
+/// memory is reused once the frames taken from it are dropped, and a new piece is allocated while they are held.
 #[derive(Debug)]
 pub(crate) struct FrameReader<R> {
     inner: R,
-    buf: Vec<u8>,
-    /// Where the bytes not yet read start in `buf`. What is before it is dropped only when more is read, so a
-    /// buffer holding several frames isn't moved once per frame.
-    start: usize,
+    /// The bytes read and not yet taken as frames.
+    buf: BytesMut,
+    /// The size of the next block of memory to read into.
+    block: usize,
 }
 
 impl<R: AsyncRead + Unpin> FrameReader<R> {
     pub(crate) fn new(inner: R) -> Self {
         Self {
             inner,
-            buf: Vec::new(),
-            start: 0,
+            buf: BytesMut::new(),
+            block: READ_CHUNK,
         }
     }
 
     /// The bytes not yet read.
     fn unread(&self) -> &[u8] {
-        &self.buf[self.start..]
+        &self.buf
     }
 
     /// The stream, and what was read from it but not yet as a frame: for a reader that goes on with the raw bytes.
-    pub(crate) fn into_parts(mut self) -> (R, Vec<u8>) {
-        self.buf.drain(..self.start);
-        (self.inner, self.buf)
+    pub(crate) fn into_parts(self) -> (R, Vec<u8>) {
+        (self.inner, self.buf.to_vec())
     }
 
-    /// Reads more into the buffer; whether anything came (false at the end of the stream).
+    /// Reads more into the buffer, with room for at least [`READ_CHUNK`] and for the rest of the frame it holds the
+    /// start of; whether anything came (false at the end of the stream).
+    ///
+    /// New memory comes in blocks that grow while reads fill them (a bulk stream) up to [`MAX_BLOCK`], so it is
+    /// allocated, and first touched, rarely; and fall back to [`READ_CHUNK`] when reads are small, an emptied large
+    /// block being let go, so an idle connection holds little.
     async fn fill(&mut self) -> io::Result<bool> {
-        if self.start == self.buf.len() {
-            self.buf.clear();
-            self.start = 0;
-        } else if self.buf.capacity() - self.buf.len() < READ_CHUNK {
-            // Moves what is left, at most a partial frame, to the front, only once the room behind it runs out.
-            self.buf.drain(..self.start);
-            self.start = 0;
+        if self.buf.is_empty() && self.buf.capacity() > self.block {
+            self.buf = BytesMut::new();
         }
-        self.buf.reserve(READ_CHUNK);
-        Ok(self.inner.read_buf(&mut self.buf).await? > 0)
+        let frame = Frame::needed(&self.buf).unwrap_or(0).min(MAX_FRAME);
+        let wanted = READ_CHUNK.max(frame.saturating_sub(self.buf.len()));
+        if self.buf.capacity() - self.buf.len() < wanted {
+            self.buf.reserve(wanted.max(self.block));
+        }
+        let room = self.buf.capacity() - self.buf.len();
+        let read = self.inner.read_buf(&mut self.buf).await?;
+        self.block = if read == room {
+            (self.block * 2).min(MAX_BLOCK)
+        } else if read < READ_CHUNK {
+            READ_CHUNK
+        } else {
+            self.block
+        };
+        Ok(read > 0)
     }
 
     /// Skips what comes before the preamble, and the preamble.
@@ -83,7 +107,7 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
             match preamble::scan(self.unread()) {
                 Scan::Found { end } => {
                     tracing::trace!(skipped = end - PREAMBLE.len(), "preamble");
-                    self.start += end;
+                    self.buf.advance(end);
                     return Ok(());
                 }
                 Scan::TooMuchNoise => {
@@ -110,8 +134,7 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
     /// The next frame, or `None` when the stream ends between frames.
     pub(crate) async fn read(&mut self) -> Result<Option<Frame>, ReadError> {
         loop {
-            if let Some((frame, used)) = Frame::decode(self.unread())? {
-                self.start += used;
+            if let Some(frame) = Frame::split(&mut self.buf)? {
                 tracing::trace!(kind = ?frame.kind(), stream = %frame.stream(), len = frame.payload().len(), "frame in");
                 return Ok(Some(frame));
             }
@@ -126,34 +149,81 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
     }
 }
 
+/// Writes frames. Small frames are copied together into one buffer; a larger payload is sent from where it is, beside
+/// the buffer, in one vectored write where the stream allows.
 #[derive(Debug)]
 pub(crate) struct FrameWriter<W> {
     inner: W,
-    buf: Vec<u8>,
+    /// What is queued, in order: pieces of copied bytes and payloads sent as they are.
+    queued: VecDeque<Bytes>,
+    /// The copied bytes not yet made a piece of `queued`.
+    small: BytesMut,
 }
 
 impl<W: AsyncWrite + Unpin> FrameWriter<W> {
     pub(crate) fn new(inner: W) -> Self {
         Self {
             inner,
-            buf: Vec::new(),
+            queued: VecDeque::new(),
+            small: BytesMut::new(),
         }
     }
 
     pub(crate) fn queue_preamble(&mut self) {
-        self.buf.extend_from_slice(PREAMBLE);
+        self.small.extend_from_slice(PREAMBLE);
     }
 
     /// Adds a frame to the next [`flush`](Self::flush).
     pub(crate) fn queue(&mut self, frame: &Frame) {
         tracing::trace!(kind = ?frame.kind(), stream = %frame.stream(), len = frame.payload().len(), "frame out");
-        frame.encode(&mut self.buf);
+        self.small.extend_from_slice(&frame.prefix());
+        let payload = frame.payload();
+        if payload.len() < SENT_AS_IS {
+            self.small.extend_from_slice(payload);
+        } else {
+            self.queued.push_back(self.small.split().freeze());
+            self.queued.push_back(frame.payload_bytes());
+        }
     }
 
     /// Writes everything queued, in one write where the stream allows.
     pub(crate) async fn flush(&mut self) -> io::Result<()> {
-        self.inner.write_all(&self.buf).await?;
-        self.buf.clear();
+        if !self.small.is_empty() {
+            self.queued.push_back(self.small.split().freeze());
+        }
+        while !self.queued.is_empty() {
+            let pieces: Vec<IoSlice<'_>> = self
+                .queued
+                .iter()
+                .filter(|piece| !piece.is_empty())
+                .take(MAX_PIECES)
+                .map(|piece| IoSlice::new(piece))
+                .collect();
+            if pieces.is_empty() {
+                self.queued.clear();
+                break;
+            }
+            let mut written = self.inner.write_vectored(&pieces).await?;
+            if written == 0 {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
+            while written > 0 {
+                let Some(piece) = self.queued.front_mut() else {
+                    break;
+                };
+                let taken = written.min(piece.len());
+                piece.advance(taken);
+                written -= taken;
+                if piece.is_empty() {
+                    self.queued.pop_front();
+                }
+            }
+            while self.queued.front().is_some_and(Bytes::is_empty) {
+                self.queued.pop_front();
+            }
+        }
+        // The buffer's memory is reused for the next frames, once the pieces split from it are written and dropped.
+        self.small.reserve(0);
         self.inner.flush().await
     }
 
