@@ -2281,7 +2281,7 @@
       "description": "Show every endpoint kind with the same imaginary chat app, so an app author can compare them side by side. Today `examples/chat` uses only the Unix socket.\n\n## Change\nOne chat example per endpoint kind, sharing the client and the protocol's types where they can (the protocol's `ENDPOINT` differs, so each has its own `Protocol` type or a small module per kind):\n\n| Example | Endpoint | The chat's remote side |\n|---|---|---|\n| `chat` (today's) | `Endpoint::unix` | `chat serve`, a process listening with `remote::serve` on a `UnixListener` |\n| `chat-tcp` | `Endpoint::tcp` | the same, with a `TcpListener` on `127.0.0.1` |\n| `chat-cli` | `Endpoint::command` | a CLI the bridge runs once per stream: `call` appends the message to a file under the user's home, `subscribe` follows the other side's file and prints each message as a JSON line |\n| `chat-lib` | `Endpoint::library` | a cdylib exported with `corridor::remote::export!`, keeping the messages in files as the CLI does |\n\n- Each README says when to pick that kind (ADR 0002's *Fits* column), how to run both sides on one machine (`--local`) and over SSH, and what the remote person runs or installs.\n- The CLI and the library keep no process running, so what the other side types comes from a small `chat-*-say` command, or `chat serve` writing the file; the README says which.\n- An imaginary app only; no code from herdr mobile.\n- The library example needs its own crate (crate type `cdylib`): a workspace member that `cargo build` doesn't build by default, unless COR-27's test library already sets a pattern for it.\n\n## Tests\nEach example builds in CI (`cargo build --examples`, plus the library crate), and a scenario or doc test runs one message and one subscribed message through each kind over `Target::local`.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf79a836072"
       ],
@@ -2291,7 +2291,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T19:29:27Z",
-      "updated_at": "2026-12-03T20:03:38Z",
+      "updated_at": "2026-12-03T20:12:37Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2303,7 +2303,24 @@
       "sprint": "Corridor on SSH",
       "number": 33,
       "started_at": "2026-12-03T20:03:38Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "d24538debc91da346272c379a071af1fa65b7ca1",
+      "code_reviews": [
+        {
+          "id": "01a23d89-9a9f-75e7-88af-b514ad82abf0",
+          "ref": "CR-27"
+        }
+      ],
+      "review_requested_at": "2026-12-03T20:12:37Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-03T20:12:37Z",
+          "kind": "review",
+          "text": "CR-27: Chat examples, one per endpoint kind",
+          "by": "claude:3d78b292"
+        }
+      ]
     }
   ]
 }

@@ -172,7 +172,7 @@ There are three kinds of stream:
 Streams opened by the remote side aren't needed: anything it wants to say goes on a subscription the client opened.
 
 `NAME` must match `^[a-z0-9][a-z0-9.-]{0,63}$`, and the endpoint its own pattern (§3.4); a protocol outside them is
-refused when the client is built, with `ProtocolMismatch`.
+refused when the client is built, with `ProtocolViolation`.
 
 **Versions: a range, and which side to update.** An app's client and its remote side are released apart: the app on
 the user's machine updates on its own schedule, the remote side on the remote's. So each side says what it is and
@@ -186,16 +186,30 @@ what it still works with:
 - **Which side to update** follows: when *r* < *c′* the remote side is too old for this client, so the user updates
   the remote side; when *c* < *r′* this client is too old for the remote side, so the user updates this app. Both
   can't hold at once (it would need *r* < *c′* ≤ *c* < *r′* ≤ *r*), so a mismatch always names exactly one side.
-- **A mismatch is `Error::VersionMismatch { client, remote, upgrade }`,** with `upgrade` either `Upgrade::Client` or
-  `Upgrade::Remote`, the side to update, and the two versions to show. Like `ProtocolMismatch` it is
-  final: the state is `Failed`, and the app calls `retry()` once the user has updated. Its message says it in plain
-  words ("the remote side is version 2, and this app needs at least 3: update the app on the remote"), for an app
-  that shows it as it is.
-- **Another app** (another `NAME`) stays `ProtocolMismatch`: no update fixes it.
+- **A mismatch is `Error::VersionMismatch { versions, fix }`,** with `versions` the two to show,
+  `Versions::App { client, remote }`, and `fix` what the user does about it: `Fix::UpdateClient` (update this app)
+  or `Fix::UpdateRemote` (update the app on the remote). It is final: the state is `Failed`, and the app calls
+  `retry()` once the user has updated. Its message says it in plain words ("the remote side is version 2, and this
+  app needs at least 3: update the app on the remote"), for an app that shows it as it is.
 - **corridor's own wire** is versioned apart (§5). A client and its bridge are always of one corridor version (§6.3),
   but an endpoint is the app's own build, and may embed another corridor. A wire mismatch with the endpoint is also a
-  `VersionMismatch`, with the two app versions to show and `upgrade` naming the side with the lower wire: the fix for
-  the user is the same, an update of the app on that side.
+  `VersionMismatch`, with `Versions::Corridor { client, remote }` (the two wire versions, or for a library the two
+  ABI versions, the bridge's and the library's) and `fix` naming the side with the lower one: the fix for the user is
+  the same, an update of the app on that side.
+
+**Three ways to reach the wrong thing,** each its own error, since each has its own fix, which the client can tell
+apart from what the other side sends first:
+
+| Case | How the client knows | Error | The fix |
+|---|---|---|---|
+| The same app, at a version outside the range (or built with another corridor) | the HELLO's `app.name` is the client's, and the versions fail the rule; or its `corridor` is another wire; or the bridge says a library is of another ABI (`other_corridor`) | `VersionMismatch { versions, fix }` | update the side `fix` names |
+| corridor, but another app | the HELLO decodes, and its `app.name` isn't the client's | `WrongApp { endpoint, expected, found }` | the endpoint is set up wrong: another app is at that socket, port, command or library |
+| Not corridor at all | the bridge finds no HELLO where the endpoint's first frame should be (another server on the port, noise on the socket), or a file that isn't a library, lacks the ABI's functions or names no app (`not_corridor`) | `NotCorridor { endpoint, reason }` | the endpoint is set up wrong: what is there doesn't speak corridor |
+
+`endpoint` is the protocol's `Endpoint`, whose display says where ("the Unix socket ~/.local/share/chat/chat.sock"),
+so a message can name what to check. What is left is a peer that is the right app and version but breaks the
+protocol: a value that doesn't fit its types, or a frame against the wire's rules. That is a bug on one side, not a
+setup to fix, and it is `ProtocolViolation { reason }`, its reason for the developer.
 - **Within the range, each side knows the other's version,** to adapt what it sends: the client from
   `HostInfo::app_version` (in `Connected`), the remote side's handler from `Ctx::client_version()`.
 - **A command endpoint** has no HELLO, so the bridge answers with the client's own app as today: the command checks
@@ -233,9 +247,11 @@ remote.close().await;
   target and, in its protocol, its endpoint.
 - **Errors** form a closed set: `LinkLost` (retryable), `HostKeyUnknown { fingerprint }`, `HostKeyChanged`,
   `AuthFailed { reason }`, `TailscaleUnavailable`, `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
-  `ProtocolMismatch { reason }` (another `NAME`, an endpoint that doesn't speak the wire, or a value that doesn't fit
-  the protocol's types), `VersionMismatch { client, remote, upgrade }` (versions outside each other's range, or
-  another corridor wire at the endpoint, with the side to update, §3.1), `EndpointUnavailable { reason }` (retryable: nothing answers at the
+  `VersionMismatch { versions, fix }` (versions outside each other's range, or another corridor wire at the
+  endpoint, with the side to update), `WrongApp { endpoint, expected, found }` (another app's `NAME` at the
+  endpoint), `NotCorridor { endpoint, reason }` (what is at the endpoint doesn't speak corridor),
+  `ProtocolViolation { reason }` (a value that doesn't fit the protocol's types, a frame against the wire's rules, or
+  a protocol outside its patterns: a bug; the four §3.1), `EndpointUnavailable { reason }` (retryable: nothing answers at the
   endpoint yet), `Remote(RemoteError)` from the handler, `TooLarge` and `Canceled` (the client was closed). A bytes
   stream reports them as an `io::Error` that carries the `Error`.
 
@@ -363,10 +379,11 @@ client checks as it checks a socket endpoint's.
 
 | What goes wrong | What the bridge does | What the client sees |
 |---|---|---|
-| The client's HELLO is missing, malformed, of another wire, or names no endpoint or an endpoint outside its pattern | exits 70, the reason on stderr, before any HELLO | `ProtocolMismatch` with that reason |
+| The client's HELLO is missing, malformed, of another wire, or names no endpoint or an endpoint outside its pattern | exits 70, the reason on stderr, before any HELLO | `ProtocolViolation` with that reason (a client and its bridge are one corridor version, so this is a bug) |
 | Nothing answers at the endpoint, or it closes before its HELLO; or a command's program or a library's file isn't there | sends a HELLO with `error.code = "endpoint_unavailable"`, then exits 69 | `EndpointUnavailable`, retryable: open streams fail with it, and the client reconnects after a backoff |
-| The endpoint doesn't speak the wire (its first frame isn't a HELLO, or doesn't decode); or a library's file doesn't load as one, lacks one of the ABI's functions, is of another ABI version or names no app | sends a HELLO with `error.code = "bad_endpoint"`, then exits 69 | `ProtocolMismatch` |
-| The endpoint is another app | passes its HELLO on | `ProtocolMismatch`, the client's own check |
+| The endpoint doesn't speak the wire (its first frame isn't a HELLO, or doesn't decode); or a library's file doesn't load as one, lacks one of the ABI's functions or names no app | sends a HELLO with `error.code = "not_corridor"`, then exits 69 | `NotCorridor` |
+| A library of another ABI version | sends a HELLO with `error.code = "other_corridor"` and the two ABI versions, then exits 69 | `VersionMismatch` with `Versions::Corridor`, the side with the lower ABI to update |
+| The endpoint is another app | passes its HELLO on | `WrongApp`, the client's own check |
 | The endpoint's version is outside the client's range, or the client's outside the endpoint's, or the endpoint speaks another wire | passes its HELLO on | `VersionMismatch` with the side to update, the client's own check (§3.1) |
 
 **The endpoint, named by the protocol, is where the app's remote side listens:**
@@ -553,7 +570,7 @@ HELLOs; every other byte passes through it unchanged (§3.4).
 
   | kind | byte | | payload |
   |---|---|---|---|
-  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version) and `app` (`name`, `version` and `compatible`: the protocol's `NAME`, `VERSION` and `COMPATIBLE`; a missing `compatible` is `version`); from the client, `endpoint` (`{"unix": path}`, `{"tcp": port}`, `{"command": [program, args…]}` or `{"library": path}`); to the client, from the bridge, `host`, the remote machine: the bridge's `version` (corridor's), and the machine's `os`, `cpu`, `hostname`, `user` and `home`, or instead of the endpoint's answer, `error` (`code`, `message`, `retryable`: `endpoint_unavailable` or `bad_endpoint`) |
+  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version) and `app` (`name`, `version` and `compatible`: the protocol's `NAME`, `VERSION` and `COMPATIBLE`; a missing `compatible` is `version`); from the client, `endpoint` (`{"unix": path}`, `{"tcp": port}`, `{"command": [program, args…]}` or `{"library": path}`); to the client, from the bridge, `host`, the remote machine: the bridge's `version` (corridor's), and the machine's `os`, `cpu`, `hostname`, `user` and `home`, or instead of the endpoint's answer, `error` (`code`, `message`, `retryable`: `endpoint_unavailable`, `not_corridor`, or `other_corridor` with `bridge` and `endpoint`, the two ABI versions) |
   | `OPEN` | 2 | client | `{ "kind": "call" \| "subscribe" \| "bytes" \| "ping", "body": … }`; odd stream IDs, increasing |
   | `MSG` | 3 | both | one serialized value (a reply, an event) |
   | `DATA` | 4 | both | raw bytes (the `bytes` kind) |
@@ -576,8 +593,9 @@ HELLOs; every other byte passes through it unchanged (§3.4).
   outside the range (§3.1), ends the connection. The endpoint sends its HELLO first, without waiting for the client's, so a mismatched client
   still gets it to report the mismatch before the endpoint closes. A `ping`
   is the client's keep-alive (§7.2): the endpoint ends it at once with `END {}`, with no handler.
-- **The client's side:** a `HELLO` of another `NAME`, or one carrying `bad_endpoint`, fails the connection with
-  `ProtocolMismatch`; one of another wire, or with a version outside the range, with `VersionMismatch` (§3.1); one carrying `endpoint_unavailable` is `EndpointUnavailable`, and the client
+- **The client's side** (§3.1's three cases): a `HELLO` of another wire, with a version outside the range, or
+  carrying `other_corridor`, fails the connection with `VersionMismatch`; one of another `NAME` with `WrongApp`; one
+  carrying `not_corridor` with `NotCorridor`; one carrying `endpoint_unavailable` is `EndpointUnavailable`, and the client
   reconnects. A remote side that sends `MSG` or `DATA` a stream doesn't take, or `DATA` past its credit, has that
   stream reset and failed. One that sends a second `HELLO`, opens a stream, or sends a malformed frame loses the
   link, and the client reconnects. The client opens at most 64 streams; more requests wait for a free slot.
@@ -589,7 +607,9 @@ HELLOs; every other byte passes through it unchanged (§3.4).
 - **Golden vectors** in the crate's tests fix the encoding. A change to a frame's encoding or its limits changes the
   wire version, in the preamble and the HELLO: wire 3 raised `DATA` from 32 KiB to 128 KiB. A field a peer of the
   same wire may lack, with a default that keeps its old meaning, doesn't: `app.compatible`, missing, is `version`,
-  which is the exact match a peer without it checks.
+  which is the exact match a peer without it checks. Nor does a new `error.code` from the bridge, which is always of
+  the client's corridor version. **Every wire keeps** the frame header and the `HELLO`'s `corridor` and `app.name`,
+  so a peer of another wire is still told apart from one that isn't corridor (§3.1).
 - **Copies:** a frame's payload is shared, not copied, between the reader's buffer and the app. The reader splits
   each frame off the block it read it into, allocating blocks that grow from 32 KiB to 256 KiB while a bulk stream
   fills them and fall back when reads are small, so an idle connection holds little. The writer gathers small frames
@@ -718,9 +738,9 @@ sum check, not the transport, is what makes the file the release's.
   recently used at start: each start sets its own file's modified time, and the others are ranked by theirs. It does
   so only when it runs from the install folder, and it leaves `.part` files, other names, folders and links alone.
 - **The client starts exactly its own corridor version's bridge.** The HELLO still checks the wire version, and the
-  endpoint the app's `NAME` and its version range, so an app's remote side of another app fails with
-  `ProtocolMismatch`, and one outside the range with `VersionMismatch` naming the side to update (§3.1), never with a
-  garbled message.
+  endpoint the app's `NAME` and its version range, so another app's remote side fails with `WrongApp`, one outside
+  the range with `VersionMismatch` naming the side to update, and something that isn't corridor with `NotCorridor`
+  (§3.1), never with a garbled message.
 
 ### 6.4 Started, and stopped
 
@@ -760,7 +780,7 @@ stateDiagram-v2
   each wait is a random point in the upper half of its step. The count starts over once a connection gets as far as
   the bridge's HELLO. A network change the OS reports retries at once, as the app's `retry()` does.
 - A bridge that ends before its HELLO is a network error, and is retried, unless its exit says otherwise (65,
-  missing; 70, a protocol failure, which is `ProtocolMismatch`).
+  missing; 70, a protocol failure, which is `ProtocolViolation`).
 - An endpoint the bridge can't reach (`EndpointUnavailable`) is retried like a lost link: the app's remote side may
   start later. Requests waiting for the connection fail with it, as retryable.
 - **`Failed` never retries on its own.** Each of its reasons needs the user (confirm a key, fix a key, install a
@@ -794,7 +814,7 @@ further. Its answers are data.
 | The bridge reaches only the endpoint the client's protocol names | the endpoint is checked against its pattern by the client and again by the bridge: a Unix socket's path starts with `/` or `~/` and has no empty, `.` or `..` part and nothing but letters, digits, `.`, `_`, `-` and spaces; a TCP endpoint is a port other than 0, which the bridge reaches on `127.0.0.1` or `::1` only, the HELLO carrying no address; a command's program is such a path or a plain name found on `PATH`, with at most 32 arguments of at most 1024 bytes and no control characters; a library's file is such a path (§3.4). The bridge runs no program but the one a command endpoint names, and no code in its own process but the library a library endpoint names, both of which the SSH user could run anyway; it adds no file or network service on the remote |
 | A library endpoint is called only through the checked ABI | the bridge calls `corridor_abi_version` first and nothing else unless it is its own version; all its `unsafe` is one module of the `corridor-bridge` program, which copies every buffer and frees it through the library, so no pointer leaves it; the `corridor` crate itself has none. What can't be checked (each function's signature, what the library's initializers do) is the app's library, which runs as the SSH user with no more rights than the user's login (§3.4) |
 | The bridge runs as the SSH user, opens no port, stays only as long as its channel | §6.4. It can open only what the SSH user could: the app's socket is as private as the app makes it, and corridor's examples make it the user's alone |
-| The bridge treats the endpoint's HELLO as untrusted | it must decode as a HELLO within the frame limits, or the client is told `bad_endpoint`; after the HELLOs the bridge passes bytes and interprets none |
+| The bridge treats the endpoint's HELLO as untrusted | it must decode as a HELLO within the frame limits, or the client is told `not_corridor`; after the HELLOs the bridge passes bytes and interprets none |
 | The client treats every frame as untrusted | typed decoding, the size and stream limits (§5), errors from a closed set |
 | No port forwarding beyond the protocol's own loopback port | a TCP endpoint reaches one loopback port, which is what a local forward does, outside sshd's `AllowTcpForwarding` (a user with a shell could do the same with `nc`). It stays narrow: the port is fixed in the protocol, the bridge reaches it on the loopback address only, and `serve` refuses a listener on any other address. Any other forward is SSH's own `-L`, which `AllowTcpForwarding` still decides |
 
@@ -828,15 +848,23 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
   the same, and a mismatch names exactly one side); a `COMPATIBLE` above `VERSION` refused; a HELLO without
   `compatible` read as an exact version. With the client, `serve` and the bridge together: equal versions, an older
   client in the remote side's range and an older remote side in the client's, each side too old (`VersionMismatch`
-  naming that side to update, and `serve` closing that connection), another wire at the endpoint, another app's
-  `NAME` (`ProtocolMismatch`), and each side's view of the other's version in range.
+  naming that side to update, and `serve` closing that connection), another wire at the endpoint
+  (`Versions::Corridor`), and each side's view of the other's version in range.
+- **The three wrong-endpoint cases** (§3.1), over each endpoint kind that has them: the same app out of range
+  (`VersionMismatch`, above); another app's `NAME` at a Unix socket, a TCP port and a library (`WrongApp`, naming the
+  endpoint and both names); something that isn't corridor (`NotCorridor`, naming the endpoint): a plain server on the
+  TCP port that writes first and one that waits, noise on a Unix socket, a file that isn't a library, a library
+  without the ABI's functions and one naming no app; a library of another ABI version (`VersionMismatch` with
+  `Versions::Corridor`). And a right app breaking the protocol, an event that doesn't fit its type
+  (`ProtocolViolation`). Each error's message names its fix.
 - **The library endpoint**, in three layers. An exported handler, driven from plain threads as the C functions drive
   it: each stream kind, a bytes stream past the window as its data is taken, a handler error, a bad request and an
   unknown kind, a cancel while `corridor_next` blocks (the handler's future dropped), a panic (`library_failed`), and
   a protocol whose name breaks the pattern naming no app. A client through the bridge's relay to an exported handler
   over the `InMemory` transport: each stream kind, a reply over 4 MiB, a canceled subscription with the connection
   kept, a library that isn't there (`EndpointUnavailable`), a bridge with no loader, a library of another ABI version
-  or naming no app (`ProtocolMismatch`, `bad_endpoint`), one of another app (the client's own check), and each wrong
+  (`VersionMismatch`, `other_corridor`) or naming no app (`NotCorridor`, `not_corridor`), one of another app
+  (`WrongApp`, the client's own check), and each wrong
   item a library may give. And in the bridge program, a real `cdylib` exported with `export!` (`bridge/test-library`,
   built by the tests with a nested `cargo build`), loaded by the program's loader over `InMemory`: each stream kind,
   a handler error and a panic with the connection kept, canceled subscriptions, a build exporting another ABI
