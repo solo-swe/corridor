@@ -272,7 +272,7 @@ impl<T: Transport> Supervisor<T> {
                 tracing::debug!(?code, stderr = %tail.escape_ascii(), "the bridge ended");
                 if link.hello {
                     Outcome::Lost
-                } else if code == Some(self.start.missing) {
+                } else if code == Some(crate::client::start::MISSING) {
                     Outcome::Missing
                 } else if code == Some(PROTOCOL_EXIT) {
                     let said = String::from_utf8_lossy(&tail);

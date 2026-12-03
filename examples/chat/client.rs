@@ -3,11 +3,11 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use corridor::{Bridge, Client, State, Target, Update};
+use corridor::{Client, State, Target, Update};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::link::{Call, ChatLink, Listen};
@@ -16,11 +16,8 @@ use crate::link::{Call, ChatLink, Listen};
 pub enum Remote {
     /// This machine, under the temporary folder, with the workspace's build of corridor's bridge.
     Local,
-    /// An SSH destination, with the folder of builds of corridor's bridge to install from.
-    Ssh {
-        destination: String,
-        bridges: PathBuf,
-    },
+    /// An SSH destination.
+    Ssh(String),
 }
 
 pub fn run(remote: Remote) -> ExitCode {
@@ -44,24 +41,16 @@ pub fn run(remote: Remote) -> ExitCode {
 }
 
 async fn chat(remote: Remote) -> io::Result<()> {
-    let (target, bridges) = match remote {
+    let target = match remote {
         Remote::Local => {
             let home = crate::link::local_home();
-            // A fresh install each time, so the bridge is the workspace's build, and the install shows.
-            let _ = fs::remove_dir_all(home.join(".local/share/corridor"));
             fs::create_dir_all(&home)?;
-            let bridges = workspace_bridge_as_bridges(&home)?;
-            (Target::local(&home), bridges)
+            put_workspace_bridge(&home)?;
+            Target::local(&home)
         }
-        Remote::Ssh {
-            destination,
-            bridges,
-        } => (Target::ssh(destination), bridges),
+        Remote::Ssh(destination) => Target::ssh(destination),
     };
-    let client = Client::<ChatLink>::builder(target)
-        .bridge(Bridge::bundled(bridges))
-        .connect()
-        .map_err(io::Error::other)?;
+    let client = Client::<ChatLink>::connect(target).map_err(io::Error::other)?;
     println!("type to send; /retry to connect again, /offline to disconnect, Ctrl-D to quit");
     tokio::select! {
         () = type_messages(&client) => {}
@@ -149,9 +138,10 @@ async fn listen(client: &Client<ChatLink>) {
     }
 }
 
-/// A folder of bridge builds holding only the workspace's, under its platform's name, for `--local`. It is built
-/// beside this example by `cargo build -p corridor-bridge`.
-fn workspace_bridge_as_bridges(home: &Path) -> io::Result<PathBuf> {
+/// For `--local`: puts the workspace's build of corridor's bridge, built beside this example by
+/// `cargo build -p corridor-bridge`, where corridor starts it. (A build of corridor from the repository carries no
+/// bridge builds to install; a released one does.)
+fn put_workspace_bridge(home: &Path) -> io::Result<()> {
     let exe = std::env::current_exe()?;
     let bridge = exe
         .parent()
@@ -163,21 +153,5 @@ fn workspace_bridge_as_bridges(home: &Path) -> io::Result<PathBuf> {
                 "corridor's bridge isn't built: run `cargo build -p corridor-bridge` first",
             )
         })?;
-    let name = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => "aarch64-apple-darwin",
-        ("macos", "x86_64") => "x86_64-apple-darwin",
-        ("linux", "x86_64") => "x86_64-unknown-linux-musl",
-        ("linux", "aarch64") => "aarch64-unknown-linux-musl",
-        (os, arch) => {
-            return Err(io::Error::other(format!(
-                "no bridge build name for {os} on {arch}"
-            )));
-        }
-    };
-    let bridges = home.with_file_name("corridor-chat-example-bridges");
-    fs::create_dir_all(&bridges)?;
-    let build = bridges.join(name);
-    let _ = fs::remove_file(&build);
-    std::os::unix::fs::symlink(bridge, &build)?;
-    Ok(bridges)
+    corridor::__private::put_bridge(home, &bridge)
 }

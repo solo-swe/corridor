@@ -21,15 +21,6 @@ pub(crate) fn folder() -> &'static str {
     "d=${XDG_DATA_HOME:-}; case $d in /*) ;; *) d=$HOME/.local/share ;; esac; d=$d/corridor"
 }
 
-/// What a command that is missing exits with in `sh`.
-pub(crate) const NOT_FOUND: i32 = 127;
-
-/// Starts an existing bridge, checked with `install::check_existing`, as `<program> corridor`: exits
-/// [`NOT_FOUND`] when it isn't there.
-pub(crate) fn existing(program: &str) -> String {
-    format!("exec {program} corridor")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

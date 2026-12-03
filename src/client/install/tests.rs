@@ -26,9 +26,70 @@ fn each_remote_platform_has_its_rust_targets() {
 #[test]
 fn the_sum_is_lowercase_hex() {
     assert_eq!(
-        hex(&Sha256::digest(b"abc")),
+        sha256(b"abc"),
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
+}
+
+const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+#[test]
+fn sums_are_read_as_sha256sum_prints_them() {
+    let text = format!(
+        "# a comment\n\n{ABC}  x86_64-unknown-linux-musl\n{} *aarch64-unknown-linux-musl  \n",
+        ABC.to_ascii_uppercase()
+    );
+    let sums = Sums::parse(&text).unwrap();
+    assert_eq!(sums.get("x86_64-unknown-linux-musl"), Some(ABC));
+    assert_eq!(
+        sums.get("aarch64-unknown-linux-musl"),
+        Some(ABC),
+        "lowercased"
+    );
+    assert_eq!(sums.get("universal-apple-darwin"), None);
+    assert_eq!(Sums::parse(""), Ok(Sums::default()));
+}
+
+#[test]
+fn a_line_that_isnt_a_sum_and_a_target_is_refused() {
+    for (text, line) in [
+        ("abc  x86_64-unknown-linux-musl".to_owned(), 1),
+        (format!("{ABC}x  x86_64-unknown-linux-musl"), 1),
+        (format!("{}g  x86_64-unknown-linux-musl", &ABC[..63]), 1),
+        (format!("# ok\n{ABC}"), 2),
+        (format!("{ABC}  "), 1),
+        (format!("{ABC} x86_64-unknown-linux-musl"), 1),
+    ] {
+        assert_eq!(
+            Sums::parse(&text),
+            Err(format!("line {line} isn't a sum and a target")),
+            "{text:?}"
+        );
+    }
+    assert_eq!(
+        Sums::parse(&format!("{ABC}  a\n{ABC}  a\n")),
+        Err("line 2 repeats a target".into())
+    );
+}
+
+#[test]
+fn the_compiled_in_sums_parse() {
+    assert!(Sums::parse(COMPILED_IN_SUMS).is_ok());
+    let release = Builds::release();
+    #[cfg(feature = "embedded-bridges")]
+    assert_eq!(
+        release.sources.len(),
+        1,
+        "the embedded builds are the one source"
+    );
+    for source in &release.sources {
+        for target in source.builds.keys() {
+            assert!(
+                release.sums.get(target).is_some(),
+                "{target} is embedded without its sum"
+            );
+        }
+    }
 }
 
 #[test]
@@ -53,27 +114,11 @@ fn the_commands_are_fixed_but_for_the_version_and_sum() {
     assert!(check.ends_with("mv -f \"$p.part\" \"$p\""), "{check}");
 }
 
-#[test]
-fn an_existing_program_is_a_plain_path_or_name() {
-    for good in [
-        "corridor-bridge",
-        "/usr/local/bin/corridor-bridge",
-        "~/bin/corridor_bridge.2",
-        "./x",
-    ] {
-        assert_eq!(check_existing(good), Ok(()), "{good}");
-    }
-    for bad in [
-        "", "-x", "~/", "a b", "a;b", "$(x)", "a'b", "a\"b", "~user/x", "a\nb",
-    ] {
-        assert!(check_existing(bad).is_err(), "{bad:?}");
-    }
-}
-
 #[cfg(unix)]
 mod over_local {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
 
     use super::*;
     use crate::testing::TempDir;
@@ -88,28 +133,53 @@ mod over_local {
         format!("#!/bin/sh\n[ \"$1\" = --version ] && echo {version}\n")
     }
 
-    /// A folder of builds with `script` for every platform the tests may run on.
-    fn builds(script: &str) -> TempDir {
-        let dir = TempDir::new("builds");
-        for target in [
-            "x86_64-unknown-linux-musl",
-            "aarch64-unknown-linux-musl",
-            "universal-apple-darwin",
-        ] {
-            fs::write(dir.path().join(target), script).unwrap();
-        }
-        dir
+    /// Every platform the tests may run on.
+    const HERE: [&str; 3] = [
+        "x86_64-unknown-linux-musl",
+        "aarch64-unknown-linux-musl",
+        "universal-apple-darwin",
+    ];
+
+    /// A source with `script` as the build for each of `targets`.
+    fn source(name: &'static str, targets: &[&str], script: &str) -> Source {
+        Source::new(
+            name,
+            targets
+                .iter()
+                .map(|target| ((*target).to_owned(), Cow::Owned(script.as_bytes().to_vec()))),
+        )
+    }
+
+    /// The sums of `script` as the build for every platform the tests may run on.
+    fn sums_of(script: &str) -> Sums {
+        Sums::of(HERE.map(|target| (target, script.as_bytes())))
+    }
+
+    /// One source with `script` for every platform the tests may run on, and its sums.
+    fn builds(script: &str) -> Builds {
+        Builds::new(
+            vec![source("the test builds", &HERE, script)],
+            sums_of(script),
+        )
     }
 
     fn program(home: &TempDir) -> std::path::PathBuf {
         home.path().join(".local/share/corridor/bridge-0.4.0")
     }
 
-    async fn installing(home: &TempDir, builds: &TempDir) -> (Installed, State) {
+    fn files_in_install_folder(home: &TempDir) -> usize {
+        fs::read_dir(program(home).parent().unwrap()).map_or(0, Iterator::count)
+    }
+
+    async fn installing(home: &TempDir, builds: &Builds) -> (Installed, State) {
         let (state, watching) = watch::channel(State::Connecting);
-        let installed = install(&Local::new(home.path()), builds.path(), &version(), &state).await;
+        let installed = install(&Local::new(home.path()), builds, &version(), &state).await;
         let last = watching.borrow().clone();
         (installed, last)
+    }
+
+    fn failed_with(installed: &Installed, part: &str) -> bool {
+        matches!(installed, Installed::Failed(Error::InstallFailed { reason }) if reason.contains(part))
     }
 
     fn mode(path: &Path) -> u32 {
@@ -155,13 +225,119 @@ mod over_local {
     #[tokio::test]
     async fn a_remote_without_its_build_is_unsupported() {
         let home = TempDir::new("install");
-        let empty = TempDir::new("builds");
-        let (installed, state) = installing(&home, &empty).await;
+        let script = build("0.4.0");
+        let elsewhere = Builds::new(
+            vec![
+                source("one", &["x86_64-pc-windows-msvc"], &script),
+                source("two", &["riscv64gc-unknown-linux-musl"], &script),
+            ],
+            Sums::default(),
+        );
+        let (installed, state) = installing(&home, &elsewhere).await;
         let Installed::Failed(Error::UnsupportedPlatform { os, arch }) = installed else {
             panic!("{installed:?}");
         };
         assert!(!os.is_empty() && !arch.is_empty());
         assert_eq!(state, State::Connecting, "nothing was uploaded");
+    }
+
+    #[tokio::test]
+    async fn a_client_with_no_builds_at_all_fails_before_asking_the_remote() {
+        let home = TempDir::new("install");
+        for none in [
+            Builds::new(Vec::new(), Sums::default()),
+            Builds::new(vec![source("empty", &[], "")], Sums::default()),
+        ] {
+            let (installed, state) = installing(&home, &none).await;
+            assert!(
+                failed_with(&installed, "carries no builds"),
+                "{installed:?}"
+            );
+            assert_eq!(state, State::Connecting);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_build_whose_sum_doesnt_match_the_compiled_in_one_is_never_uploaded() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let tampered = Builds::new(
+            vec![source("the test builds", &HERE, &script)],
+            sums_of("the build that was released"),
+        );
+        let (installed, state) = installing(&home, &tampered).await;
+        assert!(
+            failed_with(&installed, "the test builds: its build for")
+                && failed_with(&installed, "doesn't match the sum compiled into the client"),
+            "{installed:?}"
+        );
+        assert_eq!(state, State::Connecting, "nothing was uploaded");
+        assert_eq!(files_in_install_folder(&home), 0);
+    }
+
+    #[tokio::test]
+    async fn a_build_with_no_compiled_in_sum_is_never_uploaded() {
+        let home = TempDir::new("install");
+        let unsummed = Builds::new(
+            vec![source("the test builds", &HERE, &build("0.4.0"))],
+            Sums::default(),
+        );
+        let (installed, state) = installing(&home, &unsummed).await;
+        assert!(
+            failed_with(&installed, "is compiled into the client"),
+            "{installed:?}"
+        );
+        assert_eq!(state, State::Connecting);
+    }
+
+    #[tokio::test]
+    async fn a_source_without_a_build_for_the_platform_gives_way_to_the_next() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let builds = Builds::new(
+            vec![
+                source("elsewhere", &["riscv64gc-unknown-linux-musl"], &script),
+                source("here", &HERE, &script),
+            ],
+            sums_of(&script),
+        );
+        assert_eq!(installing(&home, &builds).await.0, Installed::Done);
+        assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
+    }
+
+    #[tokio::test]
+    async fn a_source_that_fails_gives_way_to_the_next_and_all_failing_gives_each_reason() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let builds = Builds::new(
+            vec![
+                source("tampered", &HERE, "not what was released"),
+                source("released", &HERE, &script),
+            ],
+            sums_of(&script),
+        );
+        assert_eq!(installing(&home, &builds).await.0, Installed::Done);
+        assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
+
+        let other = TempDir::new("install");
+        let old = build("0.3.9");
+        let failing = Builds::new(
+            vec![
+                source("tampered", &HERE, "not what was released"),
+                source("too old", &HERE, &old),
+            ],
+            sums_of(&old),
+        );
+        let (installed, _) = installing(&other, &failing).await;
+        let Installed::Failed(Error::InstallFailed { reason }) = installed else {
+            panic!("{installed:?}");
+        };
+        assert!(
+            reason.starts_with("tampered: its build for")
+                && reason.contains("; too old: the uploaded bridge didn't run"),
+            "{reason}"
+        );
+        assert_eq!(files_in_install_folder(&other), 0);
     }
 
     /// Runs `command` in `home` with `input`; its exit code.
@@ -175,7 +351,7 @@ mod over_local {
     #[tokio::test]
     async fn an_upload_whose_sum_doesnt_match_is_removed() {
         let home = TempDir::new("install");
-        let other = hex(&Sha256::digest(b"something else"));
+        let other = sha256(b"something else");
         assert_eq!(
             run_in(
                 &home,

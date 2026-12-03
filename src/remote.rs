@@ -130,7 +130,7 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
 ///         tokio::spawn(corridor::remote::serve::<NotesLink, _>(listener, Handler));
 ///
 ///         // A client, through corridor's bridge.
-///         let remote = corridor::Client::<NotesLink>::builder(corridor::Target::local(&home)).connect().unwrap();
+///         let remote = corridor::Client::<NotesLink>::connect(corridor::Target::local(&home)).unwrap();
 ///         assert_eq!(remote.call(Call::Notebooks).await.unwrap(), ["work", "home"]);
 ///         remote.close().await;
 ///     });

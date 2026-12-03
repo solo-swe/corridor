@@ -5,7 +5,7 @@ serving its protocol with `corridor::remote::serve`. One binary plays both parts
 
 | Command | Part |
 |---|---|
-| `chat --local`, or `chat <ssh destination> [bridges folder]` | the client, on your machine |
+| `chat --local`, or `chat <ssh destination>` | the client, on your machine |
 | `chat serve [--local]` | the chat's remote side, run by the person on the remote machine in a terminal of their own |
 
 Between them runs corridor's bridge, which corridor installs and starts on the remote: it reaches the chat's
@@ -29,7 +29,7 @@ Type `/offline` to disconnect, `/retry` to connect again, and Ctrl-D to quit.
 
 ## Both sides on one machine
 
-Build corridor's bridge first; the client installs it from the workspace's build:
+Build corridor's bridge first; the client puts the workspace's build where corridor starts it:
 
 ```sh
 cargo build -p corridor-bridge
@@ -47,27 +47,26 @@ In another, the client:
 cargo run --example chat -- --local
 ```
 
-`--local` puts the remote's home in your temporary folder and uses no SSH. The client installs the bridge afresh
-each time, so you see the install's progress.
+`--local` puts the remote's home in your temporary folder and uses no SSH.
 
 ## Over SSH
 
-The bridge must be built for the remote's platform, and named for it in a folder: corridor picks the build by the
-remote's `uname -sm` (see `Bridge::bundled`). For a Linux server on x86-64, with the musl target installed
-(`rustup target add x86_64-unknown-linux-musl`):
+A released corridor installs its bridge on the first connect, from the builds embedded in it. A build of corridor
+from this repository carries none, so put the bridge on the server yourself, where corridor starts it. For a Linux
+server on x86-64, with the musl target installed (`rustup target add x86_64-unknown-linux-musl`):
 
 ```sh
 cargo build --release -p corridor-bridge --target x86_64-unknown-linux-musl
-mkdir -p target/chat-bridges
-cp target/x86_64-unknown-linux-musl/release/corridor-bridge target/chat-bridges/x86_64-unknown-linux-musl
+ssh you@build-box 'mkdir -p ~/.local/share/corridor'
+scp target/x86_64-unknown-linux-musl/release/corridor-bridge you@build-box:.local/share/corridor/bridge-0.0.0
 ```
 
-Build the chat for the server the same way (`cargo build --release --example chat --target …`), copy it there, and
-run `chat serve` in a terminal of its own. Then, on your machine:
+(`0.0.0` is the workspace's corridor version.) Build the chat for the server the same way
+(`cargo build --release --example chat --target …`), copy it there, and run `chat serve` in a terminal of its own.
+Then, on your machine:
 
 ```sh
 cargo run --example chat -- you@build-box
 ```
 
-corridor installs the bridge on the first connect, in `~/.local/share/corridor/`. The host must already be in your
-`known_hosts` (connect once with `ssh` to check its key).
+The host must already be in your `known_hosts` (connect once with `ssh` to check its key).

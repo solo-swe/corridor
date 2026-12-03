@@ -1,0 +1,3 @@
+# The SHA-256 sums of this corridor version's bridge builds, as `sha256sum` prints them: the sum, two spaces, and the
+# build's Rust target. corridor's release writes them; the client installs no build whose sum isn't here. A build
+# from the repository has none.

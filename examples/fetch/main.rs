@@ -50,14 +50,9 @@ fn main() -> std::process::ExitCode {
             };
         }
         ["--local", rest @ ..] => (client::Remote::Local, rest),
-        [destination, rest @ ..] if !destination.starts_with('-') => (
-            client::Remote::Ssh {
-                destination: (*destination).to_owned(),
-                bridges: std::env::var_os("FETCH_BRIDGES")
-                    .map_or_else(|| PathBuf::from("target/fetch-bridges"), PathBuf::from),
-            },
-            rest,
-        ),
+        [destination, rest @ ..] if !destination.starts_with('-') => {
+            (client::Remote::Ssh((*destination).to_owned()), rest)
+        }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(64);

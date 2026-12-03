@@ -1,9 +1,13 @@
 //! Installing the bridge (the design's §6.1 and §6.2): on the start command's exit 65, the client finds the
-//! remote's platform with `uname -sm`, picks the app's build for it, and uploads it with fixed commands: to a `.part`
-//! file, checked against its SHA-256 on the remote, run once with `--version`, then renamed into place.
+//! remote's platform with `uname -sm` and tries its sources of builds in order. The first with a build for the
+//! platform whose SHA-256 matches the sum compiled into the client is uploaded with fixed commands: to a `.part` file,
+//! checked against that sum again on the remote, run once with `--version`, then renamed into place. A source that
+//! fails gives way to the next.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -24,43 +28,116 @@ const BAD_SUM: i32 = 66;
 const DOESNT_RUN: i32 = 67;
 const NO_SHA256: i32 = 68;
 
-/// Where the bridge comes from (the design's §6.1).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Bridge(pub(super) Source);
+/// The SHA-256 sums of this corridor version's bridge builds, written by corridor's release.
+const COMPILED_IN_SUMS: &str = include_str!("install/SHA256SUMS");
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Source {
-    Bundled(PathBuf),
-    Existing(String),
+/// Where the client gets the bridge's builds, and the sums every build must match.
+#[derive(Debug, Clone)]
+pub(crate) struct Builds {
+    /// Tried in order.
+    sources: Vec<Source>,
+    sums: Sums,
 }
 
-impl Bridge {
-    /// Builds of corridor's bridge (the `corridor-bridge` program of this corridor version), one file per remote
-    /// platform in `dir`, named for its Rust target: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
-    /// `aarch64-apple-darwin`, `x86_64-apple-darwin`, or `universal-apple-darwin` for both Macs. A remote without its
-    /// build is [`Error::UnsupportedPlatform`]. (Until corridor installs its own builds.)
-    pub fn bundled(dir: impl Into<PathBuf>) -> Self {
-        Self(Source::Bundled(dir.into()))
+impl Builds {
+    /// A release's: the embedded builds, when the `embedded-bridges` feature is on, checked against the compiled-in
+    /// sums.
+    pub(crate) fn release() -> Self {
+        let sources = vec![
+            #[cfg(feature = "embedded-bridges")]
+            Source::new(
+                "the embedded builds",
+                corridor_bridges::BUILDS
+                    .iter()
+                    .map(|(target, build)| ((*target).to_owned(), Cow::Borrowed(*build))),
+            ),
+        ];
+        Self {
+            sources,
+            sums: Sums::parse(COMPILED_IN_SUMS).expect("the compiled-in sums parse"),
+        }
     }
 
-    /// corridor's bridge already on the remote (from a package manager, say), started as `<command> corridor`.
-    /// Nothing is installed; its HELLO says whether it speaks the client's wire. `command` is a path or a program on
-    /// the remote's `PATH`: letters, digits, `_`, `.`, `/` and `-`, optionally after `~/`.
-    pub fn existing(command: impl Into<String>) -> Self {
-        Self(Source::Existing(command.into()))
+    #[cfg(test)]
+    pub(crate) fn new(sources: Vec<Source>, sums: Sums) -> Self {
+        Self { sources, sums }
     }
 }
 
-/// Whether `command` may go into the start command as it is.
-pub(super) fn check_existing(command: &str) -> Result<(), Error> {
-    let path = command.strip_prefix("~/").unwrap_or(command);
-    let fits = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-');
-    if path.is_empty() || path.starts_with('-') || !path.chars().all(fits) {
-        return Err(Error::InstallFailed {
-            reason: format!("{command:?} can't be started as an existing bridge"),
-        });
+/// One source of builds: one file per remote platform, by its Rust target's name (`x86_64-unknown-linux-musl`,
+/// `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, or `universal-apple-darwin` for both
+/// Macs).
+#[derive(Clone)]
+pub(crate) struct Source {
+    /// What the source is called in a failure's reason.
+    name: &'static str,
+    builds: BTreeMap<String, Cow<'static, [u8]>>,
+}
+
+impl Source {
+    #[cfg(any(test, feature = "embedded-bridges"))]
+    pub(crate) fn new(
+        name: &'static str,
+        builds: impl IntoIterator<Item = (String, Cow<'static, [u8]>)>,
+    ) -> Self {
+        Self {
+            name,
+            builds: builds.into_iter().collect(),
+        }
     }
-    Ok(())
+}
+
+impl fmt::Debug for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Source")
+            .field("name", &self.name)
+            .field("targets", &self.builds.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+/// SHA-256 sums by target, as lowercase hex.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Sums(BTreeMap<String, String>);
+
+impl Sums {
+    /// Reads `sha256sum`'s format: per line, 64 hex digits, two spaces (or a space and `*`) and the target. Blank lines
+    /// and lines starting with `#` are skipped.
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        let mut sums = BTreeMap::new();
+        for (n, line) in text.lines().enumerate() {
+            let line = line.trim_end();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let parsed = line.split_once(' ').and_then(|(sum, target)| {
+                let target = target.strip_prefix([' ', '*'])?;
+                let fits = sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit());
+                (fits && !target.is_empty()).then(|| (target.to_owned(), sum.to_ascii_lowercase()))
+            });
+            let (target, sum) =
+                parsed.ok_or_else(|| format!("line {} isn't a sum and a target", n + 1))?;
+            if sums.insert(target, sum).is_some() {
+                return Err(format!("line {} repeats a target", n + 1));
+            }
+        }
+        Ok(Self(sums))
+    }
+
+    /// The sums of `builds`.
+    #[cfg(test)]
+    pub(crate) fn of<'a>(builds: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Self {
+        Self(
+            builds
+                .into_iter()
+                .map(|(target, build)| (target.to_owned(), sha256(build)))
+                .collect(),
+        )
+    }
+
+    fn get(&self, target: &str) -> Option<&str> {
+        self.0.get(target).map(String::as_str)
+    }
 }
 
 /// How an install ended.
@@ -72,14 +149,15 @@ pub(super) enum Installed {
     Failed(Error),
 }
 
-/// Installs the build from `dir` for the remote's platform, reporting the upload as [`State::Installing`].
+/// Installs a build for the remote's platform from the first of `builds`' sources that has one that works, reporting
+/// each upload as [`State::Installing`].
 pub(super) async fn install<T: Transport>(
     transport: &T,
-    dir: &Path,
+    builds: &Builds,
     version: &Version,
     state: &watch::Sender<State>,
 ) -> Installed {
-    match try_install(transport, dir, version, state).await {
+    match try_install(transport, builds, version, state).await {
         Ok(()) => Installed::Done,
         Err(Step::Lost(error)) => {
             tracing::warn!(%error, "the install was cut off");
@@ -103,27 +181,72 @@ fn failed(reason: impl Into<String>) -> Step {
 
 async fn try_install<T: Transport>(
     transport: &T,
-    dir: &Path,
+    builds: &Builds,
     version: &Version,
     state: &watch::Sender<State>,
 ) -> Result<(), Step> {
+    if builds.sources.iter().all(|source| source.builds.is_empty()) {
+        return Err(failed(
+            "corridor's bridge isn't installed on the remote, and this build of corridor carries no builds of it",
+        ));
+    }
     let uname = run(transport, "uname -sm", &[], |_| {}).await?;
     if uname.code != Some(0) {
         return Err(failed(format!("uname -sm failed: {}", uname.errors_text())));
     }
     let uname = String::from_utf8_lossy(&uname.output);
-    let build = find_build(dir, &uname)?;
-    let program = tokio::fs::read(&build).await.map_err(|error| {
-        failed(format!(
-            "the build {} couldn't be read: {error}",
-            build.display()
-        ))
-    })?;
-    let sum = hex(&Sha256::digest(&program));
+    let mut words = uname.split_whitespace();
+    let (os, arch) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+    let targets = targets(os, arch);
+    let mut reasons = Vec::new();
+    for source in &builds.sources {
+        let Some((target, program)) = targets
+            .iter()
+            .find_map(|target| source.builds.get(*target).map(|build| (*target, build)))
+        else {
+            continue;
+        };
+        let tried = match builds.sums.get(target) {
+            None => Err(failed(format!(
+                "no sum for {target} is compiled into the client"
+            ))),
+            Some(sum) if sha256(program) != sum => Err(failed(format!(
+                "its build for {target} doesn't match the sum compiled into the client"
+            ))),
+            Some(sum) => upload(transport, target, program, sum, version, state).await,
+        };
+        match tried {
+            Ok(()) => return Ok(()),
+            Err(Step::Failed(Error::InstallFailed { reason })) => {
+                tracing::warn!(source = source.name, %reason, "installing from a source failed");
+                reasons.push(format!("{}: {reason}", source.name));
+            }
+            Err(other) => return Err(other),
+        }
+    }
+    if reasons.is_empty() {
+        Err(Step::Failed(Error::UnsupportedPlatform {
+            os: os.chars().take(64).collect(),
+            arch: arch.chars().take(64).collect(),
+        }))
+    } else {
+        Err(failed(reasons.join("; ")))
+    }
+}
+
+/// Uploads `program`, the build for `target` whose SHA-256 is `sum`, and checks and renames it on the remote.
+async fn upload<T: Transport>(
+    transport: &T,
+    target: &str,
+    program: &[u8],
+    sum: &str,
+    version: &Version,
+    state: &watch::Sender<State>,
+) -> Result<(), Step> {
     let total = program.len() as u64;
-    tracing::info!(build = %build.display(), total, "installing the bridge");
+    tracing::info!(target, total, "installing the bridge");
     state.send_replace(State::Installing { sent: 0, total });
-    let upload = run(transport, &upload_command(version), &program, |sent| {
+    let upload = run(transport, &upload_command(version), program, |sent| {
         state.send_replace(State::Installing { sent, total });
     })
     .await?;
@@ -133,7 +256,7 @@ async fn try_install<T: Transport>(
             upload.errors_text()
         )));
     }
-    let check = run(transport, &check_command(version, &sum), &[], |_| {}).await?;
+    let check = run(transport, &check_command(version, sum), &[], |_| {}).await?;
     match check.code {
         Some(0) => Ok(()),
         Some(BAD_SUM) => Err(failed("the uploaded bridge's checksum didn't match")),
@@ -146,23 +269,6 @@ async fn try_install<T: Transport>(
             check.errors_text()
         ))),
     }
-}
-
-/// The build in `dir` for the platform `uname -sm` printed.
-fn find_build(dir: &Path, uname: &str) -> Result<PathBuf, Step> {
-    let mut words = uname.split_whitespace();
-    let (os, arch) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
-    let unsupported = || {
-        Step::Failed(Error::UnsupportedPlatform {
-            os: os.chars().take(64).collect(),
-            arch: arch.chars().take(64).collect(),
-        })
-    };
-    targets(os, arch)
-        .iter()
-        .map(|target| dir.join(target))
-        .find(|path| path.is_file())
-        .ok_or_else(unsupported)
 }
 
 /// The Rust targets that run on a remote whose `uname -sm` is `os arch`, the preferred first.
@@ -201,12 +307,15 @@ fn check_command(version: &Version, sum: &str) -> String {
     )
 }
 
-fn hex(bytes: &[u8]) -> String {
+/// The SHA-256 of `bytes`, as lowercase hex.
+fn sha256(bytes: &[u8]) -> String {
     use std::fmt::Write;
-    bytes.iter().fold(String::new(), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    })
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 /// What a command did: the start of its output and errors, and its exit code.

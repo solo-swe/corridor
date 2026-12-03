@@ -94,7 +94,7 @@ exec env -i HOME='{home_path}' PATH="$PATH" sh -c "$command"
 
 impl Setup {
     fn connect(&self) -> Client<Notes> {
-        Client::<Notes>::builder(Target::ssh("me@build-box"))
+        Builder::<Notes>::new(Target::ssh("me@build-box"))
             .known_hosts(&self.known_hosts)
             .programs(&self.ssh, &self.keygen)
             .timing(quick())
@@ -243,8 +243,6 @@ async fn a_host_that_is_down_is_retried_until_it_is_up() {
 
 #[tokio::test]
 async fn an_ssh_destination_that_could_be_an_option_is_refused() {
-    let error = Client::<Notes>::builder(Target::ssh("-oProxyCommand=touch /tmp/x"))
-        .connect()
-        .unwrap_err();
+    let error = Client::<Notes>::connect(Target::ssh("-oProxyCommand=touch /tmp/x")).unwrap_err();
     assert!(matches!(error, Error::AuthFailed { .. }), "{error:?}");
 }

@@ -23,13 +23,13 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 pub(crate) use backoff::random;
 pub use error::Error;
-pub use install::Bridge;
 pub use state::{HostInfo, State};
 pub use target::Target;
 
+#[cfg(test)]
 use std::path::PathBuf;
 
-use self::install::Source;
+use self::install::Builds;
 use self::supervisor::{Command, Incoming, Request, Start, Supervisor, Ticket, Timing};
 use self::target::Reach;
 use crate::Protocol;
@@ -87,7 +87,7 @@ use crate::wire::messages::{App, Hello, Open, StreamKind, WIRE_VERSION, from_pay
 ///         let listener = tokio::net::UnixListener::bind(home.join("notes.sock")).unwrap();
 ///         tokio::spawn(corridor::remote::serve::<NotesLink, _>(listener, Handler));
 ///
-///         let remote = Client::<NotesLink>::builder(Target::local(&home)).connect().unwrap();
+///         let remote = Client::<NotesLink>::connect(Target::local(&home)).unwrap();
 ///         assert_eq!(remote.call(Call::Notebooks).await.unwrap(), ["work", "home"]);
 ///         assert!(matches!(*remote.state().borrow(), State::Connected(_)));
 ///         remote.close().await;
@@ -126,18 +126,21 @@ impl<P: Protocol> std::fmt::Debug for Client<P> {
 }
 
 impl<P: Protocol> Client<P> {
-    /// A client for `target`, to configure and [`connect`](Builder::connect).
-    #[must_use]
-    pub fn builder(target: Target) -> Builder<P> {
-        Builder {
-            target,
-            bridge: None,
-            known_hosts: None,
-            timing: Timing::default(),
-            #[cfg(test)]
-            programs: None,
-            protocol: PhantomData,
-        }
+    /// A client for `target`. It starts connecting in the background and returns at once; when the remote doesn't
+    /// have this corridor version's bridge, corridor installs it (the design's §6).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ProtocolMismatch`] when the protocol's `NAME` doesn't match `^[a-z0-9][a-z0-9.-]{0,63}$`, or its
+    /// `ENDPOINT` is outside its pattern ([`Endpoint::unix`](crate::Endpoint::unix));
+    /// [`Error::AuthFailed`] for an ssh destination that is empty, starts with `-` or has spaces or control
+    /// characters, or when there is no home folder for corridor's known-hosts file.
+    ///
+    /// # Panics
+    ///
+    /// Outside a tokio runtime.
+    pub fn connect(target: Target) -> Result<Self, Error> {
+        Builder::new(target).connect()
     }
 
     /// The connection's state, to watch.
@@ -216,8 +219,9 @@ impl<P: Protocol> Client<P> {
     }
 
     /// Trusts the host key the client [`Failed`](State::Failed) on, [`Error::HostKeyUnknown`] with `fingerprint`, once
-    /// the user has confirmed that fingerprint, and connects again. The key goes in corridor's own known-hosts file
-    /// ([`Builder::known_hosts`]), never the user's `~/.ssh/known_hosts`.
+    /// the user has confirmed that fingerprint, and connects again. The key goes in corridor's own known-hosts file,
+    /// never the user's `~/.ssh/known_hosts`: `<config folder>/<NAME>/corridor/known_hosts`, the config folder being
+    /// `$XDG_CONFIG_HOME` or `~/.config` on Linux, `~/Library/Application Support` on macOS and `%APPDATA%` on Windows.
     ///
     /// # Errors
     ///
@@ -271,13 +275,15 @@ impl<P: Protocol> Client<P> {
     }
 }
 
-/// How a [`Client`] connects; [`Client::builder`] makes one.
+/// How a [`Client`] connects: [`Client::connect`]'s, and what corridor's own tests change.
 #[derive(Debug)]
-pub struct Builder<P> {
+pub(crate) struct Builder<P> {
     target: Target,
-    bridge: Option<Bridge>,
-    known_hosts: Option<PathBuf>,
+    builds: Builds,
     timing: Timing,
+    /// corridor's known-hosts file, in place of the app's own.
+    #[cfg(test)]
+    known_hosts: Option<PathBuf>,
     /// The `ssh` and `ssh-keygen` to run, in place of those on `PATH`.
     #[cfg(test)]
     programs: Option<(PathBuf, PathBuf)>,
@@ -285,45 +291,31 @@ pub struct Builder<P> {
 }
 
 impl<P: Protocol> Builder<P> {
-    /// Where corridor keeps the host keys the user confirmed, for [`Target::ssh`]. By default, a file of the app's
-    /// own: `<config folder>/<NAME>/corridor/known_hosts`, the config folder being `$XDG_CONFIG_HOME` or `~/.config`
-    /// on Linux, `~/Library/Application Support` on macOS and `%APPDATA%` on Windows.
-    #[must_use]
-    pub fn known_hosts(mut self, path: impl Into<PathBuf>) -> Self {
-        self.known_hosts = Some(path.into());
-        self
+    pub(crate) fn new(target: Target) -> Self {
+        Self {
+            target,
+            builds: Builds::release(),
+            timing: Timing::default(),
+            #[cfg(test)]
+            known_hosts: None,
+            #[cfg(test)]
+            programs: None,
+            protocol: PhantomData,
+        }
     }
 
-    /// Where corridor's bridge comes from when the remote doesn't have this corridor version's ([`Bridge`]).
-    /// Without one, a remote that doesn't have it is [`Error::InstallFailed`].
-    #[must_use]
-    pub fn bridge(mut self, program: Bridge) -> Self {
-        self.bridge = Some(program);
-        self
-    }
-
-    /// Starts connecting, in the background, and returns the client at once.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::ProtocolMismatch`] when the protocol's `NAME` doesn't match `^[a-z0-9][a-z0-9.-]{0,63}$`, or its
-    /// `ENDPOINT` is outside its pattern ([`Endpoint::unix`](crate::Endpoint::unix));
-    /// [`Error::AuthFailed`] for an ssh destination that is empty, starts with `-` or has spaces or control
-    /// characters, or when there is no home folder for the known-hosts file and none was given;
-    /// [`Error::InstallFailed`] for an [`existing`](Bridge::existing) command that can't be started as it is.
-    ///
-    /// # Panics
-    ///
-    /// Outside a tokio runtime.
-    pub fn connect(self) -> Result<Client<P>, Error> {
+    /// Starts connecting, in the background, and returns the client at once (as [`Client::connect`]).
+    pub(crate) fn connect(self) -> Result<Client<P>, Error> {
         match self.target.0.clone() {
             Reach::Local { home } => self.connect_with(Local::new(home)),
             Reach::Ssh { destination } => {
                 open_ssh::check_destination(&destination)
                     .map_err(|reason| Error::AuthFailed { reason })?;
-                let known_hosts = self
-                    .known_hosts
-                    .clone()
+                #[cfg(test)]
+                let given = self.known_hosts.clone();
+                #[cfg(not(test))]
+                let given = None;
+                let known_hosts = given
                     .or_else(|| open_ssh::default_known_hosts(P::NAME))
                     .ok_or_else(|| Error::AuthFailed {
                         reason: "no home folder for corridor's known-hosts file".into(),
@@ -345,6 +337,18 @@ impl<P: Protocol> Builder<P> {
     }
 
     #[cfg(test)]
+    pub(crate) fn builds(mut self, builds: Builds) -> Self {
+        self.builds = builds;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn known_hosts(mut self, path: impl Into<PathBuf>) -> Self {
+        self.known_hosts = Some(path.into());
+        self
+    }
+
+    #[cfg(test)]
     pub(crate) fn programs(mut self, ssh: impl Into<PathBuf>, keygen: impl Into<PathBuf>) -> Self {
         self.programs = Some((ssh.into(), keygen.into()));
         self
@@ -361,29 +365,10 @@ impl<P: Protocol> Builder<P> {
             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
         let version =
             Version::new(BRIDGE_VERSION).expect("corridor's version matches the name pattern");
-        let start = match self.bridge.map(|program| program.0) {
-            Some(Source::Existing(program)) => {
-                install::check_existing(&program)?;
-                Start {
-                    command: start::existing(&program),
-                    missing: start::NOT_FOUND,
-                    builds: None,
-                    absent: format!("the bridge {program} isn't on the remote"),
-                    version,
-                }
-            }
-            builds => Start {
-                command: start::command(&version),
-                missing: start::MISSING,
-                absent: "corridor's bridge isn't installed on the remote, and the client has no \
-                         builds to install"
-                    .into(),
-                builds: match builds {
-                    Some(Source::Bundled(dir)) => Some(dir),
-                    _ => None,
-                },
-                version,
-            },
+        let start = Start {
+            command: start::command(&version),
+            builds: self.builds,
+            version,
         };
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let (state_tx, state) = watch::channel(State::Connecting);

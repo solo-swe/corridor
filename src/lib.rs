@@ -20,9 +20,7 @@ mod testing;
 mod transport;
 mod wire;
 
-pub use client::{
-    Bridge, Builder, ByteStream, Client, Error, HostInfo, State, Subscription, Target, Update,
-};
+pub use client::{ByteStream, Client, Error, HostInfo, State, Subscription, Target, Update};
 pub use endpoint::Endpoint;
 pub use protocol::Protocol;
 pub use remote_error::RemoteError;

@@ -1,6 +1,6 @@
 //! A small chat over corridor, for an imaginary chat app. One binary plays both parts:
 //!
-//! - `chat --local` or `chat <ssh destination> [bridges folder]`: the client;
+//! - `chat --local` or `chat <ssh destination>`: the client;
 //! - `chat serve [--local]`: the chat's remote side, run by the person on the remote machine in a terminal of their
 //!   own.
 //!
@@ -13,24 +13,17 @@ mod link;
 #[cfg(unix)]
 mod serve;
 
-/// Where `chat <ssh destination>` looks for builds of corridor's bridge by default.
-#[cfg(unix)]
-const BRIDGES: &str = "target/chat-bridges";
-
 #[cfg(unix)]
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("serve") => serve::run(args.get(1).is_some_and(|arg| arg == "--local")),
         Some("--local") => client::run(client::Remote::Local),
-        Some(destination) if !destination.starts_with('-') => client::run(client::Remote::Ssh {
-            destination: destination.to_owned(),
-            bridges: args.get(1).map_or(BRIDGES, String::as_str).into(),
-        }),
+        Some(destination) if !destination.starts_with('-') => {
+            client::run(client::Remote::Ssh(destination.to_owned()))
+        }
         _ => {
-            eprintln!(
-                "usage: chat --local | chat <ssh destination> [bridges folder] | chat serve [--local]"
-            );
+            eprintln!("usage: chat --local | chat <ssh destination> | chat serve [--local]");
             std::process::ExitCode::from(64)
         }
     }

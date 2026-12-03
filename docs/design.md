@@ -171,11 +171,10 @@ refused when the client is built, with `ProtocolMismatch`.
 ### 3.2 The client
 
 ```rust
-let remote = corridor::Client::<NotesLink>::builder(Target::ssh("me@build-box"))   // as `ssh` takes it: a ~/.ssh/config alias works
+let remote = corridor::Client::<NotesLink>::connect(Target::ssh("me@build-box"))?;   // as `ssh` takes it: a ~/.ssh/config alias works
     // or Target::tailscale("build-box"): a machine in the user's tailnet (§4.4)
     // or Target::local(home): this machine, with no SSH (§4)
-    .bridge(Bridge::bundled(dir_with_one_binary_per_target))  // §6.1
-    .connect()?;                            // returns at once; the connection comes up in the background
+    // returns at once; the connection comes up in the background, installing corridor's bridge if needed (§6)
 
 let mut state = remote.state();             // tokio::sync::watch: Connecting, Installing, AwaitingApproval, Connected, Reconnecting, Offline, Failed (§7)
 let reply = remote.call(Call::Notes { notebook: id.clone() }).await?;   // Err(LinkLost) is retryable
@@ -194,8 +193,10 @@ remote.close().await;
   connection stays.
 - **The app steers the connection** with `retry()` (from `Offline` or `Failed`, or now rather than after the
   backoff) and `go_offline()`. After `Failed(HostKeyUnknown { fingerprint })`, once the user has confirmed the
-  fingerprint, `trust_host_key(&fingerprint).await?` pins the key and connects again (§4.2). The builder's
-  `.known_hosts(path)` moves corridor's known-hosts file from its default.
+  fingerprint, `trust_host_key(&fingerprint).await?` pins the key and connects again (§4.2), in corridor's own
+  known-hosts file in the app's config folder.
+- **Nothing to configure about the bridge.** corridor installs, versions and starts it (§6); the app names only its
+  target and, in its protocol, its endpoint.
 - **Errors** form a closed set: `LinkLost` (retryable), `HostKeyUnknown { fingerprint }`, `HostKeyChanged`,
   `AuthFailed { reason }`, `TailscaleUnavailable`, `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
   `ProtocolMismatch { reason }` (another wire, `NAME` or `VERSION`, an endpoint that doesn't speak the wire, or a
@@ -494,16 +495,23 @@ corridor finds the build for the remote's `uname -sm`:
 | macOS | `aarch64-apple-darwin`, `x86_64-apple-darwin` (or one universal binary) | signed |
 | Windows | not in the first version | (Q5) |
 
-Until corridor's release ships its builds inside the client, `Bridge` says where they come from:
+corridor's release builds them and publishes their SHA-256 sums, `SHA256SUMS`. **The sums are compiled into the
+client** of that release (`src/client/install/SHA256SUMS`), so every build is checked against what the client itself
+expects, never against what a server says.
 
-- `bundled(dir)`: one file per target, named for it (`dir/x86_64-unknown-linux-musl`, …; `universal-apple-darwin`
-  serves both Macs). A remote whose platform has no file is `UnsupportedPlatform`;
-- `existing(command)`: a bridge already installed on the remote (from a package manager, say), started as
-  `exec <command> corridor`. Nothing is installed; its HELLO says whether it speaks the client's wire. The
-  command is a path or a name on the remote's `PATH`, of letters, digits, `_`, `.`, `/` and `-`, optionally after
-  `~/`; one that isn't there (`sh`'s exit 127) is `InstallFailed`.
+The client tries its **sources** of builds in order; a source with no build for the remote's platform gives way to
+the next, and so does one whose build fails a check (its reason is kept):
 
-Without a `Bridge`, a remote that lacks the bridge is `InstallFailed`.
+1. **Embedded:** the Linux builds, x86-64 and arm64, ship inside the client, in the companion crate
+   `corridor-bridges`, behind the default feature `embedded-bridges` (about 2 MiB each). An app that doesn't want
+   their weight turns the feature off.
+2. Downloaded on the remote, then downloaded by the client and uploaded: planned (ADR 0002).
+
+A build whose sum doesn't match the compiled-in one, or that has none, is never uploaded. When no source has a build
+for the platform, the client fails with `UnsupportedPlatform`; when sources had one and each failed,
+`InstallFailed`, giving each source's reason; and a client with no builds at all (a build of corridor from the
+repository, or one with the feature off and no other source) fails with `InstallFailed` before asking the remote
+anything. corridor's own tests and examples put the workspace's bridge build in place through a hidden hook.
 
 ### 6.2 Installed: uploaded by the client (proposed), not downloaded by the remote
 
@@ -525,7 +533,7 @@ sequenceDiagram
 |---|---|---|
 | Remote needs | `sh`, `uname`, `cat`, and `sha256sum` or `shasum` | the same, plus `curl` or `wget`, and access to the release's host |
 | Air-gapped or locked-down hosts | works | falls back, or fails |
-| What gets checked | the client checks its copy against the release's sums, then the remote checks the sum of what arrived | the remote checks against the sums it downloaded |
+| What gets checked | the client checks its copy against the sums compiled into it, then the remote checks the sum of what arrived | the remote checks against the sums it downloaded |
 | Cost | the binary crosses the user's link once per version (a few MB) | the remote's link |
 
 - **The commands are fixed strings in corridor.** Only corridor's own version goes into them, and it must match
@@ -534,7 +542,7 @@ sequenceDiagram
 - **`.part`, then a rename**, so a cut upload leaves nothing half-installed. Running it once with `--version` before
   the rename catches a wrong architecture.
 - **The check** is one fixed command: the `.part`'s SHA-256 from `sha256sum`, or `shasum -a 256` on macOS, against
-  the sum the client computed of its copy; then `chmod 700`, `--version` printing exactly corridor's version, and `mv`. A
+  the compiled-in sum, which the client's copy already matched; then `chmod 700`, `--version` printing exactly corridor's version, and `mv`. A
   `.part` that fails is deleted, and the client fails with `InstallFailed` saying which check: the sum (66), the run
   (67), or no tool to sum with (68).
 - **While installing**, the state is `Installing { sent, total }`, updated every 64 KiB. Requests the app makes wait
@@ -552,8 +560,8 @@ sequenceDiagram
   recently used at start: each start sets its own file's modified time, and the others are ranked by theirs. It does
   so only when it runs from the install folder, and it leaves `.part` files, other names, folders and links alone.
 - **The client starts exactly its own corridor version's bridge.** The HELLO still checks the wire version, and the
-  endpoint the app's `NAME` and `VERSION`, so `existing` mode, an app's remote side of another version (and bugs)
-  fail with `ProtocolMismatch`, never with a garbled message.
+  endpoint the app's `NAME` and `VERSION`, so an app's remote side of another version (and bugs) fail with
+  `ProtocolMismatch`, never with a garbled message.
 
 ### 6.4 Started, and stopped
 
@@ -621,7 +629,7 @@ further. Its answers are data.
 | Output of `tailscale status` is data | a machine name goes into the `ssh` command only if it matches a host-name pattern (letters, digits, `-`, `.`), as one argument and never through a shell; the rest is handed to the app as data |
 | The approval URL is only handed over | `https:` only; corridor never fetches it, and the app opens it on the user's click |
 | No command built from untrusted strings | the install and start commands are fixed; only corridor's version, which matches a strict pattern, goes in (§6.2). The endpoint travels in the HELLO, as data |
-| What's installed is what was released | checksums checked before upload and again on the remote; `--version` run before the rename; a `.part` file until then (§6.2) |
+| What's installed is what was released | every build, whatever its source, is checked against the SHA-256 sums compiled into the client before it is uploaded, and again on the remote; a build without a compiled-in sum is never installed; `--version` run before the rename; a `.part` file until then (§6.1, §6.2) |
 | The bridge reaches only the endpoint the client's protocol names | the endpoint is checked against its pattern by the client and again by the bridge: a Unix socket's path starts with `/` or `~/` and has no empty, `.` or `..` part and nothing but letters, digits, `.`, `_`, `-` and spaces (§3.4). corridor adds no generic exec, file or network service on the remote |
 | The bridge runs as the SSH user, opens no port, stays only as long as its channel | §6.4. It can open only what the SSH user could: the app's socket is as private as the app makes it, and corridor's examples make it the user's alone |
 | The bridge treats the endpoint's HELLO as untrusted | it must decode as a HELLO within the frame limits, or the client is told `bad_endpoint`; after the HELLOs the bridge passes bytes and interprets none |
@@ -654,8 +662,11 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
   (`tests/scenarios.rs`) writes these once against the public API, with the limits and the connection states, and
   runs each over every transport's fixture: `Local`, and `SystemSsh` in the SSH test job. The test binary is both the
   bridge, through a hook that isn't public, and the endpoint, in a process of its own.
-- **Installing**, over `Local` with a temporary home: missing, uploaded, checked, a wrong checksum refused, a cut
-  upload leaving only a `.part`, pruning to 3 versions.
+- **Installing**, over `Local` with a temporary home: missing, installed from the embedded builds, checked, a build
+  whose sum doesn't match the compiled-in one (or has none) never uploaded, a source without a build for the platform
+  or with a failing one giving way to the next, no build anywhere (`UnsupportedPlatform`), a client with no builds at
+  all, a wrong checksum on the remote refused, a cut upload leaving only a `.part`, and a bridge run from the install
+  folder pruning it to 3 versions. The compiled-in sums parse, and every embedded build has one.
 - **Real SSH:** an OpenSSH server in a container (a pinned image, by digest), on Linux CI only. Covered: an unknown
   key gives a fingerprint, a confirmed key connects, a changed key stops, a password-only account fails with
   `AuthFailed`, the install over real `ssh`, a dropped connection (stopping the container) reconnects. macOS and
@@ -693,6 +704,7 @@ Tracked in this repository's task list (atm, `.agentic-task-manager/`), as `COR-
 6. **The `Tailscale` route** (§4.4): finding the CLI, the machine list, the tailnet's host keys, the userspace
    `ProxyCommand`, the approval banner and `AwaitingApproval`; the fake-CLI tests, and the check by hand on a real
    tailnet.
-7. **Installing:** platform detection, upload, checksums, `.part` and rename, `Bridge` sources.
+7. **Installing:** platform detection, upload, checksums, `.part` and rename; the embedded builds and the
+   compiled-in sums, then the downloads (ADR 0002).
 8. **The SSH test job:** the container and the real-SSH tests in Linux CI. CI work, so its own task.
 9. **The README's security section** (§8) with the test behind each rule, and 0.1.0 published.

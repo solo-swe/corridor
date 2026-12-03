@@ -121,6 +121,28 @@ impl Fixture {
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
+    /// The install folder, shared by every app on the remote.
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
+    pub fn install_folder(&self) -> PathBuf {
+        self.home.path().join(".local/share/corridor")
+    }
+
+    /// Installs the bridge as corridor does, a program in the install folder, so it runs from there as an installed
+    /// bridge does and prunes the folder: a copy of this binary.
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
+    pub fn install_copy(&self) {
+        let folder = self.install_folder();
+        fs::create_dir_all(&folder).unwrap();
+        let program = folder.join(format!("bridge-{}", corridor::__private::BRIDGE_VERSION));
+        fs::copy(std::env::current_exe().unwrap(), program).unwrap();
+    }
+
     /// Starts the endpoint, serving the suite's protocol, and returns once it listens. It runs until the fixture is
     /// dropped.
     pub fn serve(&self) {
@@ -165,7 +187,7 @@ impl Fixture {
 
     /// A client of protocol `P`, connecting.
     pub fn client<P: Protocol>(&self) -> Client<P> {
-        Client::<P>::builder(self.target()).connect().unwrap()
+        Client::<P>::connect(self.target()).unwrap()
     }
 
     /// `cat` on the remote, started as the transport starts the bridge: the benchmarks' baseline (ADR 0001).

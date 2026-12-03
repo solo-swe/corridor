@@ -1,5 +1,8 @@
 //! Happy paths.
 
+use std::fs;
+use std::time::{Duration, SystemTime};
+
 use corridor::{State, Update};
 use tokio::io::AsyncReadExt;
 use tokio::task::JoinSet;
@@ -84,4 +87,38 @@ pub async fn close_ends_the_bridge(transport: Transport) {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     panic!("the bridge {pid} still runs after close");
+}
+
+pub async fn an_installed_bridge_keeps_the_three_most_recently_used_versions(transport: Transport) {
+    let fixture = Fixture::new(transport, Remote::Missing);
+    fixture.install_copy();
+    let folder = fixture.install_folder();
+    let now = SystemTime::now();
+    for (n, version) in ["0.0.1", "0.0.2", "0.0.3", "0.0.4"].iter().enumerate() {
+        let old = fs::File::create(folder.join(format!("bridge-{version}"))).unwrap();
+        let hours = 10 - u64::try_from(n).unwrap();
+        old.set_modified(now - Duration::from_secs(hours * 3600))
+            .unwrap();
+    }
+    fs::write(folder.join("bridge-0.0.0.part"), "an upload cut off").unwrap();
+
+    let client = fixture.client::<Notes>();
+    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
+    let mut names: Vec<String> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    let current = format!("bridge-{}", corridor::__private::BRIDGE_VERSION);
+    let mut kept = vec![
+        "bridge-0.0.0.part".to_owned(),
+        "bridge-0.0.3".to_owned(),
+        "bridge-0.0.4".to_owned(),
+        current,
+    ];
+    kept.sort();
+    assert_eq!(
+        names, kept,
+        "the two least recently used versions are deleted, and a .part is left alone"
+    );
 }

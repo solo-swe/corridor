@@ -5,13 +5,12 @@ mod link;
 
 use std::collections::BTreeMap;
 use std::io;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use super::install::{self, Installed};
+use super::install::{self, Builds, Installed};
 use super::{Error, State, backoff};
 use crate::names::Version;
 use crate::transport::{Transport, no_key_waiting};
@@ -115,14 +114,10 @@ enum Outcome {
 pub(crate) struct Start {
     /// The start command.
     pub(crate) command: String,
-    /// Its exit code when the bridge isn't there.
-    pub(crate) missing: i32,
-    /// The bridge's builds to install from, if the app gave any.
-    pub(crate) builds: Option<PathBuf>,
+    /// The bridge's builds to install from.
+    pub(crate) builds: Builds,
     /// corridor's version, which the install names and checks.
     pub(crate) version: Version,
-    /// Why the client fails when the bridge isn't there and it has no builds to install.
-    pub(crate) absent: String,
 }
 
 /// How an install between connections ended.
@@ -226,20 +221,20 @@ impl<T: Transport> Supervisor<T> {
         }
     }
 
-    /// Installs the bridge from the app's builds, as [`State::Installing`], once between connections that
+    /// Installs the bridge from the client's builds, as [`State::Installing`], once between connections that
     /// reach the HELLO. Streams the app opens meanwhile wait for the connection.
     async fn install(&mut self, installed: &mut bool) -> Installing {
-        let Some(builds) = &self.start.builds else {
-            return Installing::Failed(Error::InstallFailed {
-                reason: self.start.absent.clone(),
-            });
-        };
         if *installed {
             return Installing::Failed(Error::InstallFailed {
                 reason: "the bridge is still missing after it was installed".into(),
             });
         }
-        let work = install::install(&self.transport, builds, &self.start.version, &self.state);
+        let work = install::install(
+            &self.transport,
+            &self.start.builds,
+            &self.start.version,
+            &self.state,
+        );
         tokio::pin!(work);
         loop {
             tokio::select! {

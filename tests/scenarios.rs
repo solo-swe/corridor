@@ -10,7 +10,8 @@
 //! The scenarios:
 //!
 //! - **Happy paths:** a call; 200 calls at once; a subscription with its events; a bytes stream of several windows; a
-//!   first call pipelined behind the HELLO; `close` ending the bridge.
+//!   first call pipelined behind the HELLO; `close` ending the bridge; a bridge run from the install folder keeping
+//!   the 3 most recently used versions.
 //! - **Failures:** a handler error (`Remote`); the bridge killed mid-call (`LinkLost`) and mid-subscription
 //!   (`Resubscribed`); another protocol version, and another app's name (`ProtocolMismatch`); no bridge (exit
 //!   65, `InstallFailed`); nothing listening at the endpoint yet (`EndpointUnavailable`, retried); the preamble behind a 60 KiB banner, and lost behind 70 KiB (`ProtocolMismatch`); a call
@@ -78,6 +79,7 @@ fn scenarios() -> Vec<runner::Scenario> {
         happy::a_bytes_stream_of_several_windows,
         happy::a_pipelined_first_call,
         happy::close_ends_the_bridge,
+        happy::an_installed_bridge_keeps_the_three_most_recently_used_versions,
         failures::a_handler_error,
         failures::a_bridge_killed_mid_call_and_mid_subscription,
         failures::a_version_mismatch,

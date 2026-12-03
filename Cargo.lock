@@ -161,6 +161,7 @@ name = "corridor"
 version = "0.0.0"
 dependencies = [
  "cap",
+ "corridor-bridges",
  "criterion",
  "proptest",
  "rustix",
@@ -178,6 +179,10 @@ version = "0.0.0"
 dependencies = [
  "corridor",
 ]
+
+[[package]]
+name = "corridor-bridges"
+version = "0.0.0"
 
 [[package]]
 name = "cpufeatures"

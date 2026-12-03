@@ -1,0 +1,24 @@
+[package]
+name = "corridor-bridges"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Builds of corridor's bridge for Linux remotes, embedded in corridor's client so it can install them"
+license = "Apache-2.0"
+repository = "https://github.com/solo-swe/corridor"
+# The builds are listed by name, since the repository ignores them: corridor's release puts them in `builds/`.
+include = [
+    "Cargo.toml",
+    "build.rs",
+    "src/**/*.rs",
+    "builds/x86_64-unknown-linux-musl",
+    "builds/aarch64-unknown-linux-musl",
+]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }

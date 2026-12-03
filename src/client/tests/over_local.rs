@@ -2,12 +2,14 @@
 //! again as the process tests' `bridge`, installed where the start command looks for it; the endpoint is served in
 //! this process, at the test protocol's `~/notes.sock`.
 
+use std::borrow::Cow;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use super::*;
 use crate::bridge::VERSION;
+use crate::client::install::{Builds, Source, Sums};
 use crate::testing::{TempDir, bridge_command, serve_endpoint};
 
 /// The test bridge: a script that notes its process ID in `bridge.pid` beside the home's endpoint and runs this test
@@ -48,33 +50,46 @@ fn kill_bridge(home: &Path) {
     assert!(killed.success());
 }
 
-/// A folder of builds holding the test bridge for every platform the tests may run on.
-fn builds() -> TempDir {
-    let dir = TempDir::new("builds");
-    for target in [
-        "x86_64-unknown-linux-musl",
-        "aarch64-unknown-linux-musl",
-        "universal-apple-darwin",
-    ] {
-        fs::write(dir.path().join(target), bridge_script()).unwrap();
-    }
-    dir
+/// Every platform the tests may run on.
+const HERE: [&str; 3] = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "universal-apple-darwin",
+];
+
+/// A source of builds named `name`, with the test bridge for each of `targets`, as the embedded builds are.
+fn source(name: &'static str, targets: &[&str]) -> Source {
+    Source::new(
+        name,
+        targets.iter().map(|target| {
+            (
+                (*target).to_owned(),
+                Cow::Owned(bridge_script().into_bytes()),
+            )
+        }),
+    )
 }
 
-fn connect_with_program(home: &TempDir, program: Bridge) -> Client<Notes> {
-    Client::<Notes>::builder(Target::local(home.path()))
-        .bridge(program)
+/// The test bridge's sums, as a release compiles them in.
+fn sums() -> Sums {
+    let script = bridge_script();
+    Sums::of(HERE.map(|target| (target, script.as_bytes())))
+}
+
+fn connect_with_builds(home: &TempDir, builds: Builds) -> Client<Notes> {
+    Builder::<Notes>::new(Target::local(home.path()))
+        .builds(builds)
         .timing(quick())
         .connect()
         .unwrap()
 }
 
 #[tokio::test]
-async fn a_missing_bridge_is_installed_from_the_builds_and_connected() {
+async fn a_missing_bridge_is_installed_from_the_embedded_builds_and_connected() {
     let home = TempDir::new("client");
     serve_endpoint(home.path());
-    let builds = builds();
-    let client = connect_with_program(&home, Bridge::bundled(builds.path()));
+    let builds = Builds::new(vec![source("the embedded builds", &HERE)], sums());
+    let client = connect_with_builds(&home, builds);
     assert_eq!(
         client.call(Call::Echo("hi".into())).await,
         Ok("hi".into()),
@@ -89,51 +104,54 @@ async fn a_missing_bridge_is_installed_from_the_builds_and_connected() {
 }
 
 #[tokio::test]
+async fn a_build_whose_sum_doesnt_match_the_compiled_in_one_fails_the_install() {
+    let home = TempDir::new("client");
+    let released = Sums::of(HERE.map(|target| (target, b"the released build".as_slice())));
+    let client = connect_with_builds(
+        &home,
+        Builds::new(vec![source("the embedded builds", &HERE)], released),
+    );
+    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
+    assert!(
+        matches!(&failed, State::Failed(Error::InstallFailed { reason })
+            if reason.contains("doesn't match the sum compiled into the client")),
+        "{failed:?}"
+    );
+    assert!(!installed(home.path()).exists());
+}
+
+#[tokio::test]
+async fn a_source_without_a_build_for_the_remote_gives_way_to_the_next() {
+    let home = TempDir::new("client");
+    serve_endpoint(home.path());
+    let builds = Builds::new(
+        vec![
+            source("the embedded builds", &["riscv64gc-unknown-linux-musl"]),
+            source("the next source", &HERE),
+        ],
+        sums(),
+    );
+    let client = connect_with_builds(&home, builds);
+    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
+    client.close().await;
+}
+
+#[tokio::test]
 async fn a_remote_without_a_build_for_it_is_unsupported() {
     let home = TempDir::new("client");
-    let empty = TempDir::new("builds");
-    let client = connect_with_program(&home, Bridge::bundled(empty.path()));
+    let builds = Builds::new(
+        vec![source(
+            "the embedded builds",
+            &["riscv64gc-unknown-linux-musl"],
+        )],
+        sums(),
+    );
+    let client = connect_with_builds(&home, builds);
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
     assert!(
         matches!(failed, State::Failed(Error::UnsupportedPlatform { .. })),
         "{failed:?}"
     );
-}
-
-#[tokio::test]
-async fn an_existing_bridge_is_started_where_it_is_and_nothing_is_installed() {
-    let home = TempDir::new("client");
-    serve_endpoint(home.path());
-    let elsewhere = TempDir::new("existing");
-    let program = elsewhere.path().join("corridor-bridge");
-    write_program(&program);
-    let client = connect_with_program(&home, Bridge::existing(program.to_str().unwrap()));
-    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
-    assert!(!home.path().join(".local").exists());
-    client.close().await;
-}
-
-#[tokio::test]
-async fn an_existing_bridge_that_isnt_there_fails_as_not_installed() {
-    let home = TempDir::new("client");
-    let client = connect_with_program(&home, Bridge::existing("corridor-test-no-such-host"));
-    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
-    assert_eq!(
-        failed,
-        State::Failed(Error::InstallFailed {
-            reason: "the bridge corridor-test-no-such-host isn't on the remote".into()
-        })
-    );
-}
-
-#[tokio::test]
-async fn an_existing_bridge_that_cant_be_started_as_it_is_is_refused() {
-    let home = TempDir::new("client");
-    let error = Client::<Notes>::builder(Target::local(home.path()))
-        .bridge(Bridge::existing("notes; rm -rf ~"))
-        .connect()
-        .unwrap_err();
-    assert!(matches!(error, Error::InstallFailed { .. }), "{error:?}");
 }
 
 pub(super) fn quick() -> Timing {
@@ -144,8 +162,10 @@ pub(super) fn quick() -> Timing {
     }
 }
 
+/// A client with no builds to install, as a build of corridor from the repository is.
 fn connect<P: Protocol>(home: &TempDir) -> Client<P> {
-    Client::<P>::builder(Target::local(home.path()))
+    Builder::<P>::new(Target::local(home.path()))
+        .builds(Builds::new(Vec::new(), Sums::default()))
         .timing(quick())
         .connect()
         .unwrap()

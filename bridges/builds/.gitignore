@@ -1,0 +1,3 @@
+# corridor's release puts the bridge's builds here before publishing corridor-bridges; they are never committed.
+*
+!.gitignore

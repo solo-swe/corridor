@@ -147,7 +147,7 @@ fn open(stream: u32, kind: &str, body: &Value) -> (Kind, u32, String) {
 /// A client of the `notes` protocol over [`Fake`], and the remotes it opens.
 fn client() -> (Client<Notes>, mpsc::UnboundedReceiver<Remote>) {
     let (remotes, opened) = mpsc::unbounded_channel();
-    let client = Client::builder(Target::local("/unused"))
+    let client = Builder::new(Target::local("/unused"))
         .connect_with(Fake { remotes })
         .unwrap();
     (client, opened)
@@ -824,12 +824,12 @@ async fn a_protocol_whose_name_or_endpoint_is_outside_its_pattern_is_refused() {
         type Event = ();
     }
     let (remotes, mut opened) = mpsc::unbounded_channel();
-    let refused = Client::<BadName>::builder(Target::local("/unused")).connect_with(Fake {
+    let refused = Builder::<BadName>::new(Target::local("/unused")).connect_with(Fake {
         remotes: remotes.clone(),
     });
     assert!(matches!(refused, Err(Error::ProtocolMismatch { .. })));
     let refused =
-        Client::<BadEndpoint>::builder(Target::local("/unused")).connect_with(Fake { remotes });
+        Builder::<BadEndpoint>::new(Target::local("/unused")).connect_with(Fake { remotes });
     assert!(
         matches!(&refused, Err(Error::ProtocolMismatch { reason }) if reason.contains("endpoint")),
         "{refused:?}"
