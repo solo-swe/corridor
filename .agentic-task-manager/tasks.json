@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 23,
+    "next_number": 24,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -1277,7 +1277,7 @@
       "description": "A small app in `examples/fetch/` that shows what the chat example doesn't: a bytes stream with flow control, the install's progress, and a drop in the middle of a download.\n\n## Behavior\n- **One binary:** `fetch <target> ls [dir]`, `fetch <target> get <remote path> [local path]`, and `fetch corridor` as the bridge.\n- **`ls`** is a call that answers with a remote folder's entries: name, size, and whether it's a folder.\n- **`get`** is a bytes stream of the file, written to disk as it comes, with a progress line (bytes, rate). A slow disk holds the remote back by flow control, not by memory.\n- **Paths are the app's own rules, in its handler:** only under the remote user's home, no `..` out of it; a refused path is a `RemoteError` the client prints.\n- **The install shows:** on a first connect, `State::Installing { sent, total }` drives a progress line.\n- **A drop mid-download** fails the stream with `LinkLost`. The example says so and tells the user to run `get` again, since corridor never resends by itself.\n- **Targets:** `Target::ssh`, and `--local` (`Target::local` on a temporary home seeded with a few files, so the example runs on one machine).\n\n## Done when\n- `cargo run --example fetch -- --local ls` and `… get` work on one machine, as the example's README shows.\n- It builds in CI, with no new dependency, or one proposed first.\n- The README's examples section lists it.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [],
       "files": [
         "examples/fetch/",
@@ -1285,7 +1285,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T07:29:10Z",
-      "updated_at": "2026-12-03T07:47:46Z",
+      "updated_at": "2026-12-03T07:50:05Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1297,6 +1297,62 @@
       "sprint": "Corridor on SSH",
       "number": 22,
       "started_at": "2026-12-03T07:47:46Z",
+      "started_by": "claude:3d78b292",
+      "commit": "863ee8379a24c4500dfd06529b427d41e21506b7",
+      "code_reviews": [
+        {
+          "id": "01a23ae1-ca3c-7243-8036-ef0146a1184d",
+          "ref": "CR-15"
+        }
+      ],
+      "review_requested_at": "2026-12-03T07:50:05Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-03T07:50:05Z",
+          "kind": "review",
+          "text": "CR-15: Example: fetch, a remote file fetcher",
+          "by": "claude:3d78b292"
+        }
+      ]
+    },
+    {
+      "id": "01a23b05-c31f-72c2-aed7-aabad05e7825",
+      "name": "ADR 0002: the bridge is corridor’s own",
+      "type": "docs",
+      "priority": "P1",
+      "labels": [
+        "api"
+      ],
+      "description": "[ADR 0002](docs/adr/0002-corridor-owned-bridge.md), reviewed with the user: the bridge becomes corridor's own generic program, and is invisible to apps.\n\n- **What an app writes:** its `Protocol` and its `ENDPOINT` (a Unix socket, a loopback TCP or UDP port, a command, or a library), the remote side that answers there, and `Client::connect(target)`.\n- **Installing:** builds of corridor's own, checked against SHA-256 sums compiled into the client. The client tries them embedded first, then downloaded on the remote, then downloaded by the client and uploaded.\n- **Authentication** stays SSH's.\n\nOnce the ADR is accepted, the implementation tasks are added through atm (the workspace and bridge program, each endpoint kind, the three install sources, the release CI, the client API, the examples), and `docs/design.md` is rewritten to match.\n",
+      "requirements": [],
+      "use_cases": [],
+      "status": "in_progress",
+      "dependencies": [],
+      "files": [
+        "src/client.rs",
+        "src/client/install.rs",
+        "src/client/start.rs",
+        "src/lib.rs",
+        "docs/design.md",
+        "tests/scenarios/",
+        "README.md",
+        "docs/adr/0002-corridor-owned-bridge.md"
+      ],
+      "created_at": "2026-12-03T08:29:23Z",
+      "updated_at": "2026-12-03T08:45:00Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Corridor on SSH",
+          "from": "2026-12-03T08:29:23Z"
+        }
+      ],
+      "sprint": "Corridor on SSH",
+      "number": 23,
+      "with": "user",
+      "started_at": "2026-12-03T08:45:00Z",
       "started_by": "claude:3d78b292"
     }
   ]
