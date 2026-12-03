@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 34,
+    "next_number": 40,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -27,6 +27,11 @@
         "goal": "The Tailscale route, real SSH tested in CI, the security section, and 0.1.0 released (docs/design.md)",
         "release": "0.1.0",
         "due": "2026-12-14"
+      },
+      {
+        "id": "Protocol Error Handling",
+        "state": "planned",
+        "goal": "Version ranges, and errors that say what is wrong at the endpoint and how to fix it: VersionMismatch, WrongApp, NotCorridor, ProtocolViolation (design §3.1, approved in CR-26)"
       }
     ],
     "releases": [
@@ -2228,7 +2233,7 @@
       "description": "Asked in CR-22 (c3): allow some version difference between an app's client and its remote side, and report a mismatch so the app can tell the user what to update.\n\n## Change\n- **Design first**, reviewed before the code: `docs/design.md` §3.1 and §5.\n- `Protocol` gains the oldest peer version it still works with (e.g. `const COMPATIBLE: u32 = VERSION` by default), beside `VERSION`.\n- Both HELLOs carry `VERSION` and `COMPATIBLE`; each side accepts the other when the other's version is within its range, and the client and `remote::serve` agree on the result.\n- A mismatch is a typed error, `Error::VersionMismatch { client, remote, upgrade }` with `Upgrade::Client` or `Upgrade::Remote`, instead of `ProtocolMismatch` with a sentence; another app (`NAME`) stays `ProtocolMismatch`.\n- Command endpoints: the app's version is the command's to check, as today.\n- The wire: if the HELLO's encoding changes, the preamble's version and its golden vectors change with it.\n\n## Tests\nUnit and scenario tests: equal versions, an older client in range, an older remote in range, each side too old (which side to upgrade), and another app's name.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "in_progress",
       "dependencies": [],
       "files": [
         "src/protocol.rs",
@@ -2239,7 +2244,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T16:16:28Z",
-      "updated_at": "2026-12-03T20:14:30Z",
+      "updated_at": "2026-12-03T20:24:53Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2250,7 +2255,7 @@
       ],
       "sprint": "Corridor on SSH",
       "number": 32,
-      "started_at": "2026-12-03T19:58:36Z",
+      "started_at": "2026-12-03T20:24:53Z",
       "started_by": "claude:3d78b292",
       "commit": "b8db5e0cff59c47ee93db5bcdb344abc1c081e74",
       "code_reviews": [
@@ -2259,14 +2264,25 @@
           "ref": "CR-26"
         }
       ],
-      "review_requested_at": "2026-12-03T20:00:47Z",
-      "review_state": "waiting",
       "notes": [
         {
           "at": "2026-12-03T20:00:47Z",
           "kind": "review",
           "text": "CR-26: Design: protocol version ranges, and which side to update",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T20:24:46Z",
+          "kind": "note",
+          "text": "Approved: in CR-26 (round 2)",
+          "by": "Hakan Serce"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-03T20:00:47Z",
+          "to": "2026-12-03T20:24:46Z",
+          "outcome": "approved"
         }
       ]
     },
@@ -2281,7 +2297,7 @@
       "description": "Show every endpoint kind with the same imaginary chat app, so an app author can compare them side by side. Today `examples/chat` uses only the Unix socket.\n\n## Change\nOne chat example per endpoint kind, sharing the client and the protocol's types where they can (the protocol's `ENDPOINT` differs, so each has its own `Protocol` type or a small module per kind):\n\n| Example | Endpoint | The chat's remote side |\n|---|---|---|\n| `chat` (today's) | `Endpoint::unix` | `chat serve`, a process listening with `remote::serve` on a `UnixListener` |\n| `chat-tcp` | `Endpoint::tcp` | the same, with a `TcpListener` on `127.0.0.1` |\n| `chat-cli` | `Endpoint::command` | a CLI the bridge runs once per stream: `call` appends the message to a file under the user's home, `subscribe` follows the other side's file and prints each message as a JSON line |\n| `chat-lib` | `Endpoint::library` | a cdylib exported with `corridor::remote::export!`, keeping the messages in files as the CLI does |\n\n- Each README says when to pick that kind (ADR 0002's *Fits* column), how to run both sides on one machine (`--local`) and over SSH, and what the remote person runs or installs.\n- The CLI and the library keep no process running, so what the other side types comes from a small `chat-*-say` command, or `chat serve` writing the file; the README says which.\n- An imaginary app only; no code from herdr mobile.\n- The library example needs its own crate (crate type `cdylib`): a workspace member that `cargo build` doesn't build by default, unless COR-27's test library already sets a pattern for it.\n\n## Tests\nEach example builds in CI (`cargo build --examples`, plus the library crate), and a scenario or doc test runs one message and one subscribed message through each kind over `Target::local`.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf79a836072"
       ],
@@ -2291,7 +2307,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T19:29:27Z",
-      "updated_at": "2026-12-03T20:12:37Z",
+      "updated_at": "2026-12-03T20:24:22Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2304,7 +2320,7 @@
       "number": 33,
       "started_at": "2026-12-03T20:03:38Z",
       "started_by": "claude:3d78b292",
-      "commit": "d24538debc91da346272c379a071af1fa65b7ca1",
+      "commit": "fe9cbc845f0d33fee14fc89118113a8a93e01cf1",
       "code_reviews": [
         {
           "id": "01a23d89-9a9f-75e7-88af-b514ad82abf0",
@@ -2312,15 +2328,242 @@
         }
       ],
       "review_requested_at": "2026-12-03T20:12:37Z",
-      "review_state": "waiting",
       "notes": [
         {
           "at": "2026-12-03T20:12:37Z",
           "kind": "review",
           "text": "CR-27: Chat examples, one per endpoint kind",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T20:24:14Z",
+          "kind": "note",
+          "text": "Approved: in CR-27 (round 2)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-03T20:24:22Z",
+          "kind": "outcome",
+          "text": "Chat examples per endpoint kind: chat (unix), chat-tcp, chat-cli (command), chat-lib (cdylib via export!), sharing the client and messages; tests/examples.rs runs a message each way through each. CR-27 approved.",
+          "by": "claude:3d78b292"
         }
-      ]
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-03T20:12:37Z",
+          "to": "2026-12-03T20:24:14Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-03T20:24:22Z",
+      "completed_by": "claude:3d78b292"
+    },
+    {
+      "id": "01a23d97-9b26-74ec-9500-99dd975d525c",
+      "name": "Version ranges: COMPATIBLE, the rule, and the HELLO's app.compatible",
+      "type": "feature",
+      "priority": "P1",
+      "labels": [
+        "api"
+      ],
+      "description": "The version range of [the design §3.1](docs/design.md#31-the-protocol-one-type-the-client-and-the-remote-side-share) (*Versions: a range, and which side to update*), approved in CR-26.\n\n## Change\n- `Protocol::COMPATIBLE: u32`, defaulting to `VERSION`; a protocol whose `COMPATIBLE` is above its `VERSION` is refused when the client is built, as a bad `NAME` is.\n- The rule in one crate-private place, used by the client and `remote::serve`: client (c, c′) and remote side (r, r′) work together when r ≥ c′ and c ≥ r′; otherwise `Fix::UpdateRemote` (r < c′) or `Fix::UpdateClient` (c < r′).\n- The public `Fix` (`UpdateClient`, `UpdateRemote`) and `Versions` (`App { client, remote }`, `Corridor { client, remote }`) types.\n- The HELLO's `app` gains `compatible`: always sent, and a missing one read as `version`. No wire bump ([§5](docs/design.md#5-the-wire)); the golden vectors change.\n\n## Tests\nThe rule for every order of the four numbers, as a table and as a proptest (both sides decide the same; a mismatch names exactly one side); `COMPATIBLE` above `VERSION` refused; a HELLO without `compatible` read as exact; the golden vectors.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "src/protocol.rs",
+        "src/wire/messages.rs",
+        "src/client/error.rs",
+        "src/lib.rs"
+      ],
+      "created_at": "2026-12-03T20:27:55Z",
+      "updated_at": "2026-12-03T20:27:55Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Protocol Error Handling",
+          "from": "2026-12-03T20:27:55Z"
+        }
+      ],
+      "sprint": "Protocol Error Handling",
+      "number": 34
+    },
+    {
+      "id": "01a23d97-9b26-74ec-9500-99de2b4b84b4",
+      "name": "The error set: VersionMismatch, WrongApp, NotCorridor, ProtocolViolation",
+      "type": "feature",
+      "priority": "P1",
+      "labels": [
+        "api"
+      ],
+      "description": "The client's errors for [§3.1's three cases](docs/design.md#:~:text=Three%20ways%20to%20reach%20the%20wrong%20thing) and [§3.2](docs/design.md#32-the-client).\n\n## Change\n- `Error::VersionMismatch { versions, fix }`, `WrongApp { endpoint, expected, found }`, `NotCorridor { endpoint, reason }`, and `ProtocolViolation { reason }`, which replaces `ProtocolMismatch` everywhere (a protocol outside its patterns, a value that doesn't fit its types, a bridge exit 70).\n- `endpoint` is the protocol's `Endpoint`, which gains a `Display` (\"the Unix socket ~/…\", \"the loopback TCP port …\", \"the command …\", \"the library …\").\n- Each message says the fix in plain words (\"the remote side is version 2, and this app needs at least 3: update the app on the remote\"; \"… is the app notes, not chat: check the endpoint\").\n- Rustdoc and the README updated; the examples and tests that match `ProtocolMismatch` move to the new names.\n\n## Tests\nEach error's message and `is_retryable` (all four final); `Endpoint`'s display for each kind.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23d97-9b26-74ec-9500-99dd975d525c"
+      ],
+      "files": [
+        "src/client/error.rs",
+        "src/endpoint.rs",
+        "src/client.rs",
+        "src/client/",
+        "tests/",
+        "README.md"
+      ],
+      "created_at": "2026-12-03T20:27:55Z",
+      "updated_at": "2026-12-03T20:27:55Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Protocol Error Handling",
+          "from": "2026-12-03T20:27:55Z"
+        }
+      ],
+      "sprint": "Protocol Error Handling",
+      "number": 35
+    },
+    {
+      "id": "01a23d97-9b26-74ec-9500-99dfcdecd56b",
+      "name": "The client's HELLO check: the three cases, and HostInfo::app_version",
+      "type": "feature",
+      "priority": "P1",
+      "labels": [
+        "api"
+      ],
+      "description": "The client's side of [§5](docs/design.md#:~:text=The%20client%27s%20side) (*The client's side*: §3.1's three cases).\n\n## Change\nIn `client/supervisor/link.rs`'s HELLO check, in order:\n- the bridge's `error`: `endpoint_unavailable` → `EndpointUnavailable`; `not_corridor` → `NotCorridor`; `other_corridor` → `VersionMismatch` with `Versions::Corridor` (the bridge's and the library's ABI), `fix` the lower side;\n- another `corridor` wire → `VersionMismatch` with `Versions::Corridor`;\n- another `app.name` → `WrongApp`;\n- versions outside the range → `VersionMismatch` with `Versions::App`.\n\n`HostInfo::app_version` carries the endpoint's `VERSION` once connected. All are final (`Failed`); `retry()` tries again.\n\n## Tests\nUnit tests over a fake bridge for each case and each `Fix`; equal versions, an older client in range, an older remote in range, each side too old; `app_version` in `Connected`.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23d97-9b26-74ec-9500-99de2b4b84b4"
+      ],
+      "files": [
+        "src/client/supervisor/link.rs",
+        "src/client/state.rs",
+        "src/client/tests.rs"
+      ],
+      "created_at": "2026-12-03T20:27:55Z",
+      "updated_at": "2026-12-03T20:27:55Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Protocol Error Handling",
+          "from": "2026-12-03T20:27:55Z"
+        }
+      ],
+      "sprint": "Protocol Error Handling",
+      "number": 36
+    },
+    {
+      "id": "01a23d97-9b26-74ec-9500-99e0179827f8",
+      "name": "The remote side: the range in serve and export!, and Ctx::client_version",
+      "type": "feature",
+      "priority": "P1",
+      "labels": [
+        "api"
+      ],
+      "description": "The endpoint's side of [§3.3](docs/design.md#33-the-remote-side) and [§5](docs/design.md#:~:text=Streams%2C%20at%20the%20endpoint).\n\n## Change\n- `remote::serve` sends its HELLO first (with `compatible`), applies the range rule to the client's, and closes a client of another wire, another `NAME` or outside the range, logging which side is too old.\n- `Ctx::client_version()`: the client's `VERSION`, within the range.\n- `export!`'s `corridor_app` names `compatible`; the bridge passes it on for the client to check.\n- A command endpoint keeps answering with the client's own app (its version is the command's to check).\n\n## Tests\n`serve` with a client in range on each side, each side too old (the client still gets the endpoint's HELLO), another wire and another `NAME`; `client_version` in a handler; an exported library naming `compatible`.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23d97-9b26-74ec-9500-99dd975d525c"
+      ],
+      "files": [
+        "src/remote/connection.rs",
+        "src/remote/sinks.rs",
+        "src/remote/export.rs",
+        "src/remote.rs"
+      ],
+      "created_at": "2026-12-03T20:27:55Z",
+      "updated_at": "2026-12-03T20:27:55Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Protocol Error Handling",
+          "from": "2026-12-03T20:27:55Z"
+        }
+      ],
+      "sprint": "Protocol Error Handling",
+      "number": 37
+    },
+    {
+      "id": "01a23d97-9b26-74ec-9500-99e1dc061b2c",
+      "name": "The bridge: not_corridor, and other_corridor for a library of another ABI",
+      "type": "feature",
+      "priority": "P1",
+      "labels": [
+        "api"
+      ],
+      "description": "The bridge's rows of [§3.4's table](docs/design.md#:~:text=What%20goes%20wrong%20%7C%20What%20the%20bridge%20does) and the HELLO's `error` codes in [§5](docs/design.md#5-the-wire).\n\n## Change\n- `bad_endpoint` becomes `not_corridor`: no HELLO as the endpoint's first frame, a file that isn't a library, a library without the ABI's functions or naming no app.\n- A new `other_corridor`, with `bridge` and `endpoint` (the two ABI versions), for a library of another ABI version: the loader in `bridge/src/library.rs` reports it as a typed error the relay recognizes, not a sentence.\n- A client and its bridge are one corridor version, so no wire bump; the golden vectors for the refusals change.\n\n## Tests\nThe relay's refusals with each code; the bridge program's loader on a library of another ABI (`bridge/test-library`'s `wrong-abi`), a file that isn't a library, and one naming no app.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23d97-9b26-74ec-9500-99de2b4b84b4"
+      ],
+      "files": [
+        "src/wire/messages.rs",
+        "src/bridge/relay.rs",
+        "src/bridge/library.rs",
+        "bridge/src/library.rs",
+        "bridge/src/library/tests.rs"
+      ],
+      "created_at": "2026-12-03T20:27:55Z",
+      "updated_at": "2026-12-03T20:27:55Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Protocol Error Handling",
+          "from": "2026-12-03T20:27:55Z"
+        }
+      ],
+      "sprint": "Protocol Error Handling",
+      "number": 38
+    },
+    {
+      "id": "01a23d97-9b26-74ec-9500-99e2ef0e054e",
+      "name": "Scenarios: the three wrong-endpoint cases over each endpoint kind",
+      "type": "test",
+      "priority": "P2",
+      "labels": [
+        "api"
+      ],
+      "description": "The end-to-end tests of [§10](docs/design.md#10-tests) (*Versions* and *The three wrong-endpoint cases*), in `tests/scenarios/`.\n\n## Scenarios\n- **Versions:** equal versions; an older client in the remote side's range and an older remote side in the client's (each side seeing the other's version); each side too old (`VersionMismatch` naming that side; `serve` closing that connection); another wire at the endpoint (`Versions::Corridor`).\n- **Another app** (`WrongApp`, naming the endpoint and both names) at a Unix socket, a TCP port and a library.\n- **Not corridor** (`NotCorridor`, naming the endpoint): a plain server on the TCP port that writes first and one that waits, noise on a Unix socket, a file that isn't a library, a library without the ABI's functions and one naming no app.\n- **A library of another ABI** (`VersionMismatch`, `Versions::Corridor`).\n- **A right app breaking the protocol:** an event that doesn't fit its type (`ProtocolViolation`).\n\nEach checks that the error's message names its fix. The scenarios' module docs list them.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a23d97-9b26-74ec-9500-99dfcdecd56b",
+        "01a23d97-9b26-74ec-9500-99e0179827f8",
+        "01a23d97-9b26-74ec-9500-99e1dc061b2c"
+      ],
+      "files": [
+        "tests/scenarios.rs",
+        "tests/scenarios/failures.rs",
+        "tests/scenarios/protocol.rs",
+        "tests/scenarios/tcp.rs",
+        "tests/scenarios/fixture.rs"
+      ],
+      "created_at": "2026-12-03T20:27:55Z",
+      "updated_at": "2026-12-03T20:27:55Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Protocol Error Handling",
+          "from": "2026-12-03T20:27:55Z"
+        }
+      ],
+      "sprint": "Protocol Error Handling",
+      "number": 39
     }
   ]
 }
