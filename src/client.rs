@@ -14,7 +14,7 @@ use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::task::{Context, Poll, ready};
+use std::task::{Context, Poll};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -197,6 +197,7 @@ impl<P: Protocol> Client<P> {
             chunk: Vec::new(),
             read: 0,
             finished: false,
+            after: None,
         })
     }
 
@@ -494,6 +495,8 @@ pub struct ByteStream {
     chunk: Vec<u8>,
     read: usize,
     finished: bool,
+    /// What came after the data a read gave back, kept for the next read: the stream's end or its failure.
+    after: Option<Incoming>,
 }
 
 impl ByteStream {
@@ -511,30 +514,51 @@ impl AsyncRead for ByteStream {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = &mut *self;
-        loop {
+        // Fills `buf` from every chunk already here, and gives credit back once for all of it.
+        let mut given = 0;
+        let outcome = loop {
             if this.read < this.chunk.len() {
                 let n = (this.chunk.len() - this.read).min(buf.remaining());
                 buf.put_slice(&this.chunk[this.read..this.read + n]);
                 this.read += n;
-                if n > 0 {
-                    this.stream.send(Command::Consumed(this.stream.ticket, n));
+                given += n;
+                if buf.remaining() == 0 {
+                    break Poll::Ready(Ok(()));
                 }
-                return Poll::Ready(Ok(()));
+                continue;
             }
             if this.finished {
-                return Poll::Ready(Ok(()));
+                break Poll::Ready(Ok(()));
             }
-            match ready!(this.stream.incoming.poll_recv(cx)) {
-                Some(Incoming::Data(data)) => {
+            let incoming = match this.after.take() {
+                Some(incoming) => incoming,
+                None => match this.stream.incoming.poll_recv(cx) {
+                    Poll::Ready(Some(incoming)) => incoming,
+                    Poll::Ready(None) => Incoming::Failed(Error::Canceled),
+                    Poll::Pending if given > 0 => break Poll::Ready(Ok(())),
+                    Poll::Pending => break Poll::Pending,
+                },
+            };
+            match incoming {
+                Incoming::Data(data) => {
                     this.chunk = data;
                     this.read = 0;
                 }
-                Some(Incoming::End) => return this.finish(None),
-                Some(Incoming::Failed(error)) => return this.finish(Some(error)),
-                Some(Incoming::Msg(_) | Incoming::Resubscribed) => {}
-                None => return this.finish(Some(Error::Canceled)),
+                Incoming::Msg(_) | Incoming::Resubscribed => {}
+                // The data already given goes back first; the end or the failure comes with the next read.
+                end @ (Incoming::End | Incoming::Failed(_)) if given > 0 => {
+                    this.after = Some(end);
+                    break Poll::Ready(Ok(()));
+                }
+                Incoming::End => break this.finish(None),
+                Incoming::Failed(error) => break this.finish(Some(error)),
             }
+        };
+        if given > 0 {
+            this.stream
+                .send(Command::Consumed(this.stream.ticket, given));
         }
+        outcome
     }
 }
 

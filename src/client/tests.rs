@@ -354,9 +354,61 @@ async fn a_bytes_stream_reads_many_windows_giving_credit_back_at_half() {
     }
     remote.send(Kind::End, 1, b"{}").await;
     assert_eq!(reading.await.unwrap().unwrap(), expected);
+    // A read gives back all it took in: at least half a window, never more than one.
     assert!(
-        grants.iter().all(|grant| *grant == WINDOW / 2),
+        grants
+            .iter()
+            .all(|grant| (WINDOW / 2..=WINDOW).contains(grant)),
         "{grants:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_takes_every_chunk_already_here_and_the_end_comes_with_the_next() {
+    let (client, mut remote, _opened) = connected().await;
+    let mut file = client.bytes(Call::Bytes(0)).unwrap();
+    remote.expect().await;
+    remote.send(Kind::Data, 1, &[1; 100]).await;
+    remote.send(Kind::Data, 1, &[2; 200]).await;
+    remote.send(Kind::End, 1, b"{}").await;
+    assert!(remote.quiet().await);
+    let mut buffer = vec![0; 1000];
+    assert_eq!(file.read(&mut buffer).await.unwrap(), 300);
+    assert_eq!(buffer[..300], [[1; 100].as_slice(), &[2; 200]].concat());
+    assert_eq!(file.read(&mut buffer).await.unwrap(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_fills_its_buffer_and_leaves_the_rest_for_the_next() {
+    let (client, mut remote, _opened) = connected().await;
+    let mut file = client.bytes(Call::Bytes(0)).unwrap();
+    remote.expect().await;
+    remote.send(Kind::Data, 1, &[1; 100]).await;
+    remote.send(Kind::Data, 1, &[2; 100]).await;
+    remote.send(Kind::End, 1, b"{}").await;
+    assert!(remote.quiet().await);
+    let mut buffer = vec![0; 150];
+    assert_eq!(file.read(&mut buffer).await.unwrap(), 150);
+    assert_eq!(file.read(&mut buffer).await.unwrap(), 50);
+    assert_eq!(buffer[..50], [2; 50]);
+    assert_eq!(file.read(&mut buffer).await.unwrap(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failure_behind_data_comes_after_the_data_is_read() {
+    let (client, mut remote, _opened) = connected().await;
+    let mut file = client.bytes(Call::Bytes(0)).unwrap();
+    remote.expect().await;
+    remote.send(Kind::Data, 1, &[1; 100]).await;
+    let end = json!({"error": {"code": "nope", "message": "it failed", "retryable": false}});
+    remote.send(Kind::End, 1, end.to_string().as_bytes()).await;
+    assert!(remote.quiet().await);
+    let mut buffer = vec![0; 1000];
+    assert_eq!(file.read(&mut buffer).await.unwrap(), 100);
+    let error = file.read(&mut buffer).await.unwrap_err();
+    assert!(
+        matches!(error.get_ref().and_then(|e| e.downcast_ref::<Error>()), Some(Error::Remote(e)) if e.code() == "nope"),
+        "{error}"
     );
 }
 

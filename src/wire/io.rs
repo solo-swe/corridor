@@ -9,8 +9,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use super::frame::{Frame, FrameError};
 use super::preamble::{self, PREAMBLE, SHOWN, Scan};
 
-/// How much the reader asks for at a time.
-const READ_CHUNK: usize = 16 * 1024;
+/// How much room the reader makes before each read: a whole DATA frame's worth, and small enough that an idle
+/// connection stays inside ADR 0001's heap target. The buffer grows past it as frames need.
+const READ_CHUNK: usize = 32 * 1024;
 
 /// The preamble didn't come. Carries at most the first [`SHOWN`] bytes of what came instead.
 #[derive(Debug, Error)]
@@ -37,6 +38,9 @@ pub(crate) enum ReadError {
 pub(crate) struct FrameReader<R> {
     inner: R,
     buf: Vec<u8>,
+    /// Where the bytes not yet read start in `buf`. What is before it is dropped only when more is read, so a
+    /// buffer holding several frames isn't moved once per frame.
+    start: usize,
 }
 
 impl<R: AsyncRead + Unpin> FrameReader<R> {
@@ -44,11 +48,25 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
         Self {
             inner,
             buf: Vec::new(),
+            start: 0,
         }
+    }
+
+    /// The bytes not yet read.
+    fn unread(&self) -> &[u8] {
+        &self.buf[self.start..]
     }
 
     /// Reads more into the buffer; whether anything came (false at the end of the stream).
     async fn fill(&mut self) -> io::Result<bool> {
+        if self.start == self.buf.len() {
+            self.buf.clear();
+            self.start = 0;
+        } else if self.buf.capacity() - self.buf.len() < READ_CHUNK {
+            // Moves what is left, at most a partial frame, to the front, only once the room behind it runs out.
+            self.buf.drain(..self.start);
+            self.start = 0;
+        }
         self.buf.reserve(READ_CHUNK);
         Ok(self.inner.read_buf(&mut self.buf).await? > 0)
     }
@@ -56,10 +74,10 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
     /// Skips what comes before the preamble, and the preamble.
     pub(crate) async fn read_preamble(&mut self) -> Result<(), PreambleError> {
         loop {
-            match preamble::scan(&self.buf) {
+            match preamble::scan(self.unread()) {
                 Scan::Found { end } => {
                     tracing::trace!(skipped = end - PREAMBLE.len(), "preamble");
-                    self.buf.drain(..end);
+                    self.start += end;
                     return Ok(());
                 }
                 Scan::TooMuchNoise => {
@@ -79,14 +97,15 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
     }
 
     fn shown(&self) -> Vec<u8> {
-        self.buf[..self.buf.len().min(SHOWN)].to_vec()
+        let unread = self.unread();
+        unread[..unread.len().min(SHOWN)].to_vec()
     }
 
     /// The next frame, or `None` when the stream ends between frames.
     pub(crate) async fn read(&mut self) -> Result<Option<Frame>, ReadError> {
         loop {
-            if let Some((frame, used)) = Frame::decode(&self.buf)? {
-                self.buf.drain(..used);
+            if let Some((frame, used)) = Frame::decode(self.unread())? {
+                self.start += used;
                 tracing::trace!(kind = ?frame.kind(), stream = %frame.stream(), len = frame.payload().len(), "frame in");
                 return Ok(Some(frame));
             }
@@ -191,6 +210,32 @@ mod tests {
         });
         let mut reader = FrameReader::new(far);
         assert_eq!(reader.read().await.unwrap(), Some(big));
+        send.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn many_frames_of_every_size_arrive_whole_across_reads_of_any_split() {
+        let frames: Vec<Frame> = (0..300_u32)
+            .map(|n| {
+                let len = usize::try_from(n * 997 % 40_000).unwrap();
+                msg(n + 1, &vec![u8::try_from(n % 256).unwrap(); len])
+            })
+            .collect();
+        let (near, far) = duplex(7_001);
+        let outgoing = frames.clone();
+        let send = tokio::spawn(async move {
+            let mut writer = FrameWriter::new(near);
+            for frame in &outgoing {
+                writer.queue(frame);
+                writer.flush().await.unwrap();
+            }
+            writer.close().await.unwrap();
+        });
+        let mut reader = FrameReader::new(far);
+        for frame in frames {
+            assert_eq!(reader.read().await.unwrap(), Some(frame));
+        }
+        assert_eq!(reader.read().await.unwrap(), None);
         send.await.unwrap();
     }
 
