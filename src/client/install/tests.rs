@@ -249,6 +249,7 @@ mod over_local {
                 Installed::Done,
                 State::Installing {
                     from: BuildSource::Embedded,
+                    attempt: 1,
                     sent: total,
                     total
                 }
@@ -490,8 +491,9 @@ mod over_local {
     // install needs, linked, and a fake `curl` or `wget`, so no test reaches the network.
 
     /// What the install runs besides a fetcher, and the shell that runs it.
-    const TOOLS: [&str; 9] = [
+    const TOOLS: [&str; 10] = [
         "sh",
+        "wc",
         "uname",
         "mkdir",
         "rm",
@@ -555,6 +557,7 @@ mod over_local {
 
     const DOWNLOADING: State = State::Installing {
         from: BuildSource::DownloadedByRemote,
+        attempt: 1,
         sent: 0,
         total: 0,
     };
@@ -655,22 +658,75 @@ mod over_local {
     }
 
     #[tokio::test]
-    async fn a_failed_fetch_leaves_nothing_and_names_the_url() {
+    async fn a_fetch_failing_three_times_leaves_nothing_and_names_the_url() {
         let home = TempDir::new("install");
         let script = build("0.4.0");
         let builds = Builds::new(vec![downloads()], sums_of(&script));
-        let (installed, _) = installing_with(&home, &[("curl", FAILING)], &script, &builds).await;
+        let (installed, state) =
+            installing_with(&home, &[("curl", FAILING)], &script, &builds).await;
         assert!(
             failed_with(
                 &installed,
                 "the download on the remote: fetching https://github.com/solo-swe/corridor/releases/download/v0.4.0/corridor-bridge-"
             ) && failed_with(
                 &installed,
-                "failed: curl: (22) The requested URL returned error: 404"
+                "failed 3 times, the last: curl: (22) The requested URL returned error: 404"
             ),
             "{installed:?}"
         );
+        assert_eq!(fetches(&home).lines().count(), 3);
+        assert!(
+            matches!(state, State::Installing { attempt: 3, .. }),
+            "{state:?}"
+        );
         assert_eq!(files_in_install_folder(&home), 0, "the .part is removed");
+    }
+
+    /// A fetcher that fails as a dropped connection does, until its third try.
+    const FAILING_TWICE: &str = "#!/bin/sh\necho \"$@\" >> \"$HOME/fetches\"\n\
+        [ \"$(wc -l < \"$HOME/fetches\")\" -ge 3 ] || { echo 'curl: (7) Failed to connect' >&2; exit 7; }\n\
+        out=\nwhile [ $# -gt 0 ]; do case $1 in -o|-O) out=$2; shift ;; esac; shift; done\n\
+        cat \"$HOME/served\" > \"$out\"\n";
+
+    #[tokio::test]
+    async fn a_fetch_that_fails_twice_is_tried_again_and_reports_each_attempt() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let builds = Builds::new(vec![downloads()], sums_of(&script));
+        let (installed, state) =
+            installing_with(&home, &[("curl", FAILING_TWICE)], &script, &builds).await;
+        assert_eq!(installed, Installed::Done);
+        assert_eq!(
+            state,
+            State::Installing {
+                from: BuildSource::DownloadedByRemote,
+                attempt: 3,
+                sent: 0,
+                total: 0
+            }
+        );
+        assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
+    }
+
+    #[tokio::test]
+    async fn a_missing_fetcher_or_a_wrong_sum_is_not_tried_again() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let builds = Builds::new(vec![downloads()], sums_of(&script));
+        let (_, state) = installing_with(&home, &[], &script, &builds).await;
+        assert!(
+            matches!(state, State::Installing { attempt: 1, .. }),
+            "{state:?}"
+        );
+
+        let other = TempDir::new("install");
+        let (_, state) =
+            installing_with(&other, &[("curl", SERVING)], "not released", &builds).await;
+        assert!(
+            matches!(state, State::Installing { attempt: 1, .. }),
+            "{state:?}"
+        );
+        assert_eq!(fetches(&other).lines().count(), 1);
     }
 
     #[tokio::test]
@@ -734,20 +790,20 @@ mod over_local {
     impl ClientSide {
         /// A `curl` that notes its arguments in `fetches` and prints `served`, or fails as `curl -f` does.
         fn new(serving: Option<&str>, fails: bool) -> Self {
+            Self::failing_first(serving, if fails { u32::MAX } else { 0 })
+        }
+
+        /// A `curl` that fails its first `failures` fetches, then prints `served`.
+        fn failing_first(serving: Option<&str>, failures: u32) -> Self {
             let side = Self(TempDir::new("fetch"));
             let dir = side.0.path();
-            let script = if fails {
-                format!(
-                    "#!/bin/sh\necho \"$@\" >> '{}/fetches'\n\
-                     echo 'curl: (22) The requested URL returned error: 404' >&2\nexit 22\n",
-                    dir.display()
-                )
-            } else {
-                format!(
-                    "#!/bin/sh\necho \"$@\" >> '{0}/fetches'\ncat '{0}/served'\n",
-                    dir.display()
-                )
-            };
+            let script = format!(
+                "#!/bin/sh\necho \"$@\" >> '{0}/fetches'\n\
+                 if [ \"$(wc -l < '{0}/fetches')\" -le {failures} ]; then \
+                 echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22; fi\n\
+                 cat '{0}/served'\n",
+                dir.display()
+            );
             fs::write(dir.join("curl"), script).unwrap();
             fs::set_permissions(dir.join("curl"), fs::Permissions::from_mode(0o700)).unwrap();
             if let Some(served) = serving {
@@ -803,6 +859,7 @@ mod over_local {
                 Installed::Done,
                 State::Installing {
                     from: BuildSource::DownloadedByClient,
+                    attempt: 1,
                     sent: total,
                     total
                 }
@@ -867,6 +924,39 @@ mod over_local {
     }
 
     #[tokio::test]
+    async fn a_client_fetch_that_fails_twice_is_tried_again_and_reports_each_attempt() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let client = ClientSide::failing_first(Some(&script), 2);
+        let builds = Builds::new(vec![client.source()], sums_of(&script));
+        let total = script.len() as u64;
+        assert_eq!(
+            installing(&home, &builds).await,
+            (
+                Installed::Done,
+                State::Installing {
+                    from: BuildSource::DownloadedByClient,
+                    attempt: 3,
+                    sent: total,
+                    total
+                }
+            )
+        );
+        assert_eq!(client.fetches().lines().count(), 3);
+        assert_eq!(fs::read_to_string(client.cached()).unwrap(), script);
+    }
+
+    #[tokio::test]
+    async fn a_client_fetch_with_a_wrong_sum_is_not_tried_again() {
+        let home = TempDir::new("install");
+        let script = build("0.4.0");
+        let client = ClientSide::new(Some("not released"), false);
+        let builds = Builds::new(vec![client.source()], sums_of(&script));
+        installing(&home, &builds).await;
+        assert_eq!(client.fetches().lines().count(), 1);
+    }
+
+    #[tokio::test]
     async fn a_machine_without_curl_says_so() {
         let home = TempDir::new("install");
         let script = build("0.4.0");
@@ -915,7 +1005,9 @@ mod over_local {
             parts[0].starts_with("the embedded builds: its build for")
                 && parts[1] == "the download on the remote: the remote has neither curl nor wget"
                 && parts[2].starts_with("the download on this machine: fetching https://")
-                && parts[2].ends_with("failed: curl: (22) The requested URL returned error: 404"),
+                && parts[2].ends_with(
+                    "failed 3 times, the last: curl: (22) The requested URL returned error: 404"
+                ),
             "{reason}"
         );
         assert!(

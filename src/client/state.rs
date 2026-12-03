@@ -15,6 +15,9 @@ pub enum State {
         /// Where the build being installed comes from. A source that fails gives way to the next, which shows as a
         /// new `Installing`.
         from: BuildSource,
+        /// The attempt at fetching the build from that source, from 1 to [`State::INSTALL_ATTEMPTS`]: a download
+        /// that fails is tried again; a build the client carries is always on its first.
+        attempt: u32,
         /// Bytes uploaded so far: 0 for a build the remote downloads, which the client can't follow.
         sent: u64,
         /// The build's size: 0 for a build the remote downloads, whose size the client doesn't know.
@@ -40,6 +43,11 @@ pub enum State {
     /// Stopped by something only the user can fix. corridor never retries on its own: the app calls
     /// [`retry`](super::Client::retry) once the user has acted.
     Failed(Error),
+}
+
+impl State {
+    /// How many times a download of the bridge is tried before its source gives way to the next.
+    pub const INSTALL_ATTEMPTS: u32 = 3;
 }
 
 /// Where the bridge being installed comes from (the design's §6.1), tried in this order.

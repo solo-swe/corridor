@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -299,7 +300,7 @@ async fn try_install<T: Transport>(
             (Some(sum), Kind::Carried(carried)) => {
                 let program = &carried[target];
                 if sha256(program) == sum {
-                    let from = BuildSource::Embedded;
+                    let from = (BuildSource::Embedded, 1);
                     upload(transport, from, target, program, sum, version, state).await
                 } else {
                     Err(failed(format!(
@@ -312,13 +313,17 @@ async fn try_install<T: Transport>(
             }
             (Some(sum), Kind::DownloadedByClient(_, fetch)) => {
                 let from = BuildSource::DownloadedByClient;
-                state.send_replace(State::Installing {
-                    from,
-                    sent: 0,
-                    total: 0,
+                let fetched = fetch.build(version, target, sum, |attempt| {
+                    state.send_replace(State::Installing {
+                        from,
+                        attempt,
+                        sent: 0,
+                        total: 0,
+                    });
                 });
-                match fetch.build(version, target, sum).await {
-                    Ok(program) => {
+                match fetched.await {
+                    Ok((program, attempt)) => {
+                        let from = (from, attempt);
                         upload(transport, from, target, &program, sum, version, state).await
                     }
                     Err(reason) => Err(failed(reason)),
@@ -344,11 +349,11 @@ async fn try_install<T: Transport>(
     }
 }
 
-/// Uploads `program`, the build for `target` whose SHA-256 is `sum`, from the source `from`, and checks and renames it
-/// on the remote.
+/// Uploads `program`, the build for `target` whose SHA-256 is `sum`, got from `from` on attempt `attempt`, and checks
+/// and renames it on the remote.
 async fn upload<T: Transport>(
     transport: &T,
-    from: BuildSource,
+    (from, attempt): (BuildSource, u32),
     target: &str,
     program: &[u8],
     sum: &str,
@@ -357,7 +362,12 @@ async fn upload<T: Transport>(
 ) -> Result<(), Step> {
     let total = program.len() as u64;
     tracing::info!(target, total, ?from, "uploading the bridge");
-    let installing = |sent| State::Installing { from, sent, total };
+    let installing = |sent| State::Installing {
+        from,
+        attempt,
+        sent,
+        total,
+    };
     state.send_replace(installing(0));
     let upload = run(transport, &upload_command(version), program, |sent| {
         state.send_replace(installing(sent));
@@ -380,26 +390,49 @@ async fn download<T: Transport>(
     version: &Version,
     state: &watch::Sender<State>,
 ) -> Result<(), Step> {
-    tracing::info!(target, "the remote downloads the bridge");
-    state.send_replace(State::Installing {
-        from: BuildSource::DownloadedByRemote,
-        sent: 0,
-        total: 0,
-    });
-    let fetched = run(transport, &download_command(version, target), &[], |_| {}).await?;
-    match fetched.code {
-        Some(0) => check(transport, "downloaded", sum, version).await,
-        Some(NO_FETCHER) => Err(failed("the remote has neither curl nor wget")),
-        Some(FETCH_FAILED) => Err(failed(format!(
-            "fetching {} failed: {}",
-            release_url(version, target),
-            fetched.errors_text()
-        ))),
-        _ => Err(failed(format!(
-            "the download failed: {}",
-            fetched.errors_text()
-        ))),
+    let url = release_url(version, target);
+    let mut attempt = 1;
+    loop {
+        tracing::info!(target, attempt, "the remote downloads the bridge");
+        state.send_replace(State::Installing {
+            from: BuildSource::DownloadedByRemote,
+            attempt,
+            sent: 0,
+            total: 0,
+        });
+        let fetched = run(transport, &download_command(version, target), &[], |_| {}).await?;
+        match fetched.code {
+            Some(0) => return check(transport, "downloaded", sum, version).await,
+            Some(NO_FETCHER) => return Err(failed("the remote has neither curl nor wget")),
+            Some(FETCH_FAILED) if attempt < State::INSTALL_ATTEMPTS => {
+                tracing::warn!(attempt, errors = %fetched.errors_text(), "the remote's download failed; trying again");
+                tokio::time::sleep(retry_delay(attempt)).await;
+                attempt += 1;
+            }
+            Some(FETCH_FAILED) => {
+                return Err(failed(format!(
+                    "fetching {url} failed {attempt} times, the last: {}",
+                    fetched.errors_text()
+                )));
+            }
+            _ => {
+                return Err(failed(format!(
+                    "the download failed: {}",
+                    fetched.errors_text()
+                )));
+            }
+        }
     }
+}
+
+/// How long to wait before the attempt after `attempt`: 1 s, then 2 s (shorter in tests).
+fn retry_delay(attempt: u32) -> Duration {
+    let unit = if cfg!(test) {
+        Duration::from_millis(5)
+    } else {
+        Duration::from_secs(1)
+    };
+    unit * attempt
 }
 
 /// Checks the `.part` file that arrived (`how`: uploaded or downloaded) against `sum` and the version, and renames it.

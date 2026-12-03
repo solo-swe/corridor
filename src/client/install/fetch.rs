@@ -10,7 +10,8 @@ use std::process::Stdio;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-use super::{MAX_OUTPUT, release_url, sha256};
+use super::{MAX_OUTPUT, release_url, retry_delay, sha256};
+use crate::client::State;
 use crate::names::Version;
 
 /// The largest build the client fetches: the release's are about 2 MiB.
@@ -41,14 +42,17 @@ impl ClientFetch {
         }
     }
 
-    /// The release's build for `target`, whose SHA-256 is `sum`: the cached copy if it matches, else fetched, checked
-    /// and cached. The reason it couldn't be had, otherwise.
+    /// The release's build for `target`, whose SHA-256 is `sum`, and the attempt that got it: the cached copy if it
+    /// matches, else fetched, checked and cached. A fetch that fails is tried again, up to
+    /// [`State::INSTALL_ATTEMPTS`] times, `attempting` told of each try; a missing `curl` or a wrong sum isn't. The
+    /// reason it couldn't be had, otherwise.
     pub(super) async fn build(
         &self,
         version: &Version,
         target: &str,
         sum: &str,
-    ) -> Result<Vec<u8>, String> {
+        mut attempting: impl FnMut(u32),
+    ) -> Result<(Vec<u8>, u32), String> {
         let cached = self
             .cache
             .as_ref()
@@ -57,7 +61,7 @@ impl ClientFetch {
             match tokio::fs::read(path).await {
                 Ok(build) if sha256(&build) == sum => {
                     tracing::debug!(path = %path.display(), "using the cached build");
-                    return Ok(build);
+                    return Ok((build, 1));
                 }
                 Ok(_) => {
                     tracing::warn!(path = %path.display(), "a cached build doesn't match its sum; fetching it again");
@@ -69,8 +73,25 @@ impl ClientFetch {
             }
         }
         let url = release_url(version, target);
-        tracing::info!(%url, "fetching the bridge");
-        let build = fetch(&self.curl, &url).await?;
+        let mut attempt = 1;
+        let build = loop {
+            attempting(attempt);
+            tracing::info!(%url, attempt, "fetching the bridge");
+            match fetch(&self.curl, &url).await {
+                Ok(build) => break build,
+                Err(Fetch::Failed(why)) if attempt < State::INSTALL_ATTEMPTS => {
+                    tracing::warn!(attempt, %why, "fetching the bridge failed; trying again");
+                    tokio::time::sleep(retry_delay(attempt)).await;
+                    attempt += 1;
+                }
+                Err(Fetch::Failed(why)) => {
+                    return Err(format!(
+                        "fetching {url} failed {attempt} times, the last: {why}"
+                    ));
+                }
+                Err(Fetch::Refused(why)) => return Err(why),
+            }
+        };
         if sha256(&build) != sum {
             return Err(format!(
                 "the build fetched from {url} doesn't match the sum compiled into the client"
@@ -81,12 +102,20 @@ impl ClientFetch {
         {
             tracing::warn!(path = %path.display(), %error, "the fetched build couldn't be cached");
         }
-        Ok(build)
+        Ok((build, attempt))
     }
 }
 
+/// Why a fetch got nothing.
+enum Fetch {
+    /// `curl` ran and failed (the network, an HTTP error): another try may work.
+    Failed(String),
+    /// Another try wouldn't change it: no `curl`, or a build too large.
+    Refused(String),
+}
+
 /// Fetches `url` with `curl`, run as an argument list: HTTPS only, redirects too, at most [`MAX_BUILD`] bytes.
-async fn fetch(curl: &Path, url: &str) -> Result<Vec<u8>, String> {
+async fn fetch(curl: &Path, url: &str) -> Result<Vec<u8>, Fetch> {
     let mut child = Command::new(curl)
         .args([
             "-fsSL",
@@ -106,12 +135,14 @@ async fn fetch(curl: &Path, url: &str) -> Result<Vec<u8>, String> {
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => "this machine has no curl".to_owned(),
-            _ => format!("curl didn't start: {error}"),
+        .map_err(|error| {
+            Fetch::Refused(match error.kind() {
+                io::ErrorKind::NotFound => "this machine has no curl".to_owned(),
+                _ => format!("curl didn't start: {error}"),
+            })
         })?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        return Err("curl's output wasn't piped".to_owned());
+        return Err(Fetch::Refused("curl's output wasn't piped".to_owned()));
     };
     let mut build = Vec::new();
     let mut errors = Vec::new();
@@ -122,7 +153,7 @@ async fn fetch(curl: &Path, url: &str) -> Result<Vec<u8>, String> {
         stderr.read_to_end(&mut errors),
         child.wait(),
     );
-    let status = status.map_err(|error| format!("curl failed: {error}"))?;
+    let status = status.map_err(|error| Fetch::Failed(format!("curl failed: {error}")))?;
     if !status.success() {
         let errors = String::from_utf8_lossy(&errors);
         let errors = errors.trim();
@@ -131,12 +162,14 @@ async fn fetch(curl: &Path, url: &str) -> Result<Vec<u8>, String> {
         } else {
             errors.chars().take(500).collect()
         };
-        return Err(format!("fetching {url} failed: {why}"));
+        return Err(Fetch::Failed(why));
     }
     read.and(read_errors)
-        .map_err(|error| format!("reading curl's output failed: {error}"))?;
+        .map_err(|error| Fetch::Failed(format!("reading curl's output failed: {error}")))?;
     if build.len() as u64 > MAX_BUILD {
-        return Err(format!("the build at {url} is larger than 64 MiB"));
+        return Err(Fetch::Refused(format!(
+            "the build at {url} is larger than 64 MiB"
+        )));
     }
     Ok(build)
 }

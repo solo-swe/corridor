@@ -586,8 +586,8 @@ sequenceDiagram
 The download is one more fixed command before the same check: `umask 077`, `mkdir -p` the install folder, and
 `curl -fsSL --proto =https --proto-redir =https --connect-timeout 20 -o bridge-<version>.part <address>`, or
 `wget -q -T 20 -O … <address>` when there is no `curl`. A fetch that fails leaves no `.part`. It exits 71 when the
-remote has neither tool and 72 when the fetch fails (the tool's message kept for the reason); either gives way to the
-next source, as a failed check does. Its address is fixed in the client, with only corridor's version and the
+remote has neither tool and 72 when the fetch fails (the tool's message kept for the reason); a failed fetch is tried
+again (below), and then, like a missing tool or a failed check, gives way to the next source. Its address is fixed in the client, with only corridor's version and the
 target's name, from the client's own table, in it. `wget` can't be held to HTTPS on every system (BusyBox's), so the
 sum check, not the transport, is what makes the file the release's.
 
@@ -603,18 +603,22 @@ sum check, not the transport, is what makes the file the release's.
 - **A command that fails before reading its input** (an upload whose folder can't be made) is judged by its exit
   code: the broken pipe the client then writes into is no lost connection, so it fails with `InstallFailed` instead
   of retrying.
-- **While installing**, the state is `Installing { from, sent, total }`: `from` is the source being tried
-  (`BuildSource::Embedded`, `BuildSource::DownloadedByRemote`, `BuildSource::DownloadedByClient`), and an upload's
-  progress is updated every 64 KiB; a download on the remote, which the client can't follow, and the client's own
-  fetch before its upload, show 0 of 0.
+- **While installing**, the state is `Installing { from, attempt, sent, total }`: `from` is the source being tried
+  (`BuildSource::Embedded`, `BuildSource::DownloadedByRemote`, `BuildSource::DownloadedByClient`), `attempt` its
+  try, from 1 to `State::INSTALL_ATTEMPTS` (3), and an upload's progress is updated every 64 KiB; a download on the
+  remote, which the client can't follow, and the client's own fetch before its upload, show 0 of 0. Requests the app
+  makes wait for the connection, as they do while connecting: no bridge ran, so the first connection's pipelined
+  requests were never seen, and they go again. A connection that breaks mid-install is retried after a backoff; a
+  bridge still missing right after an install is `InstallFailed`.
+- **A download that fails is tried again**, up to 3 times, 1 s and then 2 s apart, each attempt a new `Installing`,
+  so the app can show it. Only the fetch is retried (the network, an HTTP error): a missing `curl` or `wget`, or a
+  file that doesn't match its sum, gives way to the next source at once, since another try wouldn't change it. The
+  client runs the attempts itself, rather than `curl --retry`, so that each reaches the app.
 - **The client's fetch** runs `curl -fsSL --proto =https --proto-redir =https --connect-timeout 20 --max-filesize
   67108864 -- <address>` as an argument list, never through a shell, and reads at most 64 MiB of it. It fails, giving
-  way to the next source, when there's no `curl`, when the fetch fails (`curl`'s message kept), or when the file
-  doesn't match the sum; a file that doesn't match is neither cached nor uploaded. When every source fails, the
-  result is `InstallFailed`, giving each source's reason. Requests the app makes wait
-  for the connection, as they do while connecting: no bridge ran, so the first connection's pipelined requests
-  were never seen, and they go again. A connection that breaks mid-install is retried after a backoff; a bridge
-  still missing right after an install is `InstallFailed`.
+  way to the next source, when there's no `curl`, when the fetch fails 3 times (`curl`'s message kept), or when the
+  file doesn't match the sum; a file that doesn't match is neither cached nor uploaded. When every source fails, the
+  result is `InstallFailed`, giving each source's reason.
 - **The install folder** is `$XDG_DATA_HOME/corridor/` (default `~/.local/share/corridor/`), mode 0700, files
   0700, shared by every app on the machine. On macOS the same path, not `~/Library`: it's a CLI-style tool reached
   over SSH.
@@ -752,7 +756,9 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
   has no build for fetching nothing; the commands fixed but for the version and the target. The download on the
   client, with a fake `curl`: a build fetched (its arguments checked), cached and uploaded; a cached build uploaded
   without fetching; a cached build that doesn't match fetched again; a fetched build that doesn't match neither
-  cached nor uploaded; no `curl`; and all three sources failing, each reason given. The cache folder on each
+  cached nor uploaded; no `curl`; and all three sources failing, each reason given. On both sides, a fetch that fails
+  twice and then works (the third attempt reported in `Installing`), one that fails three times, and a missing tool
+  or a wrong sum not tried again. The cache folder on each
   platform. The compiled-in sums parse, every embedded build has one, and both downloads offer exactly the release's
   builds. The scenarios install the build embedded for the
   test machine end to end, through the public API alone.

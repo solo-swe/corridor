@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 32,
+    "next_number": 33,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -1113,7 +1113,7 @@
       "description": "A bytes stream runs at 68–76% of `cat` streaming the same bytes over `Local` ([ADR 0001](docs/adr/0001-kpis.md), KPI 4), under its 80% target. The KPI benchmark (`benches/kpis.rs`) reports the miss as known, citing this task, and doesn't fail `--check` on it.\n\n## Change\n- Profile the bytes path on both sides: the bridge's `ByteSink` writes and frame encoding, the outgoing queue, `CREDIT` round trips, and the client's reader with its copies into the app's buffer.\n- Fix what costs the most, without changing the wire (or changing it as a versioned wire change, with the user's agreement).\n- Once the share is over 80% in three runs, remove the known miss from `benches/kpis/measure.rs`, so CI gates on it.\n\n## Tests\nThe scenario suite and the unit tests still pass; `cargo bench --bench kpis -- --check` passes with the gate enforced.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a237a3-87a0-7533-8ac9-bb2fc96e4a1e"
       ],
@@ -1122,7 +1122,7 @@
         "benches/kpis/measure.rs"
       ],
       "created_at": "2026-12-03T06:54:59Z",
-      "updated_at": "2026-12-03T16:06:24Z",
+      "updated_at": "2026-12-03T16:08:19Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1205,7 +1205,9 @@
           "to": "2026-12-03T16:06:24Z",
           "on": "user"
         }
-      ]
+      ],
+      "started_at": "2026-12-03T16:08:19Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23aaf-5906-71f0-8376-efcdbe277e12",
@@ -2003,7 +2005,7 @@
       "description": "A release workflow, which needs the user's agreement in review, as any CI change does.\n\n## Change\n- Build `corridor-bridge` for Linux x86-64 and arm64 (musl), and for macOS arm64 and x86-64, stripped and optimized for size.\n- Write `SHA256SUMS`, and publish the builds to the `v<version>` GitHub release before the crates, since the sums go into the client.\n- Pinned actions, a read-only token except for the release step, and no stored credentials.\n\nPublishing to crates.io stays the maintainer's.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a23b1f-1dc7-72c0-a6c6-7bf821a72cc9"
       ],
@@ -2011,7 +2013,7 @@
         ".github/workflows/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T16:06:24Z",
+      "updated_at": "2026-12-03T16:08:19Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2034,6 +2036,12 @@
           "kind": "answer",
           "text": "May I write .github/workflows/release.yml? The loop changes CI only with your go-ahead. Pinned actions by SHA, a read-only token but for the release job (contents: write), no stored credentials, and cargo publish stays yours. → Yes, write .github/workflows/release.yml.; The order: sums must be in the client before cargo publish. Proposal: you start the workflow by hand with the version; it builds the 4 targets from main, makes a draft release v<version> with corridor-bridge-<target> and SHA256SUMS, and keeps them as an artifact. You commit SHA256SUMS and bridges/builds/, tag v<version>, publish the release, then cargo publish. OK, or another order? → Yes to that order; the agent may also start the workflow through the API.",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T16:08:19Z",
+          "kind": "review",
+          "text": "CR-23: Release CI: the bridge builds and their sums",
+          "by": "claude:3d78b292"
         }
       ],
       "blocks": [
@@ -2051,7 +2059,50 @@
         }
       ],
       "started_at": "2026-12-03T16:06:24Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "176c94893783d75c0d96af1008ebce6c43dcd2d3",
+      "code_reviews": [
+        {
+          "id": "01a23ca9-ef32-707e-84cf-c27b943aa4e3",
+          "ref": "CR-23"
+        }
+      ],
+      "review_requested_at": "2026-12-03T16:08:19Z",
+      "review_state": "waiting"
+    },
+    {
+      "id": "01a23cb1-637a-73ad-b6c8-8413663c8fef",
+      "name": "Protocol version ranges, and mismatches that say which side to upgrade",
+      "type": "feature",
+      "priority": "P2",
+      "labels": [
+        "api"
+      ],
+      "description": "Asked in CR-22 (c3): allow some version difference between an app's client and its remote side, and report a mismatch so the app can tell the user what to update.\n\n## Change\n- **Design first**, reviewed before the code: `docs/design.md` §3.1 and §5.\n- `Protocol` gains the oldest peer version it still works with (e.g. `const COMPATIBLE: u32 = VERSION` by default), beside `VERSION`.\n- Both HELLOs carry `VERSION` and `COMPATIBLE`; each side accepts the other when the other's version is within its range, and the client and `remote::serve` agree on the result.\n- A mismatch is a typed error, `Error::VersionMismatch { client, remote, upgrade }` with `Upgrade::Client` or `Upgrade::Remote`, instead of `ProtocolMismatch` with a sentence; another app (`NAME`) stays `ProtocolMismatch`.\n- Command endpoints: the app's version is the command's to check, as today.\n- The wire: if the HELLO's encoding changes, the preamble's version and its golden vectors change with it.\n\n## Tests\nUnit and scenario tests: equal versions, an older client in range, an older remote in range, each side too old (which side to upgrade), and another app's name.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "src/protocol.rs",
+        "src/client/",
+        "src/remote/",
+        "src/wire/",
+        "docs/design.md",
+        "tests/"
+      ],
+      "created_at": "2026-12-03T16:16:28Z",
+      "updated_at": "2026-12-03T16:16:28Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Corridor on SSH",
+          "from": "2026-12-03T16:16:28Z"
+        }
+      ],
+      "sprint": "Corridor on SSH",
+      "number": 32
     }
   ]
 }
