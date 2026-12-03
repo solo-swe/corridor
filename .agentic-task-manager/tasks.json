@@ -499,7 +499,7 @@
       "description": "From [the design](docs/design.md) §6.1–§6.3.\n\n## Change\n- On exit 65: `uname -sm`, the matching build from `HostProgram` (`bundled`, `release` with `SHA256SUMS`, `existing` with `--corridor-version`).\n- The upload: fixed commands only (the version and app name matching `^[a-z0-9][a-z0-9.-]{0,63}$`), `umask 077`, the binary on stdin to `<app>-<version>.part`, its sha256 checked on the remote, `chmod 700`, `--version` run, then the rename. The folder `$XDG_DATA_HOME/<app>/corridor/`.\n- `Installing` with its progress.\n\n## Tests\nOver `Local` with a temporary home: missing then installed, a wrong checksum refused, a cut upload leaving only a `.part`, a wrong architecture caught by `--version`, a name or version outside the pattern refused before any command, `existing` used when its version matches.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9b7d4968cd",
         "01a23587-2d96-73e1-9956-ae9ca920b0d4"
@@ -508,7 +508,7 @@
         "src/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-03T02:35:19Z",
+      "updated_at": "2026-12-03T05:00:16Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -526,10 +526,38 @@
           "kind": "note",
           "text": "From COR-5: `HostProgram` and `Builder::host_program` come here (COR-5 left them out, as they mean nothing without installing). Until this task, the client treats exit 65 before the HELLO as `Failed(InstallFailed)` (`src/client/supervisor/link.rs`, `wrap_up`); here it becomes `Installing`, then `Connecting` again. The start command is `src/client/start.rs`.",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-03T05:00:16Z",
+          "kind": "failure",
+          "text": "lease expired (claude:3d78b292)"
+        },
+        {
+          "at": "2026-12-03T05:00:16Z",
+          "kind": "review",
+          "text": "CR-7: Installing the host program (its claim had lapsed: taken back to open this review)",
+          "by": "claude:3d78b292"
         }
       ],
-      "started_at": "2026-12-03T02:35:19Z",
-      "started_by": "claude:3d78b292"
+      "commit": "7c3831e981cd9d42e480d05b578b25d3b08e4d55",
+      "attempts": [
+        {
+          "from": "2026-12-03T02:35:19Z",
+          "to": "2026-12-03T04:59:57Z",
+          "outcome": "lapsed",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "started_at": "2026-12-03T05:00:16Z",
+      "started_by": "claude:3d78b292",
+      "code_reviews": [
+        {
+          "id": "01a23a46-528f-764f-9d36-f609bf16973d",
+          "ref": "CR-7"
+        }
+      ],
+      "review_requested_at": "2026-12-03T05:00:16Z",
+      "review_state": "waiting"
     },
     {
       "id": "01a23587-2d96-73e1-9956-aea071ed3c27",
@@ -660,7 +688,7 @@
       "description": "Integration tests of a client and a host together, written once and run for every transport. Agreed in CR-2.\n\n## Change\n- `tests/scenarios/` (with `tests/scenarios.rs` as the entry): a `Fixture` that starts a host program built from a test protocol and gives a connected `Client`, plus the means to hurt the link (kill the host, cut its stdin, delay it). The first fixture is `Local`; the SSH test job (COR-9) adds `SystemSsh` against its container, and later transports add theirs, with no change to the scenarios.\n- Every scenario runs against every available fixture.\n- The scenario list first, at the top of the suite, then the tests:\n  - happy paths: a call, many concurrent calls, a subscription with events, a bytes stream of several windows, a pipelined first call, `close`;\n  - failures: a handler error (`Remote`), a host killed mid-call (`LinkLost`) and mid-subscription (`Resubscribed`), a version or name mismatch (`ProtocolMismatch`), a missing host program (exit 65), the preamble behind noise and missing, a call cancelled by dropping it (the stream reset, the connection kept);\n  - limits: a 4 MiB message and one byte more (`TooLarge`), 64 open streams and the 65th, a slow reader holding back a bytes stream, a call answered while a download runs;\n  - connection states: each transition the fixture can drive, and backoff with a paused clock.\n\n## Done when\nAll scenarios pass on `Local` on the three CI platforms, or are marked `cfg(unix)` with the reason where `Local` needs `sh`.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9ca920b0d4"
       ],
@@ -669,7 +697,7 @@
         "tests/scenarios/"
       ],
       "created_at": "2026-12-02T16:43:13Z",
-      "updated_at": "2026-12-02T16:43:13Z",
+      "updated_at": "2026-12-03T05:00:17Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -679,7 +707,9 @@
         }
       ],
       "sprint": "Corridor on SSH",
-      "number": 12
+      "number": 12,
+      "started_at": "2026-12-03T05:00:17Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a237a3-87a0-7533-8ac9-bb2fc96e4a1e",

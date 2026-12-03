@@ -551,7 +551,9 @@ depends on it by git, pinned to a commit. Publishing is the maintainer's.
 - **The wire:** golden vectors, frame limits, flow control (a sender that exceeds its credit is reset), interactive
   before bulk, the preamble behind 64 KiB of noise and past it. All in memory, over duplex pipes.
 - **Host and client together** over the `Local` transport (no SSH), with a test protocol: calls, subscriptions,
-  bytes, a handler error, a host that exits mid-stream (`LinkLost`, then `Resubscribed`), a version mismatch.
+  bytes, a handler error, a host that exits mid-stream (`LinkLost`, then `Resubscribed`), a version mismatch. The
+  scenario suite (`tests/scenarios.rs`) writes these once against the public API, with the limits and the connection
+  states, and runs each over every transport's fixture: `Local`, and `SystemSsh` in the SSH test job.
 - **Installing**, over `Local` with a temporary home: missing, uploaded, checked, a wrong checksum refused, a cut
   upload leaving only a `.part`, pruning to 3 versions.
 - **Real SSH:** an OpenSSH server in a container (a pinned image, by digest), on Linux CI only. Covered: an unknown
