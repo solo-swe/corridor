@@ -68,7 +68,13 @@ pub enum Call {
     /// How many bytes the bytes streams have written so far.
     Written,
     Bytes(usize),
+    /// A bytes stream of this many bytes, one 32 KiB piece repeated: costs the bridge nothing to make, for the
+    /// benchmarks.
+    Fill(usize),
 }
+
+/// The piece a [`Call::Fill`] stream repeats.
+static FILL: [u8; 32 * 1024] = [7; 32 * 1024];
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Watch {
@@ -106,7 +112,7 @@ impl Handle<Notes> for Handler {
             Call::Exit => std::process::exit(9),
             Call::Pid => Ok(std::process::id().to_string()),
             Call::Written => Ok(self.written.load(Ordering::SeqCst).to_string()),
-            Call::Bytes(_) => Err(RemoteError::new("not_a_call", "ask for bytes")),
+            Call::Bytes(_) | Call::Fill(_) => Err(RemoteError::new("not_a_call", "ask for bytes")),
         }
     }
 
@@ -131,13 +137,24 @@ impl Handle<Notes> for Handler {
     }
 
     async fn bytes(&self, call: Call, mut out: ByteSink, _ctx: &Ctx) -> Result<(), RemoteError> {
-        let Call::Bytes(len) = call else {
-            return Err(RemoteError::new("not_bytes", "ask for Bytes"));
-        };
-        for chunk in pattern(len).chunks(64 * 1024) {
-            out.write(chunk).await.map_err(send_error)?;
-            self.written.fetch_add(chunk.len(), Ordering::SeqCst);
+        match call {
+            Call::Bytes(len) => {
+                for chunk in pattern(len).chunks(64 * 1024) {
+                    out.write(chunk).await.map_err(send_error)?;
+                    self.written.fetch_add(chunk.len(), Ordering::SeqCst);
+                }
+                Ok(())
+            }
+            Call::Fill(len) => {
+                let mut left = len;
+                while left > 0 {
+                    let n = left.min(FILL.len());
+                    out.write(&FILL[..n]).await.map_err(send_error)?;
+                    left -= n;
+                }
+                Ok(())
+            }
+            _ => Err(RemoteError::new("not_bytes", "ask for Bytes or Fill")),
         }
-        Ok(())
     }
 }

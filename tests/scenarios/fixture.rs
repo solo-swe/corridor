@@ -98,6 +98,23 @@ impl Fixture {
     pub fn client<P: Protocol>(&self) -> Client<P> {
         Client::<P>::builder(self.target()).connect().unwrap()
     }
+
+    /// `cat` on the remote, started as the transport starts the bridge: the benchmarks' baseline (ADR 0001).
+    #[allow(dead_code, reason = "used by the benchmarks, which share this fixture")]
+    pub fn cat(&self) -> tokio::process::Command {
+        match self.transport {
+            Transport::Local => {
+                let mut command = tokio::process::Command::new("sh");
+                command
+                    .args(["-c", "cat"])
+                    .current_dir(self.home.path())
+                    .env_clear()
+                    .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                    .kill_on_drop(true);
+                command
+            }
+        }
+    }
 }
 
 /// Waits up to 20 s for the client's state to satisfy `wanted`, and gives it.
