@@ -1963,7 +1963,7 @@
         "tests/"
       ],
       "created_at": "2026-12-03T08:57:04Z",
-      "updated_at": "2026-12-03T11:04:04Z",
+      "updated_at": "2026-12-03T16:20:02Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -1976,7 +1976,7 @@
       "number": 30,
       "started_at": "2026-12-03T10:58:25Z",
       "started_by": "claude:3d78b292",
-      "commit": "5c892efca6b89815dd26b1611182bcdda91b5533",
+      "commit": "5f303069eb933be1a88f7a263b4da19e70b1af3e",
       "code_reviews": [
         {
           "id": "01a23b93-62fe-7456-afcc-abac47583dce",

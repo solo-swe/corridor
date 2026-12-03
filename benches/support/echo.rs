@@ -106,3 +106,51 @@ impl Echo {
         started.elapsed()
     }
 }
+
+/// KPI 4's baseline over the same route as a bytes stream: a raw relay started as the bridge is, to a raw source at
+/// an endpoint socket, with no frames, flow control or streams.
+pub struct RawRoute {
+    _child: Child,
+    stdin: ChildStdin,
+    stdout: ChildStdout,
+    buffer: Vec<u8>,
+}
+
+impl RawRoute {
+    /// Starts the relay through the fixture's transport, and the source if it isn't running.
+    pub fn start(fixture: &Fixture) -> Self {
+        let mut child = fixture
+            .raw_route()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        Self {
+            _child: child,
+            stdin,
+            stdout,
+            buffer: vec![0; 64 * 1024],
+        }
+    }
+
+    /// Asks the source for `total` bytes and reads them as they come: the time from the request to the last byte,
+    /// as a bytes stream is timed.
+    pub async fn stream(&mut self, total: usize) -> Duration {
+        let started = Instant::now();
+        self.stdin
+            .write_all(&(total as u64).to_le_bytes())
+            .await
+            .unwrap();
+        self.stdin.flush().await.unwrap();
+        let mut got = 0;
+        while got < total {
+            match self.stdout.read(&mut self.buffer).await.unwrap() {
+                0 => panic!("the raw route ended after {got} bytes"),
+                n => got += n,
+            }
+        }
+        started.elapsed()
+    }
+}

@@ -41,4 +41,11 @@ pub mod __private {
 
     /// corridor's version, which names the installed bridge.
     pub const BRIDGE_VERSION: &str = crate::bridge::VERSION;
+
+    /// Sets a Unix socket's buffers as the bridge and `remote::serve` set an endpoint socket's, for the benchmarks'
+    /// baseline over the same route.
+    #[cfg(unix)]
+    pub fn widen_socket_buffers(socket: &impl std::os::fd::AsFd) {
+        crate::endpoint::widen_buffers(socket);
+    }
 }

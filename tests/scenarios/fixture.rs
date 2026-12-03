@@ -23,7 +23,78 @@ pub fn as_remote() -> Option<ExitCode> {
         Some("corridor" | "--version") => Some(corridor::__private::bridge_main()),
         Some("endpoint") => Some(endpoint_main(&args.next().expect("the socket's path"))),
         Some("endpoint-tcp") => Some(endpoint_tcp_main()),
+        Some("raw-source") => Some(raw_source_main(&args.next().expect("the socket's path"))),
+        Some("raw-relay") => Some(raw_relay_main(&args.next().expect("the socket's path"))),
         _ => None,
+    }
+}
+
+/// The size of the raw baseline's reads and writes: the bridge's copy buffer.
+const RAW_CHUNK: usize = 64 * 1024;
+
+/// The baseline's endpoint (ADR 0001): listens at `socket`; on each connection, reads a byte count (8 bytes, little
+/// endian) and writes that many bytes back, raw, in 32 KiB pieces as the suite's `Fill` does, until killed.
+fn raw_source_main(socket: &str) -> ExitCode {
+    use std::io::{Read, Write};
+
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    for connection in listener.incoming() {
+        let Ok(mut connection) = connection else {
+            continue;
+        };
+        std::thread::spawn(move || {
+            corridor::__private::widen_socket_buffers(&connection);
+            let piece = vec![7_u8; 32 * 1024];
+            let mut count = [0; 8];
+            while connection.read_exact(&mut count).is_ok() {
+                let mut left = usize::try_from(u64::from_le_bytes(count)).unwrap();
+                while left > 0 {
+                    let n = left.min(piece.len());
+                    if connection.write_all(&piece[..n]).is_err() {
+                        return;
+                    }
+                    left -= n;
+                }
+            }
+        });
+    }
+    ExitCode::SUCCESS
+}
+
+/// The baseline's bridge (ADR 0001): connects to `socket` and copies its standard input there and the socket's bytes
+/// to its standard output, as the bridge splices after the HELLOs, with no frame looked at, until the socket ends.
+fn raw_relay_main(socket: &str) -> ExitCode {
+    use std::io::{Read, Write};
+
+    let socket = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    corridor::__private::widen_socket_buffers(&socket);
+    let mut to_socket = socket.try_clone().unwrap();
+    std::thread::spawn(move || {
+        let mut input = std::io::stdin().lock();
+        let mut buffer = vec![0; RAW_CHUNK];
+        while let Ok(n) = input.read(&mut buffer) {
+            if n == 0 || to_socket.write_all(&buffer[..n]).is_err() {
+                break;
+            }
+        }
+        let _ = to_socket.shutdown(std::net::Shutdown::Write);
+    });
+    let mut from_socket = socket;
+    let mut output = std::io::stdout().lock();
+    let mut buffer = vec![0; RAW_CHUNK];
+    loop {
+        match from_socket.read(&mut buffer) {
+            Ok(0) | Err(_) => return ExitCode::SUCCESS,
+            Ok(n) => {
+                if output
+                    .write_all(&buffer[..n])
+                    .and_then(|()| output.flush())
+                    .is_err()
+                {
+                    return ExitCode::SUCCESS;
+                }
+            }
+        }
     }
 }
 
@@ -242,6 +313,17 @@ impl Fixture {
         self.home.path()
     }
 
+    /// The process IDs of the endpoints and sources this fixture started, oldest first.
+    #[allow(dead_code, reason = "used by the benchmarks, which share this fixture")]
+    pub fn endpoint_pids(&self) -> Vec<u32> {
+        self.endpoints
+            .lock()
+            .unwrap()
+            .iter()
+            .map(Child::id)
+            .collect()
+    }
+
     /// The process ID of the bridge started last.
     pub fn bridge_pid(&self) -> String {
         fs::read_to_string(self.home.path().join("bridge.pid"))
@@ -268,6 +350,44 @@ impl Fixture {
     /// A client of protocol `P`, connecting.
     pub fn client<P: Protocol>(&self) -> Client<P> {
         Client::<P>::connect(self.target()).unwrap()
+    }
+
+    /// The bulk baseline's route (ADR 0001): a raw source listening at `~/raw.sock`, and a command that starts a raw
+    /// relay to it as the transport starts the bridge. The relay copies bytes as the bridge does after its HELLOs;
+    /// the source writes raw bytes as the endpoint writes a bytes stream, without frames.
+    #[allow(dead_code, reason = "used by the benchmarks, which share this fixture")]
+    pub fn raw_route(&self) -> tokio::process::Command {
+        let socket = self.home.path().join("raw.sock");
+        if !socket.exists() {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("raw-source")
+                .arg(&socket)
+                .spawn()
+                .unwrap();
+            self.endpoints.lock().unwrap().push(child);
+            for _ in 0..500 {
+                if socket.exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let exe = std::env::current_exe().unwrap();
+        let exe = exe.to_str().unwrap();
+        assert!(!exe.contains('\''), "the test binary's path has a quote");
+        match self.transport {
+            Transport::Local => {
+                let mut command = tokio::process::Command::new("sh");
+                command
+                    .args(["-c", &format!("exec '{exe}' raw-relay \"$HOME/raw.sock\"")])
+                    .current_dir(self.home.path())
+                    .env_clear()
+                    .env("HOME", self.home.path())
+                    .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                    .kill_on_drop(true);
+                command
+            }
+        }
     }
 
     /// `cat` on the remote, started as the transport starts the bridge: the benchmarks' baseline (ADR 0001).

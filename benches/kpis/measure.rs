@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use corridor::{Client, State, Update};
 use tokio::io::AsyncReadExt;
 
-use crate::echo::Echo;
+use crate::echo::{Echo, RawRoute};
 use crate::fixture::{Fixture, Remote, Transport, wait_for};
 use crate::protocol::{Call, Notes, Watch};
 use crate::report::{Report, Row, Target};
@@ -247,16 +247,37 @@ async fn bulk(transport: Transport, report: &mut Report) {
     let fixture = Fixture::new(transport, Remote::Installed);
     let client = fixture.client::<Notes>();
     let mut echo = Echo::start(&fixture);
+    let mut route = RawRoute::start(&fixture);
     calls(&client, WARM_UP, small).await;
+    route.stream(BULK).await;
 
     let mut corridor = Vec::with_capacity(RUNS);
     let mut baseline = Vec::with_capacity(RUNS);
+    let mut cat = Vec::with_capacity(RUNS);
     for _ in 0..RUNS {
         corridor.push(download(&client).await);
-        baseline.push(echo.stream(BULK).await);
+        baseline.push(route.stream(BULK).await);
+        cat.push(echo.stream(BULK).await);
     }
     let corridor = median(corridor);
     let baseline = median(baseline);
+    let cat = median(cat);
+    report.add(Row::new(
+        name,
+        "4 bulk",
+        "raw route throughput",
+        mib(BULK) / baseline.as_secs_f64(),
+        "MiB/s",
+        Target::None,
+    ));
+    report.add(Row::new(
+        name,
+        "4 bulk",
+        "throughput, share of cat",
+        100.0 * cat.as_secs_f64() / corridor.as_secs_f64(),
+        "%",
+        Target::None,
+    ));
     report.add(Row::new(
         name,
         "4 bulk",
