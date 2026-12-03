@@ -1,0 +1,15 @@
+{
+  "number": 1,
+  "kind": {
+    "kind": "files"
+  },
+  "files": [
+    {
+      "path": "docs/adr/0002-corridor-owned-bridge.md",
+      "status": "added",
+      "binary": false
+    }
+  ],
+  "by": "claude:3d78b292",
+  "at": "2026-12-03T08:45:01Z"
+}

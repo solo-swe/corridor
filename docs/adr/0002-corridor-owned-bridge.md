@@ -1,6 +1,6 @@
 # ADR 0002: the bridge is corridor's own
 
-**Status:** proposed
+**Status:** accepted
 
 ## Context
 
