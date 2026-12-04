@@ -71,7 +71,7 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
     }
 }
 
-/// Serves the protocol on `listener`, at the protocol's endpoint: a [`UnixListener`](tokio::net::UnixListener) at
+/// Serves the protocol on `listener`, at the protocol's endpoint: a [`UnixListener`] at
 /// its [`Endpoint::unix`](crate::Endpoint::unix), or a [`TcpListener`](tokio::net::TcpListener) on a loopback
 /// address at its [`Endpoint::tcp`](crate::Endpoint::tcp). Each connection the bridge makes is one client's, served
 /// until it ends. Returns only when accepting fails.
@@ -138,6 +138,8 @@ pub trait Handle<P: Protocol>: Send + Sync + 'static {
 ///     std::process::ExitCode::SUCCESS
 /// }
 /// ```
+///
+/// [`UnixListener`]: https://docs.rs/tokio/1/tokio/net/struct.UnixListener.html
 pub async fn serve<P: Protocol, H: Handle<P>>(
     listener: impl Listener,
     handler: H,
@@ -306,8 +308,10 @@ macro_rules! __corridor_export {
 #[doc(inline)]
 pub use crate::__corridor_export as export;
 
-/// A listener [`serve`] takes: a [`UnixListener`](tokio::net::UnixListener) or a
+/// A listener [`serve`] takes: a [`UnixListener`] or a
 /// [`TcpListener`](tokio::net::TcpListener). Implemented by corridor only.
+///
+/// [`UnixListener`]: https://docs.rs/tokio/1/tokio/net/struct.UnixListener.html
 pub trait Listener: listener::Accept {}
 
 #[cfg(unix)]
