@@ -215,7 +215,7 @@ impl Sums {
     }
 
     /// The sums of `builds`.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn of<'a>(builds: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Self {
         Self(
             builds

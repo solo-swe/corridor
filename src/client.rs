@@ -332,7 +332,7 @@ impl<P: Protocol> Builder<P> {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn timing(mut self, timing: Timing) -> Self {
         self.timing = timing;
         self
@@ -344,13 +344,13 @@ impl<P: Protocol> Builder<P> {
         self
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn known_hosts(mut self, path: impl Into<PathBuf>) -> Self {
         self.known_hosts = Some(path.into());
         self
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn programs(mut self, ssh: impl Into<PathBuf>, keygen: impl Into<PathBuf>) -> Self {
         self.programs = Some((ssh.into(), keygen.into()));
         self

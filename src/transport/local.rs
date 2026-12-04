@@ -32,7 +32,7 @@ impl Local {
     }
 
     /// The same remote, whose commands find their programs on `path` instead.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn with_path(self, path: impl Into<OsString>) -> Self {
         Self {
             path: Some(path.into()),

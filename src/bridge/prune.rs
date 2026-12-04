@@ -102,6 +102,10 @@ mod tests {
         names
     }
 
+    // The bridge runs on Unix remotes only: Unix paths here, and in the test of `at_start` below, a file's modified
+    // time set through a handle opened to read (which Windows refuses; Unix, where the running bridge can't be
+    // opened to write, allows).
+    #[cfg(unix)]
     #[test]
     fn the_install_dir_follows_xdg_data_home_when_absolute() {
         let dir = |xdg: Option<&str>, home: Option<&str>| {
@@ -207,6 +211,7 @@ mod tests {
         assert_eq!(prune(dir.path(), &current, KEEP).unwrap().len(), 0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn at_start_marks_the_bridge_used_and_prunes_its_install_dir() {
         let dir = TempDir::new("prune");

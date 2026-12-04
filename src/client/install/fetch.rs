@@ -34,7 +34,7 @@ impl ClientFetch {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn new(curl: impl Into<PathBuf>, cache: Option<PathBuf>) -> Self {
         Self {
             curl: curl.into(),

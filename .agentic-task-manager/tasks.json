@@ -663,7 +663,7 @@
       "description": "From [the design](docs/design.md) §8.\n\n## Change\n- The README's security section: each rule of §8 with the test that checks it.\n- The version to 0.1.0 and its `CHANGELOG.md` entry.\n- Publishing to crates.io and the `v0.1.0` tag are the maintainer's (with the user, from their own account).",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9ca920b0d4",
         "01a23587-2d96-73e1-9956-ae9d7df338bf",
@@ -675,7 +675,7 @@
         "CHANGELOG.md"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-03T20:31:31Z",
+      "updated_at": "2026-12-03T20:38:47Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -699,7 +699,24 @@
       "with": "user",
       "number": 10,
       "started_at": "2026-12-03T20:31:31Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "9df3dc7ce0e2024471433b3d973f16e2d7f92200",
+      "code_reviews": [
+        {
+          "id": "01a23da1-8bf4-7703-bc7a-729709664f7f",
+          "ref": "CR-29"
+        }
+      ],
+      "review_requested_at": "2026-12-03T20:38:47Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-03T20:38:47Z",
+          "kind": "review",
+          "text": "CR-29: 0.1.0: security section, and releases published by CI",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a237a3-87a0-7533-8ac9-bb2d70084454",
