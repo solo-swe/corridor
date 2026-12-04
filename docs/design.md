@@ -650,8 +650,9 @@ the next, and so does one whose build fails a check (its reason is kept):
 2. **Downloaded on the remote:** fixed commands on the remote fetch the release's build for its platform with `curl`
    or else `wget`, from an address fixed in the client:
    `https://github.com/solo-swe/corridor/releases/download/v<version>/corridor-bridge-<target>`. Only the release's
-   builds, those whose sums are in the compiled-in `SHA256SUMS`, are fetched, so a build of corridor from the
-   repository, which has none, never fetches anything. It sends nothing over the user's link, and needs the remote
+   builds, those whose sums are in the compiled-in `SHA256SUMS`, are fetched. The file is committed with the release
+   and emptied when the next version starts, so a build of corridor from the repository fetches only its released
+   version's builds, and none in between. It sends nothing over the user's link, and needs the remote
    to reach the release's host.
 3. **Downloaded by the client, then uploaded:** the client fetches the same file with the system's `curl`, as it
    uses the system's `ssh` (no HTTP or TLS dependency in corridor), checks it against the compiled-in sum, keeps it
@@ -663,8 +664,8 @@ the next, and so does one whose build fails a check (its reason is kept):
 A build whose sum doesn't match the one the client carries, or that has none, is never uploaded, and a download is
 checked on the remote against the client's sum before it is run. The release's builds are checked against the
 compiled-in `SHA256SUMS`; the build for the building machine against its own sum,
-taken when the client starts: it was compiled into the client in the same build, as the sums are, so it is as
-trusted as they are. When no source has a build for the platform, the client fails with `UnsupportedPlatform`; when
+taken when the client starts, even when the release has a sum for that platform (the release's build has other
+bytes): it was compiled into the client in the same build, as the sums are, so it is as trusted as they are. When no source has a build for the platform, the client fails with `UnsupportedPlatform`; when
 sources had one and each failed, `InstallFailed`, giving each source's reason; and a client with no builds at all
 (the feature off and no other source) fails with `InstallFailed` before asking the remote anything.
 
@@ -810,7 +811,7 @@ further. Its answers are data.
 | The approval URL is only handed over | `https:` only; corridor never fetches it, and the app opens it on the user's click |
 | No command built from untrusted strings | the install and start commands are fixed; only corridor's version, which matches a strict pattern, goes in (§6.2). The endpoint travels in the HELLO, as data; a command endpoint is run as an argument list, never through a shell, its program and arguments checked against their pattern |
 | What's installed is what was released | every build, whatever its source, is checked against the SHA-256 sums the client carries: before it is uploaded and again on the remote, and a download on the remote before it is run: the release's against the compiled-in `SHA256SUMS`, and a repository build's own bridge, compiled into the same client, against its own sum; a build without a sum is never installed; `--version` run before the rename; a `.part` file until then (§6.1, §6.2) |
-| The remote, or the client, downloads only corridor's release | from an address fixed in the client, with only corridor's version and a target from the client's table in it; `curl` held to HTTPS, redirects too; only builds whose sums the release compiled in, so a client built from the repository fetches nothing; on the remote, the file checked against the compiled-in sum before it runs, and removed if it fails; on the client, run as an argument list with no shell, at most 64 MiB read, checked before it is cached or uploaded, and a cached file checked again each time it is used (§6.1, §6.2) |
+| The remote, or the client, downloads only corridor's release | from an address fixed in the client, with only corridor's version and a target from the client's table in it; `curl` held to HTTPS, redirects too; only builds whose sums the release compiled in, so a client built from the repository between releases fetches nothing; on the remote, the file checked against the compiled-in sum before it runs, and removed if it fails; on the client, run as an argument list with no shell, at most 64 MiB read, checked before it is cached or uploaded, and a cached file checked again each time it is used (§6.1, §6.2) |
 | The bridge reaches only the endpoint the client's protocol names | the endpoint is checked against its pattern by the client and again by the bridge: a Unix socket's path starts with `/` or `~/` and has no empty, `.` or `..` part and nothing but letters, digits, `.`, `_`, `-` and spaces; a TCP endpoint is a port other than 0, which the bridge reaches on `127.0.0.1` or `::1` only, the HELLO carrying no address; a command's program is such a path or a plain name found on `PATH`, with at most 32 arguments of at most 1024 bytes and no control characters; a library's file is such a path (§3.4). The bridge runs no program but the one a command endpoint names, and no code in its own process but the library a library endpoint names, both of which the SSH user could run anyway; it adds no file or network service on the remote |
 | A library endpoint is called only through the checked ABI | the bridge calls `corridor_abi_version` first and nothing else unless it is its own version; all its `unsafe` is one module of the `corridor-bridge` program, which copies every buffer and frees it through the library, so no pointer leaves it; the `corridor` crate itself has none. What can't be checked (each function's signature, what the library's initializers do) is the app's library, which runs as the SSH user with no more rights than the user's login (§3.4) |
 | The bridge runs as the SSH user, opens no port, stays only as long as its channel | §6.4. It can open only what the SSH user could: the app's socket is as private as the app makes it, and corridor's examples make it the user's alone |

@@ -675,9 +675,9 @@
         "CHANGELOG.md"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-04T03:30:13Z",
+      "updated_at": "2026-12-04T03:40:15Z",
       "created_by": "claude:c8e6a7cf",
-      "updated_by": "Hakan Serce",
+      "updated_by": "claude:3d78b292",
       "sprint_history": [
         {
           "sprint": "Corridor on SSH",
@@ -700,7 +700,7 @@
       "number": 10,
       "started_at": "2026-12-03T20:31:31Z",
       "started_by": "claude:3d78b292",
-      "commit": "7672d482cac2e46ae5e668d902516c002708d8e3",
+      "commit": "e9c20e2934f8072e780e2af458aef2f29e88ffd5",
       "code_reviews": [
         {
           "id": "01a23da1-8bf4-7703-bc7a-729709664f7f",

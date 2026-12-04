@@ -78,7 +78,9 @@ credentials.
      may ask the maintainer's approval) checks the tag, puts the draft's Linux builds in `bridges/builds/` after
      checking them against the committed sums, publishes `corridor-bridges`, then `corridor`, and publishes the draft
      release.
-  4. A new crate of the workspace is published once by hand by the maintainer, so that crates.io can trust this
+  4. The commit that starts the next version (its first version bump) empties `src/client/install/SHA256SUMS` back to
+     its comment lines: the sums are the released version's, and its download address names that version.
+  5. A new crate of the workspace is published once by hand by the maintainer, so that crates.io can trust this
      repository's `publish.yml` for it (crates.io: the crate's Settings, Trusted Publishing).
 - **Tasks and reviews** go through atm: `atm vcs commit COR-<n> --file …` for a task's files, and a code review of
   each task's change (`atm review create`).

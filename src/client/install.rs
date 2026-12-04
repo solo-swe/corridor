@@ -77,11 +77,12 @@ impl Builds {
             Source::downloaded_by_remote(sums.0.keys().cloned()),
             Source::downloaded_by_client(sums.0.keys().cloned(), ClientFetch::system()),
         ];
+        // Its own sum even when the release has one for the same platform: a build from the repository makes it, and
+        // the release's build for this platform, built elsewhere, has other bytes. (corridor-bridges makes none when
+        // it has the release's build for this platform, so a published client never comes here.)
         #[cfg(feature = "embedded-bridges")]
         for (target, build) in corridor_bridges::BUILT_HERE {
-            sums.0
-                .entry((*target).to_owned())
-                .or_insert_with(|| sha256(build));
+            sums.0.insert((*target).to_owned(), sha256(build));
         }
         Self { sources, sums }
     }
