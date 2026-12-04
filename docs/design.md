@@ -67,12 +67,14 @@ connection, it connects to the endpoint, passes the HELLOs, and then copies byte
   oldest version it works with (§3.1); the **wire version** is corridor's
   own, in the preamble and the HELLO (§5). The bridge's version is corridor's: a client starts the bridge of its own
   corridor version (§6.3).
-- **Target:** where a client connects: an SSH destination (`Target::ssh`), a tailnet machine (`Target::tailscale`), or
-  this machine (`Target::local`).
+- **Target:** where a client connects: an SSH destination (`Target::ssh`), a tailnet machine (`Target::tailscale`), an
+  address reached by corridor's own SSH client with a key the app gives (`Target::direct`, for a phone), or this
+  machine (`Target::local`).
 - **Route:** how a machine is reached over SSH: `OpenSsh` (the user's own setup) or `Tailscale` (§4.4). A route
   finds the machine, says which host keys to trust, and builds the `ssh` command.
 - **Transport:** what carries the bytes: one duplex byte stream to a command on the remote. `SystemSsh` runs a route's
-  `ssh`; `Local` runs the bridge as a child process, for tests and this machine (§4); `InMemory`, not public, runs the
+  `ssh`; `DirectSsh` is an SSH client in the app's process, for a phone (§4.5); `Local` runs the bridge as a child
+  process, for tests and this machine (§4); `InMemory`, not public, runs the
   bridge's relay in the client's own process, for the bridge program's tests (§10).
 - **Connection:** one transport's stream from a client through one bridge process to the endpoint, carrying every
   stream to that machine. A dropped connection is reconnected (§7).
@@ -221,6 +223,7 @@ setup to fix, and it is `ProtocolViolation { reason }`, its reason for the devel
 ```rust
 let remote = corridor::Client::<NotesLink>::connect(Target::ssh("me@build-box"))?;   // as `ssh` takes it: a ~/.ssh/config alias works
     // or Target::tailscale("build-box"): a machine in the user's tailnet (§4.4)
+    // or Target::direct("me@studio.local", key, folder): corridor's own SSH, for a phone (§4.5)
     // or Target::local(home): this machine, with no SSH (§4)
     // returns at once; the connection comes up in the background, installing corridor's bridge if needed (§6)
 
@@ -462,8 +465,9 @@ implementations:
   developer's own machine. It runs a command as `sshd` would, with `sh -c`, in a home of its own and with no
   environment but `PATH`, so it needs a POSIX `sh`, as a remote does.
 
-`russh` can be added later as a third, without touching the wire or the API. It's what a mobile client needs (no
-`ssh` binary, keys in the platform's keychain), so the API keeps no assumption that `ssh` or `~/.ssh` exists (Q1).
+- `DirectSsh` (`Target::direct`), an SSH client in the app's process, for a phone, which has no `ssh` binary
+  (§4.5). It touches neither the wire nor the API beyond its own `Target`, so the API keeps no assumption that
+  `ssh` or `~/.ssh` exists (§11, decision 1).
 
 ### 4.1 Authentication
 
@@ -476,7 +480,9 @@ implementations:
   authentication failures` is `AuthFailed`, with that line as the reason. Anything else (refused, not resolved, cut)
   is a network error, and is retried.
 - **corridor stores no credentials.** Keys stay in `~/.ssh` and the agent, passphrases in the agent or the OS keychain
-  through `ssh-agent`. corridor holds no secret in memory, on disk, or in a log.
+  through `ssh-agent`. corridor holds no secret in memory, on disk, or in a log. The one exception is `DirectSsh`,
+  where the app hands in its own key: corridor keeps it in memory while the client lives, wipes it when dropped,
+  and still writes and logs it nowhere (§4.5).
 
 ### 4.2 Known hosts: pinned on first use, a changed key is a hard stop
 
@@ -542,7 +548,7 @@ reason.
 
 - **Without the `tailscale` CLI** (a phone, where the Tailscale app gives the network but no CLI): the route has no
   machine list and no tailnet host keys. Machines are typed by their MagicDNS name, host keys are pinned on first use
-  as with `OpenSsh`, and login and approval work the same, over an in-library transport (`russh`, §4).
+  as with `OpenSsh`, and login and approval work the same, over the in-process transport (`DirectSsh`, §4.5).
 - **A machine on the tailnet that runs its own `sshd`** (Tailscale SSH off) is reached by the `OpenSsh` route at its
   MagicDNS name: keys, pinning and all. The tailnet's list still offers it, marked that way.
 - **Other networks later** (a ZeroTier, a cloud provider's own SSH such as `gcloud compute ssh`) would be more
@@ -554,6 +560,103 @@ reason.
 > [!NOTE]
 > The approval banner's text and the holding behavior are read from Tailscale's docs and from how headscale
 > implements check mode. The Tailscale task (§12) checks them on a real tailnet before relying on them (§10).
+
+### 4.5 Direct SSH: corridor's own SSH client, for a phone
+
+A phone has no `ssh` to run. **`DirectSsh`** is a third transport: an SSH client inside the app's process
+([`russh`](https://github.com/warp-tech/russh), with `ring` and without RSA, behind the cargo feature `direct-ssh`,
+off by default; ADR 0003). The use case is a mobile build of an app (a Tauri app on Android, later iOS) reaching the
+same app's desktop build on a Mac, or a Linux machine, over the LAN or a tailnet. Everything above the transport is
+unchanged: the wire, the bridge and its install, the states, the errors and the rest of the API.
+
+```rust
+let key = match app.stored_key() {                          // the app keeps the key, in the platform's keystore
+    Some(stored) => corridor::SshKey::from_openssh(&stored)?,
+    None => app.store_key(corridor::SshKey::generate())?,   // Ed25519, made on the phone
+};
+let target = Target::direct("me@studio.local", key, app.data_dir());   // user@host[:port]; the folder for known hosts
+let remote = corridor::Client::<NotesLink>::connect(target)?;
+// key.public_line("notes on Ana's phone"): the line for the Mac's ~/.ssh/authorized_keys
+```
+
+**What it reads, and what it doesn't.** `Target::direct` takes an address (`user@host`, with `:port` when it isn't
+22; the host a name or an address), the app's key, and a folder the app owns. It reads no `~/.ssh/config`, no agent
+and no user's known-hosts files: a phone has none, and on a desktop `Target::ssh` is the way to the user's own setup.
+The address goes through the same check as an `ssh` destination (§4).
+
+**The connection.** One `russh` session per `Client`, with an exec channel per command: the start command, and, when
+installing, the install's commands on the same session, so an install costs no second login. Keep-alives every 15 s,
+3 missed ending the session (as `ServerAliveInterval=15`, `ServerAliveCountMax=3`). corridor requests no pty, no
+agent forwarding, no X11 and no port forwarding, and opens no channel but its exec channels. A session that ends is a
+lost link (§7), and the next connect opens a new one.
+
+**Logging in.**
+
+- **The key is the app's.** `SshKey::generate()` makes an Ed25519 key; `to_openssh()` gives the private key in
+  OpenSSH's format, for the app to keep in the platform's keystore (Android's Keystore-backed storage, the iOS
+  Keychain); `from_openssh` reads it back, Ed25519 or ECDSA (P-256, P-384, P-521), without a passphrase; and
+  `public_line(comment)` gives the `authorized_keys` line. corridor writes the key nowhere, holds it in memory for as
+  long as a `Client` that uses it lives, and wipes that memory when it is dropped (`zeroize`). It never logs it.
+- **How the public key reaches the desktop** is the app's: the user pastes the line into `~/.ssh/authorized_keys`, or
+  the app's desktop build adds it after its own pairing step (it is the same app on both machines). corridor gives
+  the line, and adds no pairing protocol.
+- **The methods, in order:** `none` first, which a Tailscale SSH server accepts on the tailnet's word (below) and any
+  other server refuses, listing what it would take; then the key. A server that refuses both fails with `AuthFailed`,
+  its reason naming the methods the server offered (`password` alone says the account needs a key set up). No
+  password and no keyboard-interactive, as with `SystemSsh` (§4.1, §11 decision 4).
+- **Later, a key that never leaves the keystore:** the iOS Secure Enclave and Android's Keystore sign with P-256 keys
+  they don't export. `russh` signs through a `Signer` the caller gives (`authenticate_publickey_with`), so a public
+  `corridor::Signer` the app implements over its keystore can come without changing the transport. Not in the first
+  version (§11, decision 9).
+
+**Known hosts.** The same rules as §4.2, in corridor's own file only: `<folder>/corridor/known_hosts`, OpenSSH's
+format, written with mode 0600 and only added to. An unknown key fails with `HostKeyUnknown { fingerprint }` (the
+SHA256 fingerprint, computed in the process, as `ssh-keygen -l` prints it), and the key waits in memory for
+`trust_host_key` with that exact fingerprint; a key that differs from the one written is `HostKeyChanged`, a hard
+stop. The host key is read in the key exchange itself, before any credential is offered, so nothing runs on the host.
+An app that already knows the fingerprint (its desktop build showed it, in a QR code say) can pin it before the first
+connect with `Target::direct(…).host_key(fingerprint)`: the key is then written when it matches, with no question,
+and a key that doesn't match is `HostKeyChanged`.
+
+**The remote.**
+
+- **A Mac** with Remote Login on (System Settings, General, Sharing), or **Linux** with `sshd`. The bridge's start
+  and install commands are the same fixed strings, run by the remote's `sh -c`, so nothing about the remote changes.
+- **Installing the bridge from a phone:** the embedded builds are Linux's, so a Linux remote is installed from them,
+  uploaded over the session (§6.1, source 1). A Mac downloads its build from the release itself (source 2: macOS has
+  `curl` and `shasum`). The client's own download (source 3) runs the system's `curl`, which a phone doesn't have, so
+  it gives way at once there; a Mac that can't reach the release's host is then `InstallFailed`, saying so. An app
+  that reaches only Macs can turn `embedded-bridges` off and save the Linux builds' weight in its package.
+
+**Routes.** A direct target is a plain address, so it works wherever the phone can open a TCP connection to the
+desktop's port 22:
+
+- **On the LAN:** a name (`studio.local`, through the phone's mDNS) or an address.
+- **Over Tailscale:** the phone's Tailscale app gives the network, and the desktop is reached at its MagicDNS name or
+  its tailnet address. Without the `tailscale` CLI there is no machine list and no tailnet host keys (§4.4): keys are
+  pinned on first use as above. When the desktop runs **Tailscale SSH**, the `none` method is what logs in, and a
+  check-mode rule's approval URL arrives in the SSH auth banner, which `russh` hands over: corridor reads it as the
+  `Tailscale` route reads `ssh`'s stderr, and the client enters `AwaitingApproval { url }` (§7.1). When the desktop
+  runs its own `sshd`, the key logs in, as on the LAN.
+
+**Errors.** The transport maps `russh`'s outcomes onto corridor's closed set (§3.2): a refused login is `AuthFailed`
+with the methods offered; an unknown or changed host key is `HostKeyUnknown` or `HostKeyChanged`; a connection
+refused, a name not resolved, a timeout or a session cut is a network error, retried with the backoff (§7.1); a key
+the app gave that can't be read fails at once, from `SshKey::from_openssh`, before any connection.
+
+**Platforms.** The `corridor` crate already builds for `aarch64-linux-android` and `aarch64-apple-ios` today; only
+the transport was missing. `DirectSsh` also builds on Linux, macOS and Windows, where it is what an app uses when it
+wants no dependency on the system's `ssh`, and where corridor's tests run it.
+
+**An example, with no phone and no Tauri:** the chat example's client (`examples/chat/`) takes a direct target
+(`chat-direct me@studio.local`): on its first run it generates a key, keeps it in its own folder with mode 0600 (an
+example's stand-in for a keystore), and prints the `authorized_keys` line to add; then it asks for the host key's
+fingerprint to be confirmed, and chats. Run on a Mac against its own Remote Login, it is the phone's path end to end.
+
+> [!NOTE]
+> Tailscale SSH's acceptance of the `none` method and its use of the auth banner for check mode are read from
+> Tailscale's docs and from how headscale implements it, as §4.4's approval is. The real-tailnet check (§10) covers
+> the direct transport too.
 
 ## 5. The wire
 
@@ -804,8 +907,9 @@ further. Its answers are data.
 
 | Rule | How |
 |---|---|
-| No credentials stored | keys and passphrases stay with `ssh` and the agent (§4.1) |
-| Host keys pinned on first use; a changed key is a hard stop | §4.2 (the `OpenSsh` route) |
+| No credentials stored | keys and passphrases stay with `ssh` and the agent (§4.1). With `DirectSsh`, the key is the app's, kept in its platform's keystore: corridor holds it in memory only while a client that uses it lives, wiped when dropped (`zeroize`), and never writes or logs it; it generates keys as Ed25519, and reads Ed25519 and ECDSA keys without a passphrase (§4.5) |
+| Host keys pinned on first use; a changed key is a hard stop | §4.2 (the `OpenSsh` route); `DirectSsh` the same, in corridor's file in the folder the app gives, with the host key read in the key exchange before any credential is offered, and a fingerprint the app pins in advance accepted only when it matches (§4.5) |
+| Direct SSH asks for nothing but its exec channels | no pty, no agent, X11 or port forwarding; `none` and the app's key as the only login methods, never a password; keep-alives ending a dead session; Ed25519 and ECDSA host keys, no RSA (ADR 0003) (§4.5) |
 | Over Tailscale, the tailnet is the trust anchor | the host keys and the login come from the user's own `tailscaled`, which the tailnet's control server authenticates; corridor writes those keys only to a per-connection known-hosts file and never into the user's files (§4.4) |
 | Output of `tailscale status` is data | a machine name goes into the `ssh` command only if it matches a host-name pattern (letters, digits, `-`, `.`), as one argument and never through a shell; the rest is handed to the app as data |
 | The approval URL is only handed over | `https:` only; corridor never fetches it, and the app opens it on the user's click |
@@ -900,9 +1004,24 @@ and the `release` environment can hold it for the maintainer's approval.
   platform. The compiled-in sums parse, every embedded build has one, and both downloads offer exactly the release's
   builds. The scenarios install the build embedded for the
   test machine end to end, through the public API alone.
+- **Direct SSH** (§4.5), with no network: an SSH server in the test process (`russh`'s own server half, on a
+  loopback port) that runs each exec request through `sh -c` in a home of its own, as `Local` does, so the scenario
+  suite runs over a third fixture, `DirectSsh`, end to end with the bridge and the install. And the transport's own
+  cases: an unknown host key giving its fingerprint, the key written only for that fingerprint and connecting after
+  `trust_host_key`, a changed key a hard stop, a fingerprint pinned in advance accepted when it matches and
+  `HostKeyChanged` when it doesn't; `none` refused and the key accepted, a key the server doesn't know and a
+  password-only server (`AuthFailed`, naming the methods), and `none` accepted (a Tailscale SSH stand-in); an auth
+  banner with an `https:` approval URL (`AwaitingApproval`) and one with another scheme, refused; the install's
+  commands on the same session; a server that stops answering (the keep-alives ending it, then a reconnect); no pty,
+  forwarding or agent asked for. `SshKey`: a generated key read back, its `authorized_keys` line, ECDSA keys read, an
+  encrypted, RSA or malformed key refused, and the memory wiped on drop. The address check, as `Target::ssh`'s.
+- **Mobile builds:** CI checks that `corridor` with `direct-ssh` builds for `aarch64-linux-android` (the NDK's
+  `clang`) and `aarch64-apple-ios` (on macOS). Running on a phone is checked by hand before the release, with a
+  small Android app against a Mac (§12).
 - **Real SSH:** an OpenSSH server in a container (a pinned image, by digest), on Linux CI only. Covered: an unknown
   key gives a fingerprint, a confirmed key connects, a changed key stops, a password-only account fails with
-  `AuthFailed`, the install over real `ssh`, a dropped connection (stopping the container) reconnects. macOS and
+  `AuthFailed`, the install over real `ssh`, a dropped connection (stopping the container) reconnects. The same over
+  `DirectSsh`, against OpenSSH's `sshd`, so the two SSH implementations are checked against each other. macOS and
   Windows CI run everything but this.
 - **The Tailscale route**, without a tailnet: a fake `tailscale` CLI that prints recorded `status --json` outputs
   (machines online and offline, with and without Tailscale SSH, userspace networking, no CLI at all), checking the
@@ -915,7 +1034,8 @@ and the `release` environment can hold it for the maintainer's approval.
 
 ## 11. Decisions
 
-1. **SSH:** the system's `ssh` first (§4); `russh` later, as a second transport, for mobile clients.
+1. **SSH:** the system's `ssh` first (§4); then `DirectSsh`, an SSH client in the app's process (`russh`), for
+   mobile clients (§4.5, ADR 0003).
 2. **Installing:** uploaded by the client from its embedded builds first, then downloaded by the remote, then
    downloaded by the client and uploaded (§6.1, §6.2).
 3. **Name and repository:** `corridor`, in its own repository (§9).
@@ -924,6 +1044,10 @@ and the `release` environment can hold it for the maintainer's approval.
 6. **The test sshd:** a container in Linux CI (§10).
 7. **Tailscale:** a second route in the first version, through the `tailscale` CLI and system `ssh`, with check mode
    handed to the app as `AwaitingApproval` (§4.4).
+8. **Direct SSH's dependency:** `russh` with `ring` and without RSA, behind the feature `direct-ssh`, off by default;
+   `cargo deny` checks the targets corridor builds for (ADR 0003).
+9. **Direct SSH's key:** the app holds it and hands it in (`SshKey`), and corridor keeps it only in memory, wiped
+   when dropped. A `Signer` over a key that never leaves the platform's keystore comes later (§4.5).
 
 ## 12. Implementation tasks
 
@@ -942,3 +1066,18 @@ Tracked in this repository's task list (atm, `.agentic-task-manager/`), as `COR-
    compiled-in sums, then the downloads (ADR 0002).
 8. **The SSH test job:** the container and the real-SSH tests in Linux CI. CI work, so its own task.
 9. **The README's security section** (§8) with the test behind each rule, and 0.1.0 published.
+
+Direct SSH (§4.5), for 0.2.0, in the sprint Mobile Transport:
+
+10. **The dependency and the key:** `russh` behind `direct-ssh`, `deny.toml`'s targets, and `SshKey` (generate, read,
+    `to_openssh`, `public_line`, wiped on drop), with its tests.
+11. **The test server:** `russh`'s server half in the test process, running exec requests through `sh -c` in its own
+    home, with switches for each case §10 lists (host keys, methods, banner, silence).
+12. **`DirectSsh` and `Target::direct`:** the session, exec channels, keep-alives, the login methods, the error
+    mapping, the known-hosts file and `trust_host_key`, `host_key(fingerprint)`, the auth banner and
+    `AwaitingApproval`; the transport's tests against the test server.
+13. **The scenarios over `DirectSsh`:** the third fixture in `tests/scenarios.rs`, with the install.
+14. **CI:** the mobile build checks, and the real-SSH job over `DirectSsh` too.
+15. **The example:** the chat client's direct target, and its README.
+16. **On a phone, by hand:** a small Android app (no Tauri needed) reaching a Mac over the LAN and over Tailscale,
+    before 0.2.0; and the README's status and security tables, the CHANGELOG, and 0.2.0 released.
