@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 48,
+    "next_number": 49,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -2788,7 +2788,7 @@
       "description": "The first step of [Direct SSH](docs/design.md#45-direct-ssh-corridors-own-ssh-client-for-a-phone) (§12 item 10; [ADR 0003](docs/adr/0003-in-process-ssh.md)). Set the ADR's status to accepted.\n\n## Change\n- `russh` 0.65 as an optional dependency, `default-features = false, features = [\"ring\"]` (no `rsa`), and `zeroize`, behind a new cargo feature `direct-ssh`, off by default. Both were proposed and approved in the ADR.\n- `deny.toml`: a `[graph] targets` list (Linux gnu and musl, macOS, Windows, `aarch64-linux-android`, `x86_64-linux-android`, `aarch64-apple-ios`, `aarch64-apple-ios-sim`), so `cargo deny check` passes with the feature.\n- `SshKey` (§4.5): `generate()` (Ed25519), `from_openssh(text, passphrase)`, `to_openssh()`, `public_line()`, `authorized_keys_command()` (the fixed line §4.5 gives), wiped on drop, never in `Debug` or logs.\n\n## Tests\nEvery case §10 lists for `SshKey`: generate and round-trip, passphrase keys right and wrong, RSA and malformed keys refused, the public line, the command's exact text, `Debug` showing no secret.\n\n## Checks\n`cargo build`, `cargo test`, clippy and `cargo doc` with and without `--features direct-ssh`; `cargo deny check`.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "Cargo.toml",
@@ -2800,7 +2800,7 @@
         "docs/adr/0003-in-process-ssh.md"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-04T11:02:37Z",
+      "updated_at": "2026-12-04T23:54:51Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2812,7 +2812,44 @@
       "sprint": "Mobile Transport",
       "number": 41,
       "started_at": "2026-12-04T11:02:37Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "8388fe58937df3ba705cb849e2e1f1fc6aa70bbd",
+      "code_reviews": [
+        {
+          "id": "01a240c1-3eb6-71ce-9174-4e3a724ddd35",
+          "ref": "CR-31"
+        }
+      ],
+      "review_requested_at": "2026-12-04T11:12:16Z",
+      "notes": [
+        {
+          "at": "2026-12-04T11:12:16Z",
+          "kind": "review",
+          "text": "CR-31: Direct SSH: the russh dependency and SshKey",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-04T23:54:42Z",
+          "kind": "note",
+          "text": "Approved: in CR-31 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-04T23:54:51Z",
+          "kind": "outcome",
+          "text": "SshKey and the direct-ssh feature (russh on ring, zeroize, getrandom), approved in CR-31",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-04T11:12:16Z",
+          "to": "2026-12-04T23:54:42Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-04T23:54:51Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a2409d-e049-702e-90bc-133f99ffc71a",
@@ -2825,7 +2862,7 @@
       "description": "§12 item 11. A test fixture: `russh`'s server half running in the test process on a loopback port, so `cargo test` needs no network beyond loopback and no system `sshd`.\n\n## What it does\n- Runs exec requests through `sh -c` with a temporary home as its working folder and `HOME`.\n- Switches for each case [§10](docs/design.md#10-tests) lists: its host key (and a changed one), the auth methods it offers (`none`, public key, password, any mix), the right key and password, an auth banner (an approval URL), output on stderr before the bridge starts, and going silent (for keep-alives).\n- Unix only (`#[cfg(all(test, unix))]` or in `tests/`), as the other fixtures are.\n\nTests of the fixture itself are enough here; the transport's tests come with the next task.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a2409d-e049-702e-90bc-133e267bc890"
       ],
@@ -2834,7 +2871,7 @@
         "tests/scenarios/fixture.rs"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-04T10:33:38Z",
+      "updated_at": "2026-12-04T23:54:54Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2844,7 +2881,9 @@
         }
       ],
       "sprint": "Mobile Transport",
-      "number": 42
+      "number": 42,
+      "started_at": "2026-12-04T23:54:54Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a2409d-e049-702e-90bc-1340384f88d5",
@@ -2991,14 +3030,15 @@
         "mobile",
         "release"
       ],
-      "description": "§12 item 16, done with Hakan.\n\n- A small Android app (no Tauri needed) reaches a Mac over the LAN and over Tailscale. This settles the design's open note: which channel carries Tailscale's approval URL, and how long the server holds the login. Update §4.5 with what is found.\n- The README's status and security tables, and a `CHANGELOG.md` entry for 0.2.0.\n- Release 0.2.0 by the steps in AGENTS.md: the Release workflow, the sums committed, the tag. CI publishes; the maintainer approves the deployment.",
+      "description": "§12 item 17, done with Hakan.\n\n- The Android chat example (COR-48) reaches a Mac over the LAN and over Tailscale. This settles the design's open note: which channel carries Tailscale's approval URL, and how long the server holds the login. Update §4.5 with what is found.\n- The README's status and security tables, and a `CHANGELOG.md` entry for 0.2.0.\n- Release 0.2.0 by the steps in AGENTS.md: the Release workflow, the sums committed, the tag. CI publishes; the maintainer approves the deployment.\n",
       "requirements": [],
       "use_cases": [],
       "status": "todo",
       "dependencies": [
         "01a2409d-e049-702e-90bc-13410cf261cd",
         "01a2409d-e049-702e-90bc-1342daa7cd54",
-        "01a2409d-e049-702e-90bc-13439a8dc09e"
+        "01a2409d-e049-702e-90bc-13439a8dc09e",
+        "01a2437c-ae0d-738b-a095-f996a2937290"
       ],
       "files": [
         "README.md",
@@ -3009,7 +3049,7 @@
         "src/client/install/SHA256SUMS"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-04T10:33:38Z",
+      "updated_at": "2026-12-04T23:56:25Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3021,6 +3061,41 @@
       "sprint": "Mobile Transport",
       "with": "user",
       "number": 47
+    },
+    {
+      "id": "01a2437c-ae0d-738b-a095-f996a2937290",
+      "name": "Direct SSH: an Android version of the chat example",
+      "type": "feature",
+      "priority": "P1",
+      "labels": [
+        "mobile"
+      ],
+      "description": "The chat example's client as a small Android app, for the check on a phone (COR-47). No Tauri. It reaches the chat example's host side over a direct target ([§4.5](docs/design.md#45-direct-ssh-corridors-own-ssh-client-for-a-phone)).\n\n## What it does\n- A screen to enter a host, a user name and a port (22 by default).\n- On its first run it generates an `SshKey` and keeps it in the app's private storage. This is the example's stand-in for the Keystore. It shows the command that adds the key on the host, so the user can copy it.\n- It asks for a password when the host offers only `password`.\n- It shows the host key's fingerprint for the user to confirm (`HostKeyUnknown`, then `trust_host_key`).\n- It shows `AwaitingApproval { url }` as a button that opens the URL in the system browser.\n- Then it chats with the desktop chat example. It reuses the example's protocol (`examples/chat/link.rs`), so the desktop side doesn't change.\n\n## Build\n- In `examples/chat-android/`, kept out of the published crate and of the default workspace build.\n- A Rust `cdylib` with `direct-ssh`, built for `aarch64-linux-android` with the NDK's `clang`, plus a thin Android UI.\n- **Propose the toolchain and any new dependency to Hakan before adding them**: for example Kotlin with JNI (the `jni` crate) or a Rust-only UI. corridor stays free of Android code. Only the example depends on these.\n- Its README says how to build it, install it on a phone (`adb install`) and run it against a Mac's Remote Login.\n\n## Tests\nThe Rust half builds for `aarch64-linux-android` (`cargo check`). Running it on a phone is COR-47.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a2409d-e049-702e-90bc-1340384f88d5",
+        "01a2409d-e049-702e-90bc-13439a8dc09e"
+      ],
+      "files": [
+        "examples/chat-android/README.md",
+        "examples/chat-android/Cargo.toml",
+        "examples/chat-android/src/lib.rs",
+        "Cargo.toml"
+      ],
+      "created_at": "2026-12-04T23:56:14Z",
+      "updated_at": "2026-12-04T23:56:14Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Mobile Transport",
+          "from": "2026-12-04T23:56:14Z"
+        }
+      ],
+      "sprint": "Mobile Transport",
+      "number": 48
     }
   ]
 }

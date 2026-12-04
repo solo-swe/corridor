@@ -1120,5 +1120,7 @@ Direct SSH (§4.5), for 0.2.0, in the sprint Mobile Transport:
 13. **The scenarios over `DirectSsh`:** the third fixture in `tests/scenarios.rs`, with the install.
 14. **CI:** the mobile build checks, and the real-SSH job over `DirectSsh` too.
 15. **The example:** the chat client's direct target, and its README.
-16. **On a phone, by hand:** a small Android app (no Tauri needed) reaching a Mac over the LAN and over Tailscale,
-    before 0.2.0; and the README's status and security tables, the CHANGELOG, and 0.2.0 released.
+16. **The Android example:** the chat client as a small Android app (no Tauri), `examples/chat-android/`, for the
+    check on a phone.
+17. **On a phone, by hand:** the Android example reaching a Mac over the LAN and over Tailscale, before 0.2.0; and
+    the README's status and security tables, the CHANGELOG, and 0.2.0 released.
