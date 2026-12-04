@@ -98,7 +98,8 @@
     "releases": [
       {
         "id": "0.1.0",
-        "state": "planned"
+        "state": "released",
+        "released_at": "2026-12-04T00:00:00Z"
       },
       {
         "id": "0.2.0",
