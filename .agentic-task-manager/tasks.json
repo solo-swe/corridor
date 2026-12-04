@@ -79,13 +79,14 @@
       {
         "id": "Mobile Transport",
         "state": "planned",
-        "goal": "A client on Android and iOS (a Tauri mobile app, say) reaching a desktop or server: an in-process SSH transport, since phones have no ssh command (design §4, §11)"
+        "goal": "A client on Android and iOS (a Tauri mobile app, say) reaching a desktop or server: an in-process SSH transport, since phones have no ssh command (design §4, §11)",
+        "release": "0.2.0"
       },
       {
         "id": "Tailscale Route",
         "state": "planned",
-        "goal": "The Tailscale route, real SSH tested in CI, the security section, and 0.1.0 released (docs/design.md)",
-        "release": "0.1.0",
+        "goal": "The Tailscale route, and real SSH tested in CI (docs/design.md)",
+        "release": "0.3.0",
         "due": "2026-12-14"
       },
       {
@@ -97,6 +98,14 @@
     "releases": [
       {
         "id": "0.1.0",
+        "state": "planned"
+      },
+      {
+        "id": "0.2.0",
+        "state": "planned"
+      },
+      {
+        "id": "0.3.0",
         "state": "planned"
       }
     ]
