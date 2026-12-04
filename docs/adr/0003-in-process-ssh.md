@@ -42,7 +42,9 @@ command, so the install's commands share the bridge's connection instead of star
 to reach the user's own setup. The user gives a host, a user name and a port; corridor tries the tailnet's word
 (`none`), then a key, then a password, the last two held by the app ([the design](../design.md), §4.5).
 
-## Alternatives
+## Alternatives not chosen
+
+Each of these was weighed against the decision above (`russh` on `ring`) and left out.
 
 - **`aws-lc-rs` (russh's default).** FIPS-capable and fast, but a much larger C library in every mobile build. It
   stays a later option, as a feature of corridor's own, if an app needs it.
