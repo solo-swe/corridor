@@ -2788,7 +2788,7 @@
       "description": "The first step of [Direct SSH](docs/design.md#45-direct-ssh-corridors-own-ssh-client-for-a-phone) (§12 item 10; [ADR 0003](docs/adr/0003-in-process-ssh.md)). Set the ADR's status to accepted.\n\n## Change\n- `russh` 0.65 as an optional dependency, `default-features = false, features = [\"ring\"]` (no `rsa`), and `zeroize`, behind a new cargo feature `direct-ssh`, off by default. Both were proposed and approved in the ADR.\n- `deny.toml`: a `[graph] targets` list (Linux gnu and musl, macOS, Windows, `aarch64-linux-android`, `x86_64-linux-android`, `aarch64-apple-ios`, `aarch64-apple-ios-sim`), so `cargo deny check` passes with the feature.\n- `SshKey` (§4.5): `generate()` (Ed25519), `from_openssh(text, passphrase)`, `to_openssh()`, `public_line()`, `authorized_keys_command()` (the fixed line §4.5 gives), wiped on drop, never in `Debug` or logs.\n\n## Tests\nEvery case §10 lists for `SshKey`: generate and round-trip, passphrase keys right and wrong, RSA and malformed keys refused, the public line, the command's exact text, `Debug` showing no secret.\n\n## Checks\n`cargo build`, `cargo test`, clippy and `cargo doc` with and without `--features direct-ssh`; `cargo deny check`.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [],
       "files": [
         "Cargo.toml",
@@ -2800,7 +2800,7 @@
         "docs/adr/0003-in-process-ssh.md"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-04T10:33:38Z",
+      "updated_at": "2026-12-04T11:02:37Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2810,7 +2810,9 @@
         }
       ],
       "sprint": "Mobile Transport",
-      "number": 41
+      "number": 41,
+      "started_at": "2026-12-04T11:02:37Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a2409d-e049-702e-90bc-133f99ffc71a",

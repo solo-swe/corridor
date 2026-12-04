@@ -2,6 +2,8 @@
 //! ([`ssh::SystemSsh`]) is one transport; [`local::Local`], with no SSH, is another; [`memory::InMemory`], with the
 //! bridge in this process, a third, for the bridge program's tests.
 
+#[cfg(feature = "direct-ssh")]
+pub(crate) mod direct;
 pub(crate) mod local;
 pub(crate) mod memory;
 pub(crate) mod ssh;

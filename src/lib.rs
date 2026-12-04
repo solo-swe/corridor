@@ -27,6 +27,8 @@ pub use client::{
 pub use endpoint::Endpoint;
 pub use protocol::Protocol;
 pub use remote_error::RemoteError;
+#[cfg(feature = "direct-ssh")]
+pub use transport::direct::{SshKey, SshKeyError};
 
 /// Not part of corridor's API: the `corridor-bridge` program's `main` and its library loader's interface, what
 /// `remote::export!` expands to, and what corridor's own tests use to run the bridge from their build. They may change

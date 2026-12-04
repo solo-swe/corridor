@@ -582,9 +582,9 @@ let target = Target::direct("studio.local", "ana", app.data_dir())   // host, us
     .password(password);                                              // optional: a password the app keeps
 let remote = corridor::Client::<NotesLink>::connect(target)?;
 
-let key = corridor::SshKey::generate();                       // Ed25519, made on the phone, kept by the app
-key.public_line("notes on Ana's phone");                      // `ssh-ed25519 AAAA… notes on Ana's phone`
-key.authorized_keys_command("notes on Ana's phone");          // the line to run on the host once, to add it
+let key = corridor::SshKey::generate()?;                      // Ed25519, made on the phone, kept by the app
+key.public_line("notes on Ana’s phone")?;                     // `ssh-ed25519 AAAA… notes on Ana’s phone`
+key.authorized_keys_command("notes on Ana’s phone")?;         // the line to run on the host once, to add it
 ```
 
 **What it reads, and what it doesn't.** `Target::direct` takes a host (a name or an address), a user name, a folder
@@ -615,12 +615,17 @@ lost link (§7), and the next connect opens a new one.
   storage (Android's Keystore-backed storage, the iOS Keychain), per machine, as herdr mobile does. corridor writes
   them nowhere, holds them in memory for as long as a `Client` that uses them lives, wipes that memory when it is
   dropped (`zeroize`), and never logs them.
-- **`SshKey`.** `generate()` makes an Ed25519 key; `to_openssh()` gives the private key in OpenSSH's format, for the
-  app to store; `from_openssh(text, passphrase)` reads it back, Ed25519 or ECDSA (P-256, P-384, P-521), with its
-  passphrase when it has one, so a user can paste a key they already use; `public_line(comment)` gives the
-  `authorized_keys` line; and `authorized_keys_command(comment)` gives a fixed shell line that adds it on the host
+- **`SshKey`.** `generate()` makes an Ed25519 key from the system's random number generator; `to_openssh()` gives
+  the private key in OpenSSH's format, unencrypted, in a string that wipes itself when dropped, for the app to store;
+  `from_openssh(text, passphrase)` reads it back, Ed25519 or ECDSA (P-256, P-384, P-521), with its passphrase when it
+  has one, so a user can paste a key they already use; `public_line(comment)` gives the `authorized_keys` line;
+  `authorized_keys_command(comment)` gives a fixed shell line that adds it on the host
   (`umask 077; mkdir -p ~/.ssh && printf '%s\n' '<line>' >> ~/.ssh/authorized_keys`), for the user to run there once,
-  from a terminal they already have. The public line is the only thing in it, and it can't contain a quote.
+  from a terminal they already have; and `fingerprint()` gives its SHA256 fingerprint, for the app to show. The public
+  line is the only thing in the command, and its comment can hold no quote and no control character, and at most 255
+  bytes. What fails is an `SshKeyError`: `Random` (no randomness from the system), `Malformed` (not an OpenSSH
+  private key), `Unsupported { algorithm }` (RSA, DSA, a security key's or another), `PassphraseNeeded`,
+  `WrongPassphrase`, and `Comment`. Its `Debug` shows the algorithm and the fingerprint, never the private key.
 - **How the public key reaches the desktop** is the app's otherwise: copied as above, or added by the app's desktop
   build after its own pairing step (it is the same app on both machines). corridor adds no pairing protocol. A
   password needs nothing on the desktop, so it is the quickest first connection; a key is what the app can offer

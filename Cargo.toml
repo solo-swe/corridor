@@ -29,23 +29,32 @@ pedantic = { level = "warn", priority = -1 }
 default = ["embedded-bridges"]
 ## Embeds corridor's bridge builds for Linux remotes (x86-64 and arm64), about 2 MiB each, to install them.
 embedded-bridges = ["dep:corridor-bridges"]
+## Direct SSH (the design's §4.5): an SSH client in the app's process, for clients with no `ssh`, such as a phone.
+direct-ssh = ["dep:russh", "dep:zeroize", "dep:getrandom"]
 
 [dependencies]
 bytes = { version = "1.12.2", default-features = false, features = ["std"] }
 corridor-bridges = { path = "bridges", version = "0.1.0", optional = true }
+getrandom = { version = "0.4.3", default-features = false, optional = true }
+russh = { version = "0.65.4", default-features = false, features = ["ring"], optional = true }
 serde ={ version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = { version = "0.11.3", default-features = false }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"], optional = true }
 
 [dev-dependencies]
+getrandom = { version = "0.4.3", default-features = false, features = ["sys_rng"] }
 cap = "0.1.2"
 clap = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tokio = { version = "1.54.1", features = ["macros", "rt", "test-util"] }
+
+[package.metadata.docs.rs]
+features = ["direct-ssh"]
 
 [[test]]
 name = "scenarios"

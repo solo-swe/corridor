@@ -1,6 +1,21 @@
 # cargo-deny (docs/guides/rust.md): licenses, advisories, bans and sources for every dependency
 [graph]
 all-features = true
+# The platforms corridor builds for: the desktops and remotes, and the phones Direct SSH serves. Dependencies only
+# other targets pull in (such as russh's on wasm32) are out of the graph.
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "aarch64-linux-android",
+  "x86_64-linux-android",
+  "aarch64-apple-ios",
+  "aarch64-apple-ios-sim",
+]
 
 [advisories]
 version = 2
