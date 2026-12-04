@@ -663,7 +663,7 @@
       "description": "From [the design](docs/design.md) §8.\n\n## Change\n- The README's security section: each rule of §8 with the test that checks it.\n- The version to 0.1.0 and its `CHANGELOG.md` entry.\n- Publishing to crates.io and the `v0.1.0` tag are the maintainer's (with the user, from their own account).",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9ca920b0d4",
         "01a23587-2d96-73e1-9956-ae9d7df338bf",
@@ -675,7 +675,7 @@
         "CHANGELOG.md"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-04T03:48:19Z",
+      "updated_at": "2026-12-04T06:12:12Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -700,7 +700,7 @@
       "number": 10,
       "started_at": "2026-12-03T20:31:31Z",
       "started_by": "claude:3d78b292",
-      "commit": "55ca0836bba58966878b421417bb8b400d5553a8",
+      "commit": "1afa3afc0a561cffece2324ff9282d537c96cf50",
       "code_reviews": [
         {
           "id": "01a23da1-8bf4-7703-bc7a-729709664f7f",
@@ -708,7 +708,6 @@
         }
       ],
       "review_requested_at": "2026-12-03T20:38:47Z",
-      "review_state": "approved",
       "notes": [
         {
           "at": "2026-12-03T20:38:47Z",
@@ -721,9 +720,23 @@
           "kind": "note",
           "text": "Approved: in CR-29 (round 1)",
           "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-04T06:12:12Z",
+          "kind": "outcome",
+          "text": "Released 0.1.0: corridor and corridor-bridges on crates.io via trusted publishing, GitHub release v0.1.0 with 4 bridges. Fixes after CR-29: Windows test and doc cfgs (7672d48, e9c20e2), a repository build trusting its own bridge sum (27a7863), publish --allow-dirty for the untracked builds (1afa3af).",
+          "by": "claude:3d78b292"
         }
       ],
-      "reviewed_at": "2026-12-04T03:30:13Z"
+      "reviews": [
+        {
+          "from": "2026-12-03T20:38:47Z",
+          "to": "2026-12-04T03:30:13Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-04T06:12:12Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a237a3-87a0-7533-8ac9-bb2d70084454",
