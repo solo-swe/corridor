@@ -78,9 +78,10 @@
       },
       {
         "id": "Mobile Transport",
-        "state": "planned",
+        "state": "active",
         "goal": "A client on Android and iOS (a Tauri mobile app, say) reaching a desktop or server: an in-process SSH transport, since phones have no ssh command (design §4, §11)",
-        "release": "0.2.0"
+        "release": "0.2.0",
+        "start": "2026-12-04T07:00:14Z"
       },
       {
         "id": "Tailscale Route",
