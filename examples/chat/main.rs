@@ -6,7 +6,8 @@
 //!   own.
 //!
 //! Between them runs corridor's bridge, which corridor installs and starts on the remote. See this folder's README.md;
-//! `chat-tcp`, `chat-cli` and `chat-lib` are the same chat with the other endpoint kinds.
+//! `chat-tcp`, `chat-cli` and `chat-lib` are the same chat with the other endpoint kinds, and `chat-direct` this one
+//! reached with corridor's own SSH client.
 
 #[cfg(unix)]
 mod client;

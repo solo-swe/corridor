@@ -695,8 +695,8 @@ the app gave that can't be read fails at once, from `SshKey::from_openssh`, befo
 the transport was missing. `DirectSsh` also builds on Linux, macOS and Windows, where it is what an app uses when it
 wants no dependency on the system's `ssh`, and where corridor's tests run it.
 
-**An example, with no phone and no Tauri:** the chat example's client (`examples/chat/`) takes a direct target
-(`chat-direct studio.local ana`): on its first run it generates a key, keeps it in its own folder with mode 0600 (an
+**An example, with no phone and no Tauri:** the chat example's client, as `examples/chat-direct/` (built with
+`direct-ssh`), takes a direct target (`chat-direct studio.local ana`) to the chat's own `chat serve`: on its first run it generates a key, keeps it in its own folder with mode 0600 (an
 example's stand-in for a keystore), and prints the command that adds it on the host; it takes a password from the
 terminal when the host asks for one; then it asks for the host key's fingerprint to be confirmed, and chats. Run on a Mac against its own Remote Login, it is the phone's path end to end.
 

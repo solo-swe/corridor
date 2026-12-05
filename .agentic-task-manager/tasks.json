@@ -3008,7 +3008,7 @@
       "description": "§12 item 13. A third fixture in `tests/scenarios/fixture.rs` that runs the whole scenario suite over `DirectSsh` against the test server, with the install (the embedded bridge uploaded). The suite runs unchanged; each scenario that can't apply to this transport says why.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a2409d-e049-702e-90bc-1340384f88d5"
       ],
@@ -3017,7 +3017,7 @@
         "tests/scenarios/fixture.rs"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-05T09:18:06Z",
+      "updated_at": "2026-12-05T09:22:17Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3029,7 +3029,24 @@
       "sprint": "Mobile Transport",
       "number": 44,
       "started_at": "2026-12-05T09:18:06Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "3850dca32282d1415e45f729c6a5a8fbf63b31e0",
+      "code_reviews": [
+        {
+          "id": "01a24582-eadc-71d7-abcf-069ee2ace9be",
+          "ref": "CR-35"
+        }
+      ],
+      "review_requested_at": "2026-12-05T09:22:17Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-05T09:22:17Z",
+          "kind": "review",
+          "text": "CR-35: Direct SSH: the scenario suite over DirectSsh",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a2409d-e049-702e-90bc-1342daa7cd54",
@@ -3075,7 +3092,7 @@
       "description": "§12 item 15. The chat example's client takes a direct target (`chat-direct <host> <user>`), as [§4.5](docs/design.md#45-direct-ssh-corridors-own-ssh-client-for-a-phone) describes it:\n- on its first run it generates a key and keeps it in its own folder with mode 0600;\n- it prints the command that adds the key on the host;\n- it reads a password from the terminal when the host asks for one;\n- it asks for the host key's fingerprint to be confirmed, then chats.\n\nThe example's README says how to run it on a Mac against its own Remote Login. `tests/examples.rs` covers it where it can without a network.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a2409d-e049-702e-90bc-1340384f88d5"
       ],
@@ -3087,7 +3104,7 @@
         "tests/examples.rs"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-04T10:33:38Z",
+      "updated_at": "2026-12-05T09:22:20Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3097,7 +3114,9 @@
         }
       ],
       "sprint": "Mobile Transport",
-      "number": 46
+      "number": 46,
+      "started_at": "2026-12-05T09:22:20Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a2409d-e049-702e-90bc-1344a4a21efa",

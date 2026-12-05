@@ -20,6 +20,20 @@ pub enum Remote {
 }
 
 pub fn run<P: Chat>(remote: Remote) -> ExitCode {
+    run_with(async {
+        let target = match remote {
+            Remote::Local(home) => {
+                std::fs::create_dir_all(&home)?;
+                Target::local(&home)
+            }
+            Remote::Ssh(destination) => Target::ssh(destination),
+        };
+        Client::<P>::connect(target).map_err(io::Error::other)
+    })
+}
+
+/// Chats over the client `connect` gives, once it gives one.
+pub fn run_with<P: Chat>(connect: impl Future<Output = io::Result<Client<P>>>) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -30,7 +44,7 @@ pub fn run<P: Chat>(remote: Remote) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(chat::<P>(remote)) {
+    match runtime.block_on(async { chat(connect.await?).await }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("chat: {error}");
@@ -39,15 +53,7 @@ pub fn run<P: Chat>(remote: Remote) -> ExitCode {
     }
 }
 
-async fn chat<P: Chat>(remote: Remote) -> io::Result<()> {
-    let target = match remote {
-        Remote::Local(home) => {
-            std::fs::create_dir_all(&home)?;
-            Target::local(&home)
-        }
-        Remote::Ssh(destination) => Target::ssh(destination),
-    };
-    let client = Client::<P>::connect(target).map_err(io::Error::other)?;
+async fn chat<P: Chat>(client: Client<P>) -> io::Result<()> {
     println!("type to send; /retry to connect again, /offline to disconnect, Ctrl-D to quit");
     tokio::select! {
         () = type_messages(&client) => {}

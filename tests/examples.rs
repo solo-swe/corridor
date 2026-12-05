@@ -7,6 +7,14 @@
 
 #![cfg(unix)]
 
+#[cfg(feature = "direct-ssh")]
+#[path = "scenarios/direct_server.rs"]
+#[allow(
+    dead_code,
+    reason = "the server's switches that the example's test doesn't turn"
+)]
+mod direct_server;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -69,6 +77,29 @@ fn build(target: &Path, what: &[&str]) {
 /// An example's binary.
 fn example(name: &str) -> PathBuf {
     built().join("examples").join(name)
+}
+
+/// The `chat-direct` example, built once per process with the `direct-ssh` feature it requires.
+#[cfg(feature = "direct-ssh")]
+fn chat_direct() -> PathBuf {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let target = built().parent().unwrap().to_owned();
+            build(
+                &target,
+                &[
+                    "--package",
+                    "corridor",
+                    "--features",
+                    "direct-ssh",
+                    "--example",
+                    "chat-direct",
+                ],
+            );
+            target.join("debug/examples/chat-direct")
+        })
+        .clone()
 }
 
 /// The chat library.
@@ -243,6 +274,78 @@ async fn chat_through_a_command() {
         &["--local", "--home", home.arg()],
     );
     chat(remote, client).await;
+}
+
+/// `chat-direct` against an SSH server in this process on a loopback port, which takes a password and not the key the
+/// example makes, running commands in a home where `chat serve` listens: the first connection's steps, then the chat.
+#[cfg(feature = "direct-ssh")]
+#[tokio::test]
+async fn chat_over_corridors_own_ssh_client() {
+    use direct_server::{DirectServer, Method, Settings};
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = Home::new();
+    let folder = Home::new();
+    let settings = Settings {
+        password: Some("secret".into()),
+        ..Settings::new()
+    };
+    let fingerprint = settings
+        .host_key
+        .public_key()
+        .fingerprint(russh::keys::HashAlg::Sha256)
+        .to_string();
+    let server = DirectServer::start(&home.0, settings).await;
+    let chat_example = example("chat");
+    let mut remote = ChildProgram::start(
+        "chat serve",
+        &chat_example,
+        &["serve", "--local", "--home", home.arg()],
+    );
+    remote.wait_for("serving on").await;
+
+    let port = server.port().to_string();
+    let mut client = ChildProgram::start(
+        "chat-direct",
+        &chat_direct(),
+        &[
+            "127.0.0.1",
+            "ana",
+            "--port",
+            &port,
+            "--folder",
+            folder.arg(),
+        ],
+    );
+    client.wait_for(">> ~/.ssh/authorized_keys").await;
+    client
+        .wait_for(&format!("the host's key is {fingerprint}"))
+        .await;
+    client.say("yes").await;
+    client.wait_for("the host didn't take the key").await;
+    client.say("secret").await;
+    chat(remote, client).await;
+
+    let key = folder.0.join("key");
+    let mode = std::fs::metadata(&key).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let tried: Vec<Method> = server
+        .log()
+        .attempts
+        .into_iter()
+        .map(|(_, method)| method)
+        .collect();
+    assert_eq!(
+        tried,
+        [
+            Method::None,
+            Method::PublicKey,
+            Method::None,
+            Method::PublicKey,
+            Method::Password
+        ],
+        "the key, then on the second connection the password"
+    );
 }
 
 #[tokio::test]

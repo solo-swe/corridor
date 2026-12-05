@@ -60,6 +60,12 @@ features = ["direct-ssh"]
 name = "scenarios"
 harness = false
 
+# The chat over corridor's own SSH client: built only with `direct-ssh`.
+[[example]]
+name = "chat-direct"
+path = "examples/chat-direct/main.rs"
+required-features = ["direct-ssh"]
+
 [[bench]]
 name = "kpis"
 harness = false

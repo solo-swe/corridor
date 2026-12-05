@@ -11,6 +11,10 @@ running. The same chat comes with each other endpoint kind, sharing this folder'
 | [chat-cli](../chat-cli/) | `Endpoint::command` | wrapping an existing tool | a CLI the bridge runs once per stream |
 | [chat-lib](../chat-lib/) | `Endpoint::library` | an app whose state lives in files or a database its library reads | a shared library the bridge loads |
 
+And one with another route: **`chat-direct`** reaches this chat's `chat serve` with corridor's own SSH client
+(`Target::direct`, the `direct-ssh` feature) instead of the system's `ssh`, as an app on a phone does. See
+[With corridor's own SSH client](#with-corridors-own-ssh-client) below.
+
 One binary plays both parts:
 
 | Command | Part |
@@ -67,3 +71,38 @@ cargo run --example chat -- you@build-box
 corridor installs its bridge on the first connect. A released corridor carries builds for Linux on x86-64 and arm64;
 a build from this repository carries one for the machine it was built on, so it installs on servers of the same
 platform. The host must already be in your `known_hosts` (connect once with `ssh` to check its key).
+
+## With corridor's own SSH client
+
+`chat-direct` connects without the system's `ssh`, as an app on a phone does, and walks through what such an app
+shows the user the first time. The quickest way to try it is a Mac against its own Remote Login (System Settings,
+General, Sharing, Remote Login on):
+
+```sh
+cargo run --example chat -- serve
+```
+
+in one terminal, and in another:
+
+```sh
+cargo run --example chat-direct --features direct-ssh -- localhost "$USER"
+```
+
+(`--port N` for another SSH port, `--folder DIR` for the client's own folder.)
+
+1. **Its key.** On its first run it makes an Ed25519 key and keeps it in `~/.local/share/chat-direct/key`, mode
+   0600: an app would keep it in the platform's keystore. It prints the command that adds the key on the host; run
+   it there once (in another terminal, for this Mac) and later runs log in with the key alone.
+2. **The host's key.** corridor keeps its own known-hosts file, in the same folder, apart from `~/.ssh/known_hosts`.
+   The first time, the client shows the host's fingerprint; compare it with what the host prints
+   (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on a Mac) and type `yes`. A key that changes later stops the
+   client.
+3. **A password,** when the host doesn't take the key yet: the user's own login password on a Mac. It is read with
+   the terminal's echo off and kept in memory only.
+
+Then it chats as `chat` does. corridor installs its bridge on the first connect: a build of corridor from this
+repository carries one for the machine it was built on, so on a Mac against itself it installs at once.
+
+Over Tailscale, give the host's MagicDNS name or tailnet address. A host running Tailscale SSH lets the client in
+with no key or password, and a check-mode rule shows `-- approve the login at https://…` until the user approves in
+a browser.
