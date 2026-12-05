@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use corridor::RemoteError;
 use corridor::remote::{Ctx, EventSink, Handle};
 
-use crate::link::{Call, Listen};
+use crate::link::{Call, ListenRequest};
 use crate::protocol::ChatLib;
 
 /// The handler, in the bridge's process: the SSH user's, with their home.
@@ -48,7 +48,7 @@ impl Handle<ChatLib> for Talk {
 
     async fn subscribe(
         &self,
-        _listen: Listen,
+        _listen: ListenRequest,
         events: EventSink<String>,
         _ctx: &Ctx,
     ) -> Result<(), RemoteError> {

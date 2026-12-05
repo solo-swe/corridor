@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use corridor::{BuildSource, Client, State, Target, Update};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::link::{Call, Chat, Listen};
+use crate::link::{Call, Chat, ListenRequest};
 
 /// Where the other side is.
 pub enum Remote {
@@ -131,7 +131,7 @@ async fn show_states<P: Chat>(client: &Client<P>) {
 async fn listen<P: Chat>(client: &Client<P>) {
     let mut last_error = String::new();
     loop {
-        let error = match client.subscribe(Listen) {
+        let error = match client.subscribe(ListenRequest) {
             Ok(mut messages) => loop {
                 match messages.next().await {
                     Some(Ok(Update::Event(text))) => println!("them: {text}"),

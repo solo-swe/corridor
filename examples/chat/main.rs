@@ -32,7 +32,7 @@ impl corridor::Protocol for ChatLink {
     type Call = link::Call;
     /// The other side's ACK.
     type Reply = ();
-    type Subscribe = link::Listen;
+    type Subscribe = link::ListenRequest;
     /// A message the other side typed.
     type Event = String;
 }

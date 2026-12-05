@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 49,
+    "next_number": 50,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -2871,7 +2871,7 @@
         "tests/scenarios/fixture.rs"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-05T00:03:26Z",
+      "updated_at": "2026-12-05T08:27:57Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2884,7 +2884,7 @@
       "number": 42,
       "started_at": "2026-12-04T23:54:54Z",
       "started_by": "claude:3d78b292",
-      "commit": "c8b7e2d393a1ebc0163adf7b60833d395d068552",
+      "commit": "73e43bcaa66839356a1a91faf3b7a6e904d33905",
       "code_reviews": [
         {
           "id": "01a24383-46fe-76b8-9de8-c8e1a54ba22e",
@@ -3113,6 +3113,35 @@
       ],
       "sprint": "Mobile Transport",
       "number": 48
+    },
+    {
+      "id": "01a24552-6abe-7065-94d1-67dbc062ff20",
+      "name": "Rename structs and enums that aren't nouns",
+      "type": "refactor",
+      "priority": "P2",
+      "description": "The [Rust guide](docs/guides/rust.md)'s Names rule: structs and enums are nouns that say what the thing is, never an adjective, a participle or a clause. Traits may name a capability or a role.\n\n## Change\nRename the types in `src/` and `bridge/src/` that break it (tests included), each to a noun for what it holds: for example `Waiting`, `Running`, `Opened`, `Loaded`, `Relayed`, `Explaining`, `Scripted`, `Gives`, `Nameless`, `Untyped`, `Shared`, `Ran`, `Live`, `Ending`, `Wanted`, `Exported`, `InProcess`, `Panics`, `Bad`, `CallsOnly`, the enums `Connected`, `Reached`, `Installed`, `Installing`, `Incoming`, `Inbound`, and the verb-named `Fetch`, `Start`, `Next`, `Stop`, `Answer`, `Abort`. Plural nouns (`Builds`, `Sums`, `Streams`) are fine.\n\nThe public API doesn't change. The wire messages `Open` and `End` are named after the design's frames: leave them as they are.\n\n## Checks\nBuild, tests, clippy and fmt, with and without `direct-ssh`; `cargo doc --no-deps`.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "in_progress",
+      "dependencies": [],
+      "files": [
+        "src/",
+        "bridge/src/"
+      ],
+      "created_at": "2026-12-05T08:29:18Z",
+      "updated_at": "2026-12-05T08:29:21Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Mobile Transport",
+          "from": "2026-12-05T08:29:18Z"
+        }
+      ],
+      "sprint": "Mobile Transport",
+      "number": 49,
+      "started_at": "2026-12-05T08:29:21Z",
+      "started_by": "claude:3d78b292"
     }
   ]
 }

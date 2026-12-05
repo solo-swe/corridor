@@ -11,7 +11,7 @@ use std::sync::Arc;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
-use super::Untyped;
+use super::JsonProtocol;
 use super::command::Command;
 use super::library::{self, Library};
 use crate::endpoint::EndpointSpec;
@@ -52,7 +52,7 @@ pub(crate) enum Failure {
 
 /// What `connect` reached at the endpoint. An error of the kind [`io::ErrorKind::InvalidData`] is an endpoint that is
 /// there but that corridor can't use (`bad_endpoint`); any other, one that isn't there (`endpoint_unavailable`).
-pub(crate) enum Reached<S> {
+pub(crate) enum ReachedEndpoint<S> {
     /// A socket, which speaks the wire: the bridge splices.
     Socket(S),
     /// A command, which the bridge runs once per stream, serving the streams itself.
@@ -73,7 +73,7 @@ where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
     C: FnOnce(EndpointSpec) -> F,
-    F: Future<Output = io::Result<Reached<S>>>,
+    F: Future<Output = io::Result<ReachedEndpoint<S>>>,
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let mut client = FrameWriter::new(output);
@@ -106,14 +106,14 @@ where
 
     let described = endpoint.to_string();
     let stream = match connect(endpoint).await {
-        Ok(Reached::Socket(stream)) => stream,
-        Ok(Reached::Command(command)) => {
+        Ok(ReachedEndpoint::Socket(stream)) => stream,
+        Ok(ReachedEndpoint::Command(command)) => {
             // A command has no HELLO of its own: the bridge answers with the client's app, so the app's version is
             // its command's to check (an argument can carry it).
             let app = hello.app.clone();
             return serve_here(client, from_client, app, host, command).await;
         }
-        Ok(Reached::Library(loaded)) => {
+        Ok(ReachedEndpoint::Library(loaded)) => {
             // The library names its app, which the client checks, as an endpoint's HELLO would.
             return match serde_json::from_slice::<App>(&loaded.app()) {
                 Ok(app) => {
@@ -189,7 +189,7 @@ async fn serve_here<R, W, H>(
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin + Send + 'static,
-    H: Handle<Untyped>,
+    H: Handle<JsonProtocol>,
 {
     send_hello(
         &mut client,
@@ -202,7 +202,7 @@ where
         },
     )
     .await?;
-    connection::serve_streams::<Untyped, H, _, _>(Arc::new(handler), from_client, client)
+    connection::serve_streams::<JsonProtocol, H, _, _>(Arc::new(handler), from_client, client)
         .await
         .map_err(Failure::Served)
 }

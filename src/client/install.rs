@@ -233,7 +233,7 @@ impl Sums {
 
 /// How an install ended.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Installed {
+pub(super) enum InstallResult {
     Done,
     /// The connection to the remote broke: try again later.
     Lost,
@@ -247,14 +247,14 @@ pub(super) async fn install<T: Transport>(
     builds: &Builds,
     version: &Version,
     state: &watch::Sender<State>,
-) -> Installed {
+) -> InstallResult {
     match try_install(transport, builds, version, state).await {
-        Ok(()) => Installed::Done,
+        Ok(()) => InstallResult::Done,
         Err(Step::Lost(error)) => {
             tracing::warn!(%error, "the install was cut off");
-            Installed::Lost
+            InstallResult::Lost
         }
-        Err(Step::Failed(error)) => Installed::Failed(error),
+        Err(Step::Failed(error)) => InstallResult::Failed(error),
     }
 }
 
@@ -529,14 +529,14 @@ fn sha256(bytes: &[u8]) -> String {
         })
 }
 
-/// What a command did: the start of its output and errors, and its exit code.
-struct Ran {
+/// A command's result: the start of its output and errors, and its exit code.
+struct CommandResult {
     output: Vec<u8>,
     errors: Vec<u8>,
     code: Option<i32>,
 }
 
-impl Ran {
+impl CommandResult {
     fn errors_text(&self) -> String {
         let text = String::from_utf8_lossy(&self.errors);
         let text = text.trim();
@@ -555,7 +555,7 @@ async fn run<T: Transport>(
     command: &str,
     input: &[u8],
     mut sent: impl FnMut(u64),
-) -> Result<Ran, Step> {
+) -> Result<CommandResult, Step> {
     let channel = transport.open(command).await.map_err(Step::Lost)?;
     let mut stdin = channel.input;
     let writing = async {
@@ -594,7 +594,7 @@ async fn run<T: Transport>(
             String::from_utf8_lossy(&errors).trim().to_owned(),
         )));
     }
-    Ok(Ran {
+    Ok(CommandResult {
         output,
         errors,
         code,

@@ -32,7 +32,7 @@ pub(crate) use target::in_memory_target;
 use std::path::PathBuf;
 
 use self::install::Builds;
-use self::supervisor::{Command, Incoming, Request, Start, Supervisor, Ticket, Timing};
+use self::supervisor::{Command, Request, StartConfig, StreamEvent, Supervisor, Ticket, Timing};
 use self::target::Reach;
 use crate::Protocol;
 use crate::bridge::VERSION as BRIDGE_VERSION;
@@ -97,11 +97,12 @@ use crate::wire::messages::{App, Hello, Open, StreamKind, WIRE_VERSION, from_pay
 /// }
 /// ```
 pub struct Client<P: Protocol> {
-    shared: Arc<Shared>,
+    shared: Arc<ClientCore>,
     protocol: PhantomData<fn() -> P>,
 }
 
-struct Shared {
+/// What every clone of a client shares: the supervisor's command channel, the state, and the ticket counter.
+struct ClientCore {
     commands: mpsc::UnboundedSender<Command>,
     state: watch::Receiver<State>,
     tickets: AtomicU64,
@@ -164,9 +165,9 @@ impl<P: Protocol> Client<P> {
         let incoming = stream.next().await;
         stream.done = true;
         match incoming {
-            Some(Incoming::Msg(payload)) => from_payload(&payload)
+            Some(StreamEvent::Msg(payload)) => from_payload(&payload)
                 .map_err(|error| Error::mismatch(format!("the reply didn't decode: {error}"))),
-            Some(Incoming::Failed(error)) => Err(error),
+            Some(StreamEvent::Failed(error)) => Err(error),
             Some(other) => Err(Error::mismatch(format!(
                 "a call got {other:?} instead of a reply"
             ))),
@@ -367,7 +368,7 @@ impl<P: Protocol> Builder<P> {
             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
         let version =
             Version::new(BRIDGE_VERSION).expect("corridor's version matches the name pattern");
-        let start = Start {
+        let start = StartConfig {
             command: start::command(&version),
             builds: self.builds,
             version,
@@ -388,7 +389,7 @@ impl<P: Protocol> Builder<P> {
             Supervisor::new(transport, start, hello, self.timing, commands_rx, state_tx).run(),
         );
         Ok(Client {
-            shared: Arc::new(Shared {
+            shared: Arc::new(ClientCore {
                 commands,
                 state,
                 tickets: AtomicU64::new(1),
@@ -402,14 +403,14 @@ impl<P: Protocol> Builder<P> {
 #[derive(Debug)]
 struct AppStream {
     ticket: Ticket,
-    incoming: mpsc::UnboundedReceiver<Incoming>,
+    incoming: mpsc::UnboundedReceiver<StreamEvent>,
     commands: mpsc::WeakUnboundedSender<Command>,
     /// Whether the stream is over, so dropping it cancels nothing.
     done: bool,
 }
 
 impl AppStream {
-    async fn next(&mut self) -> Option<Incoming> {
+    async fn next(&mut self) -> Option<StreamEvent> {
         self.incoming.recv().await
     }
 
@@ -458,16 +459,16 @@ impl<E: DeserializeOwned> Subscription<E> {
             return None;
         }
         let item = match self.stream.next().await {
-            Some(Incoming::Msg(payload)) => from_payload(&payload)
+            Some(StreamEvent::Msg(payload)) => from_payload(&payload)
                 .map(Update::Event)
                 .map_err(|error| Error::mismatch(format!("an event didn't decode: {error}"))),
-            Some(Incoming::Resubscribed) => Ok(Update::Resubscribed),
-            Some(Incoming::Data(_)) => Err(Error::mismatch("a subscription got DATA")),
-            Some(Incoming::End) => {
+            Some(StreamEvent::Resubscribed) => Ok(Update::Resubscribed),
+            Some(StreamEvent::Data(_)) => Err(Error::mismatch("a subscription got DATA")),
+            Some(StreamEvent::End) => {
                 self.end();
                 return None;
             }
-            Some(Incoming::Failed(error)) => {
+            Some(StreamEvent::Failed(error)) => {
                 self.end();
                 Err(error)
             }
@@ -494,7 +495,7 @@ pub struct ByteStream {
     chunk: Bytes,
     finished: bool,
     /// What came after the data a read gave back, kept for the next read: the stream's end or its failure.
-    after: Option<Incoming>,
+    after: Option<StreamEvent>,
 }
 
 impl ByteStream {
@@ -532,21 +533,21 @@ impl AsyncRead for ByteStream {
                 Some(incoming) => incoming,
                 None => match this.stream.incoming.poll_recv(cx) {
                     Poll::Ready(Some(incoming)) => incoming,
-                    Poll::Ready(None) => Incoming::Failed(Error::Canceled),
+                    Poll::Ready(None) => StreamEvent::Failed(Error::Canceled),
                     Poll::Pending if given > 0 => break Poll::Ready(Ok(())),
                     Poll::Pending => break Poll::Pending,
                 },
             };
             match incoming {
-                Incoming::Data(data) => this.chunk = data,
-                Incoming::Msg(_) | Incoming::Resubscribed => {}
+                StreamEvent::Data(data) => this.chunk = data,
+                StreamEvent::Msg(_) | StreamEvent::Resubscribed => {}
                 // The data already given goes back first; the end or the failure comes with the next read.
-                end @ (Incoming::End | Incoming::Failed(_)) if given > 0 => {
+                end @ (StreamEvent::End | StreamEvent::Failed(_)) if given > 0 => {
                     this.after = Some(end);
                     break Poll::Ready(Ok(()));
                 }
-                Incoming::End => break this.finish(None),
-                Incoming::Failed(error) => break this.finish(Some(error)),
+                StreamEvent::End => break this.finish(None),
+                StreamEvent::Failed(error) => break this.finish(Some(error)),
             }
         };
         if given > 0 {

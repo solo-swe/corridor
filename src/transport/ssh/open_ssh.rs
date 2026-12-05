@@ -30,11 +30,11 @@ pub(crate) struct OpenSsh {
     known_hosts: PathBuf,
     keygen: PathBuf,
     /// The key of an unknown host, read when `ssh` refused it, waiting for the user to confirm its fingerprint.
-    waiting: Mutex<Option<Waiting>>,
+    waiting: Mutex<Option<UnconfirmedKey>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Waiting {
+struct UnconfirmedKey {
     fingerprint: String,
     /// The known-hosts lines `ssh` wrote for it.
     lines: String,
@@ -70,7 +70,7 @@ impl OpenSsh {
         }
     }
 
-    fn waiting(&self) -> std::sync::MutexGuard<'_, Option<Waiting>> {
+    fn waiting(&self) -> std::sync::MutexGuard<'_, Option<UnconfirmedKey>> {
         self.waiting
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -79,7 +79,7 @@ impl OpenSsh {
     /// Reads the host's key as `ssh` sees it, through the user's configuration (aliases, ports, jump hosts, a
     /// `HostKeyAlias`): `ssh` accepts it into a scratch file of corridor's, then fails to log in, since it offers no
     /// credential, so nothing runs on the host. The fingerprint is `ssh-keygen`'s.
-    async fn scan(&self, ssh: &Path) -> io::Result<Waiting> {
+    async fn scan(&self, ssh: &Path) -> io::Result<UnconfirmedKey> {
         let folder = self.known_hosts.parent().unwrap_or(Path::new("."));
         tokio::fs::create_dir_all(folder).await?;
         let scratch = folder.join(format!(".scan-{:016x}", crate::client::random()));
@@ -93,7 +93,7 @@ impl OpenSsh {
         })?
     }
 
-    async fn scan_into(&self, ssh: &Path, scratch: &Path) -> io::Result<Waiting> {
+    async fn scan_into(&self, ssh: &Path, scratch: &Path) -> io::Result<UnconfirmedKey> {
         let quoted = quote(scratch)?;
         let status = Command::new(ssh)
             .args(scan_arguments(&quoted, &self.destination))
@@ -118,7 +118,7 @@ impl OpenSsh {
             .await?;
         let fingerprint = fingerprint(&String::from_utf8_lossy(&listed.stdout))
             .ok_or_else(|| io::Error::other("ssh-keygen gave no fingerprint"))?;
-        Ok(Waiting { fingerprint, lines })
+        Ok(UnconfirmedKey { fingerprint, lines })
     }
 
     async fn append(&self, lines: &str) -> io::Result<()> {

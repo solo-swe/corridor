@@ -81,7 +81,7 @@ pub fn open(path: &Path) -> io::Result<Box<dyn Library>> {
             free: symbol(library, "corridor_free")?,
         }
     };
-    Ok(Box::new(Loaded(functions)))
+    Ok(Box::new(LoadedLibrary(functions)))
 }
 
 /// The function `name` of `library`, as `T`.
@@ -101,9 +101,9 @@ unsafe fn symbol<T: Copy>(library: &'static libloading::Library, name: &str) -> 
         })
 }
 
-struct Loaded(Functions);
+struct LoadedLibrary(Functions);
 
-impl Library for Loaded {
+impl Library for LoadedLibrary {
     fn app(&self) -> Vec<u8> {
         let mut len = 0;
         // SAFETY: `len` is a valid `size_t` to write to; the library keeps the buffer it returns.

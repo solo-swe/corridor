@@ -33,21 +33,21 @@ impl Protocol for LibNotes {
 }
 
 /// An exported handler, as a loaded library.
-struct InProcess(Box<dyn Serve>);
+struct InProcessLibrary(Box<dyn Serve>);
 
-impl Library for InProcess {
+impl Library for InProcessLibrary {
     fn app(&self) -> Vec<u8> {
         self.0.app().to_vec()
     }
 
     fn open(&self, kind: StreamKind, request: &[u8]) -> io::Result<Box<dyn LibraryStream>> {
-        Ok(Box::new(InStream(self.0.open(kind.code(), request))))
+        Ok(Box::new(InProcessStream(self.0.open(kind.code(), request))))
     }
 }
 
-struct InStream(Box<Stream>);
+struct InProcessStream(Box<Stream>);
 
-impl LibraryStream for InStream {
+impl LibraryStream for InProcessStream {
     fn next(&self) -> Item {
         let (code, bytes) = self.0.next();
         Item::from_abi(code, bytes)
@@ -69,7 +69,9 @@ fn open_notes(path: &Path) -> io::Result<Box<dyn Library>> {
     if !path.is_file() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "no such file"));
     }
-    Ok(Box::new(InProcess(exported::<Notes, _>(handler().clone()))))
+    Ok(Box::new(InProcessLibrary(exported::<Notes, _>(
+        handler().clone(),
+    ))))
 }
 
 /// A loader that finds a library of another ABI version.
@@ -81,9 +83,9 @@ fn open_other_abi(_path: &Path) -> io::Result<Box<dyn Library>> {
 }
 
 /// A library that names no app.
-struct Nameless;
+struct NamelessLibrary;
 
-impl Library for Nameless {
+impl Library for NamelessLibrary {
     fn app(&self) -> Vec<u8> {
         b"{}".to_vec()
     }
@@ -95,7 +97,7 @@ impl Library for Nameless {
 
 #[allow(clippy::unnecessary_wraps, reason = "an Opener's signature")]
 fn open_nameless(_path: &Path) -> io::Result<Box<dyn Library>> {
-    Ok(Box::new(Nameless))
+    Ok(Box::new(NamelessLibrary))
 }
 
 /// A home with a file where the protocol's library is.
@@ -233,9 +235,9 @@ async fn a_library_of_another_app_is_the_clients_mismatch() {
 }
 
 /// A library stream that gives one scripted item, then ends.
-struct Scripted(std::sync::Mutex<Vec<Item>>);
+struct ScriptedStream(std::sync::Mutex<Vec<Item>>);
 
-impl LibraryStream for Scripted {
+impl LibraryStream for ScriptedStream {
     fn next(&self) -> Item {
         self.0.lock().unwrap().pop().unwrap_or(Item::End)
     }
@@ -244,15 +246,15 @@ impl LibraryStream for Scripted {
 }
 
 /// A library whose every stream gives `item` first.
-struct Gives(Item);
+struct OneItemLibrary(Item);
 
-impl Library for Gives {
+impl Library for OneItemLibrary {
     fn app(&self) -> Vec<u8> {
         serde_json::to_vec(&serde_json::json!({"name": "notes", "version": 3})).unwrap()
     }
 
     fn open(&self, _kind: StreamKind, _request: &[u8]) -> io::Result<Box<dyn LibraryStream>> {
-        Ok(Box::new(Scripted(std::sync::Mutex::new(vec![
+        Ok(Box::new(ScriptedStream(std::sync::Mutex::new(vec![
             self.0.clone(),
         ]))))
     }
@@ -260,7 +262,7 @@ impl Library for Gives {
 
 #[tokio::test]
 async fn what_a_library_gives_wrongly_ends_the_stream_with_an_error() {
-    let endpoint = Endpoint(Arc::new(Gives(Item::Reply(b"not json".to_vec()))));
+    let endpoint = Endpoint(Arc::new(OneItemLibrary(Item::Reply(b"not json".to_vec()))));
     let ctx = Ctx::new(tokio::sync::watch::channel(false).1);
     let code = |error: RemoteError| error.code().to_owned();
     assert_eq!(
@@ -280,7 +282,7 @@ async fn what_a_library_gives_wrongly_ends_the_stream_with_an_error() {
             "mine",
         ),
     ] {
-        let endpoint = Endpoint(Arc::new(Gives(item.clone())));
+        let endpoint = Endpoint(Arc::new(OneItemLibrary(item.clone())));
         assert_eq!(
             endpoint
                 .call(serde_json::json!(null), &ctx)

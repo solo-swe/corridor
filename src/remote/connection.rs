@@ -188,7 +188,7 @@ async fn read_frames<P: Protocol, H: Handle<P>, R: AsyncRead + Unpin>(
 }
 
 /// A stream whose handler runs.
-struct Running {
+struct HandlerTask {
     task: JoinHandle<()>,
     cancel: watch::Sender<bool>,
     grants: Option<mpsc::UnboundedSender<u32>>,
@@ -198,7 +198,7 @@ struct Streams<P, H> {
     handler: Arc<H>,
     out: Out,
     acceptor: Acceptor,
-    running: HashMap<StreamId, Running>,
+    running: HashMap<StreamId, HandlerTask>,
     done: mpsc::UnboundedSender<StreamId>,
     finished: mpsc::UnboundedReceiver<StreamId>,
     protocol: PhantomData<fn() -> P>,
@@ -320,7 +320,7 @@ impl<P: Protocol, H: Handle<P>> Streams<P, H> {
         };
         self.running.insert(
             id,
-            Running {
+            HandlerTask {
                 task,
                 cancel,
                 grants,

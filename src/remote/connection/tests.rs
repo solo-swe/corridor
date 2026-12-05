@@ -7,7 +7,7 @@ use tokio::task::JoinHandle;
 
 use super::*;
 use crate::names::AppName;
-use crate::remote::testing::{CallsOnly, Handler, Notes};
+use crate::remote::testing::{CallOnlyHandler, Handler, Notes};
 use crate::wire::flow::WINDOW;
 use crate::wire::streams::MAX_OPEN;
 
@@ -264,7 +264,7 @@ async fn a_bytes_stream_waits_for_credit_and_ends_after_its_data() {
 
 #[tokio::test]
 async fn a_handler_without_subscriptions_or_bytes_says_unsupported() {
-    let mut client = Client::connect(CallsOnly).await;
+    let mut client = Client::connect(CallOnlyHandler).await;
     client.open(1, "subscribe", &json!("Forever"));
     client.open(3, "bytes", &json!({"Bytes": 1}));
     client.flush().await;

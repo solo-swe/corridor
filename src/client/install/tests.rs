@@ -219,19 +219,19 @@ mod over_local {
         fs::read_dir(program(home).parent().unwrap()).map_or(0, Iterator::count)
     }
 
-    async fn installing(home: &TempDir, builds: &Builds) -> (Installed, State) {
+    async fn installing(home: &TempDir, builds: &Builds) -> (InstallResult, State) {
         installing_over(&Local::new(home.path()), builds).await
     }
 
-    async fn installing_over(local: &Local, builds: &Builds) -> (Installed, State) {
+    async fn installing_over(local: &Local, builds: &Builds) -> (InstallResult, State) {
         let (state, watching) = watch::channel(State::Connecting);
         let installed = install(local, builds, &version(), &state).await;
         let last = watching.borrow().clone();
         (installed, last)
     }
 
-    fn failed_with(installed: &Installed, part: &str) -> bool {
-        matches!(installed, Installed::Failed(Error::InstallFailed { reason }) if reason.contains(part))
+    fn failed_with(installed: &InstallResult, part: &str) -> bool {
+        matches!(installed, InstallResult::Failed(Error::InstallFailed { reason }) if reason.contains(part))
     }
 
     fn mode(path: &Path) -> u32 {
@@ -246,7 +246,7 @@ mod over_local {
         assert_eq!(
             installing(&home, &builds).await,
             (
-                Installed::Done,
+                InstallResult::Done,
                 State::Installing {
                     from: BuildSource::Embedded,
                     attempt: 1,
@@ -269,7 +269,7 @@ mod over_local {
             let builds = builds(&script);
             let (installed, _) = installing(&home, &builds).await;
             assert!(
-                matches!(&installed, Installed::Failed(Error::InstallFailed { reason }) if reason.contains("didn't run")),
+                matches!(&installed, InstallResult::Failed(Error::InstallFailed { reason }) if reason.contains("didn't run")),
                 "{installed:?}"
             );
             assert_eq!(
@@ -294,7 +294,7 @@ mod over_local {
             Sums::default(),
         );
         let (installed, state) = installing(&home, &elsewhere).await;
-        let Installed::Failed(Error::UnsupportedPlatform { os, arch }) = installed else {
+        let InstallResult::Failed(Error::UnsupportedPlatform { os, arch }) = installed else {
             panic!("{installed:?}");
         };
         assert!(!os.is_empty() && !arch.is_empty());
@@ -375,7 +375,7 @@ mod over_local {
             ],
             sums_of(&script),
         );
-        assert_eq!(installing(&home, &builds).await.0, Installed::Done);
+        assert_eq!(installing(&home, &builds).await.0, InstallResult::Done);
         assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
     }
 
@@ -390,7 +390,7 @@ mod over_local {
             ],
             sums_of(&script),
         );
-        assert_eq!(installing(&home, &builds).await.0, Installed::Done);
+        assert_eq!(installing(&home, &builds).await.0, InstallResult::Done);
         assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
 
         let other = TempDir::new("install");
@@ -403,7 +403,7 @@ mod over_local {
             sums_of(&old),
         );
         let (installed, _) = installing(&other, &failing).await;
-        let Installed::Failed(Error::InstallFailed { reason }) = installed else {
+        let InstallResult::Failed(Error::InstallFailed { reason }) = installed else {
             panic!("{installed:?}");
         };
         assert!(
@@ -469,7 +469,7 @@ mod over_local {
         );
 
         let builds = builds(&whole);
-        assert_eq!(installing(&home, &builds).await.0, Installed::Done);
+        assert_eq!(installing(&home, &builds).await.0, InstallResult::Done);
         assert_eq!(fs::read_to_string(program(&home)).unwrap(), whole);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
     }
@@ -545,7 +545,7 @@ mod over_local {
         fakes: &[(&str, &str)],
         served: &str,
         builds: &Builds,
-    ) -> (Installed, State) {
+    ) -> (InstallResult, State) {
         fs::write(home.path().join("served"), served).unwrap();
         let local = Local::new(home.path()).with_path(remote_path(home, fakes));
         installing_over(&local, builds).await
@@ -569,7 +569,7 @@ mod over_local {
         let builds = Builds::new(vec![downloads()], sums_of(&script));
         assert_eq!(
             installing_with(&home, &[("curl", SERVING)], &script, &builds).await,
-            (Installed::Done, DOWNLOADING)
+            (InstallResult::Done, DOWNLOADING)
         );
         let program = program(&home);
         assert_eq!(fs::read_to_string(&program).unwrap(), script);
@@ -592,7 +592,7 @@ mod over_local {
         let builds = Builds::new(vec![downloads()], sums_of(&script));
         assert_eq!(
             installing_with(&home, &[("wget", SERVING)], &script, &builds).await,
-            (Installed::Done, DOWNLOADING)
+            (InstallResult::Done, DOWNLOADING)
         );
         assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
         assert!(
@@ -644,7 +644,7 @@ mod over_local {
             sums_of(&script),
         );
         let (installed, state) = installing_with(&home, &[], &script, &next).await;
-        assert_eq!(installed, Installed::Done);
+        assert_eq!(installed, InstallResult::Done);
         assert!(
             matches!(
                 state,
@@ -695,7 +695,7 @@ mod over_local {
         let builds = Builds::new(vec![downloads()], sums_of(&script));
         let (installed, state) =
             installing_with(&home, &[("curl", FAILING_TWICE)], &script, &builds).await;
-        assert_eq!(installed, Installed::Done);
+        assert_eq!(installed, InstallResult::Done);
         assert_eq!(
             state,
             State::Installing {
@@ -743,13 +743,13 @@ mod over_local {
         );
         assert_eq!(
             installing_with(&home, &[("curl", SERVING)], &script, &builds).await,
-            (Installed::Done, DOWNLOADING)
+            (InstallResult::Done, DOWNLOADING)
         );
         assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
 
         let other = TempDir::new("install");
         let (installed, _) = installing_with(&other, &[("curl", FAILING)], &script, &builds).await;
-        let Installed::Failed(Error::InstallFailed { reason }) = installed else {
+        let InstallResult::Failed(Error::InstallFailed { reason }) = installed else {
             panic!("{installed:?}");
         };
         assert!(
@@ -774,7 +774,7 @@ mod over_local {
         assert!(
             matches!(
                 installed,
-                Installed::Failed(Error::UnsupportedPlatform { .. })
+                InstallResult::Failed(Error::UnsupportedPlatform { .. })
             ),
             "{installed:?}"
         );
@@ -856,7 +856,7 @@ mod over_local {
         assert_eq!(
             installing(&home, &builds).await,
             (
-                Installed::Done,
+                InstallResult::Done,
                 State::Installing {
                     from: BuildSource::DownloadedByClient,
                     attempt: 1,
@@ -886,7 +886,7 @@ mod over_local {
         fs::create_dir_all(client.cached().parent().unwrap()).unwrap();
         fs::write(client.cached(), &script).unwrap();
         let builds = Builds::new(vec![client.source()], sums_of(&script));
-        assert_eq!(installing(&home, &builds).await.0, Installed::Done);
+        assert_eq!(installing(&home, &builds).await.0, InstallResult::Done);
         assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
         assert_eq!(client.fetches(), "", "nothing was fetched");
     }
@@ -899,7 +899,7 @@ mod over_local {
         fs::create_dir_all(client.cached().parent().unwrap()).unwrap();
         fs::write(client.cached(), "tampered with in the cache").unwrap();
         let builds = Builds::new(vec![client.source()], sums_of(&script));
-        assert_eq!(installing(&home, &builds).await.0, Installed::Done);
+        assert_eq!(installing(&home, &builds).await.0, InstallResult::Done);
         assert_eq!(fs::read_to_string(program(&home)).unwrap(), script);
         assert_eq!(fs::read_to_string(client.cached()).unwrap(), script);
         assert_ne!(client.fetches(), "");
@@ -933,7 +933,7 @@ mod over_local {
         assert_eq!(
             installing(&home, &builds).await,
             (
-                Installed::Done,
+                InstallResult::Done,
                 State::Installing {
                     from: BuildSource::DownloadedByClient,
                     attempt: 3,
@@ -996,7 +996,7 @@ mod over_local {
         );
         // A remote with neither `curl` nor `wget`.
         let (installed, state) = installing_with(&home, &[], &script, &builds).await;
-        let Installed::Failed(Error::InstallFailed { reason }) = installed else {
+        let InstallResult::Failed(Error::InstallFailed { reason }) = installed else {
             panic!("{installed:?}");
         };
         let parts: Vec<_> = reason.split("; ").collect();

@@ -120,9 +120,9 @@ impl Handle<Notes> for Handler {
 }
 
 /// A handler that offers calls only.
-pub(crate) struct CallsOnly;
+pub(crate) struct CallOnlyHandler;
 
-impl Handle<Notes> for CallsOnly {
+impl Handle<Notes> for CallOnlyHandler {
     fn call(
         &self,
         _call: Call,

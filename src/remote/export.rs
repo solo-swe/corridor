@@ -53,7 +53,7 @@ pub fn exported<P: Protocol, H: Handle<P>>(handler: H) -> Box<dyn Serve> {
         // The bridge refuses a library that names no app, with `bad_endpoint`.
         .unwrap_or_default();
     let runtime = start_runtime().map_err(|error| error.to_string());
-    Box::new(Exported::<P, H> {
+    Box::new(ExportedHandler::<P, H> {
         handler: Arc::new(handler),
         app,
         runtime,
@@ -73,14 +73,14 @@ fn start_runtime() -> std::io::Result<Runtime> {
     Ok(handle)
 }
 
-struct Exported<P, H> {
+struct ExportedHandler<P, H> {
     handler: Arc<H>,
     app: Vec<u8>,
     runtime: Result<Runtime, String>,
     protocol: PhantomData<fn() -> P>,
 }
 
-impl<P: Protocol, H: Handle<P>> Serve for Exported<P, H> {
+impl<P: Protocol, H: Handle<P>> Serve for ExportedHandler<P, H> {
     fn app(&self) -> &[u8] {
         &self.app
     }

@@ -81,14 +81,14 @@ fn chat_library() -> PathBuf {
 }
 
 /// A program running with its input and output piped: its output kept, line by line.
-struct Running {
+struct ChildProgram {
     name: &'static str,
     child: Child,
     input: ChildStdin,
     lines: Arc<Mutex<Vec<String>>>,
 }
 
-impl Running {
+impl ChildProgram {
     fn start(name: &'static str, program: &Path, args: &[&str]) -> Self {
         let mut child = Command::new(program)
             .args(args)
@@ -179,7 +179,7 @@ impl Drop for Home {
 }
 
 /// One message each way between `remote`, the person on the remote side, and `client`.
-async fn chat(mut remote: Running, mut client: Running) {
+async fn chat(mut remote: ChildProgram, mut client: ChildProgram) {
     client.wait_for("-- connected").await;
     client.say("hello from the client").await;
     client.wait_for("✓").await;
@@ -203,13 +203,13 @@ async fn chat(mut remote: Running, mut client: Running) {
 async fn chat_over_a_unix_socket() {
     let home = Home::new();
     let chat_example = example("chat");
-    let mut remote = Running::start(
+    let mut remote = ChildProgram::start(
         "chat serve",
         &chat_example,
         &["serve", "--local", "--home", home.arg()],
     );
     remote.wait_for("serving on").await;
-    let client = Running::start("chat", &chat_example, &["--local", "--home", home.arg()]);
+    let client = ChildProgram::start("chat", &chat_example, &["--local", "--home", home.arg()]);
     chat(remote, client).await;
 }
 
@@ -217,9 +217,9 @@ async fn chat_over_a_unix_socket() {
 async fn chat_over_a_tcp_port() {
     let home = Home::new();
     let chat_example = example("chat-tcp");
-    let mut remote = Running::start("chat-tcp serve", &chat_example, &["serve"]);
+    let mut remote = ChildProgram::start("chat-tcp serve", &chat_example, &["serve"]);
     remote.wait_for("serving on").await;
-    let client = Running::start(
+    let client = ChildProgram::start(
         "chat-tcp",
         &chat_example,
         &["--local", "--home", home.arg()],
@@ -231,13 +231,13 @@ async fn chat_over_a_tcp_port() {
 async fn chat_through_a_command() {
     let home = Home::new();
     let chat_example = example("chat-cli");
-    let mut remote = Running::start(
+    let mut remote = ChildProgram::start(
         "chat-cli say",
         &chat_example,
         &["say", "--local", "--home", home.arg()],
     );
     remote.wait_for("chatting through").await;
-    let client = Running::start(
+    let client = ChildProgram::start(
         "chat-cli",
         &chat_example,
         &["--local", "--home", home.arg()],
@@ -250,13 +250,13 @@ async fn chat_through_a_library() {
     let home = Home::new();
     let chat_example = example("chat-lib");
     let library = chat_library();
-    let mut remote = Running::start(
+    let mut remote = ChildProgram::start(
         "chat-lib say",
         &chat_example,
         &["say", "--local", "--home", home.arg()],
     );
     remote.wait_for("chatting through").await;
-    let client = Running::start(
+    let client = ChildProgram::start(
         "chat-lib",
         &chat_example,
         &[

@@ -12,7 +12,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufRead
 use tokio::process::{Child, ChildStdout};
 use tokio::task::JoinHandle;
 
-use super::Untyped;
+use super::JsonProtocol;
 use crate::RemoteError;
 use crate::endpoint::CommandLine;
 use crate::remote::{ByteSink, Ctx, EventSink, Handle};
@@ -67,7 +67,7 @@ impl Command {
     }
 
     /// Starts the command for a stream of `kind`, with `request` on its standard input.
-    fn start(&self, kind: &str, request: &Value) -> Result<Running, RemoteError> {
+    fn start(&self, kind: &str, request: &Value) -> Result<CommandProcess, RemoteError> {
         let mut child = tokio::process::Command::new(&self.program)
             .args(&self.args)
             .arg(kind)
@@ -90,7 +90,7 @@ impl Command {
         });
         let stdout = child.stdout.take().expect("standard output is piped");
         let stderr = child.stderr.take().expect("standard error is piped");
-        Ok(Running {
+        Ok(CommandProcess {
             child,
             stdout: Some(stdout),
             errors: Some(tokio::spawn(tail(stderr))),
@@ -99,7 +99,7 @@ impl Command {
     }
 }
 
-impl Handle<Untyped> for Command {
+impl Handle<JsonProtocol> for Command {
     async fn call(&self, request: Value, _ctx: &Ctx) -> Result<Value, RemoteError> {
         let mut running = self.start("call", &request)?;
         let mut reply = Vec::new();
@@ -193,14 +193,14 @@ fn output_error(error: &io::Error) -> RemoteError {
 
 /// A command running for one stream. Dropped before it finished (the stream canceled, or the connection gone), it
 /// sends the command `SIGTERM`; the runtime reaps it.
-struct Running {
+struct CommandProcess {
     child: Child,
     stdout: Option<ChildStdout>,
     errors: Option<JoinHandle<Vec<u8>>>,
     finished: bool,
 }
 
-impl Running {
+impl CommandProcess {
     fn stdout(&mut self) -> &mut ChildStdout {
         self.stdout
             .as_mut()
@@ -227,7 +227,7 @@ impl Running {
     }
 }
 
-impl Drop for Running {
+impl Drop for CommandProcess {
     fn drop(&mut self) {
         if !self.finished {
             terminate(&mut self.child);

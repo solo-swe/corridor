@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::command::Command;
 use super::library::Opener;
-use super::relay::{self, Failure, Reached};
+use super::relay::{self, Failure, ReachedEndpoint};
 use super::{VERSION, prune};
 use crate::endpoint::EndpointSpec;
 use crate::names::Version;
@@ -103,7 +103,7 @@ pub(crate) async fn connect(
     endpoint: EndpointSpec,
     home: Option<PathBuf>,
     opener: Option<Opener>,
-) -> io::Result<Reached<Connected>> {
+) -> io::Result<ReachedEndpoint<EndpointSocket>> {
     match endpoint {
         #[cfg(unix)]
         EndpointSpec::Unix(path) => {
@@ -112,7 +112,7 @@ pub(crate) async fn connect(
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder for ~/"))?;
             let stream = tokio::net::UnixStream::connect(path).await?;
             crate::endpoint::widen_buffers(&stream);
-            Ok(Reached::Socket(Connected::Unix(stream)))
+            Ok(ReachedEndpoint::Socket(EndpointSocket::Unix(stream)))
         }
         // Windows remotes reach no Unix socket (the design's §3.4).
         #[cfg(not(unix))]
@@ -122,10 +122,10 @@ pub(crate) async fn connect(
         )),
         EndpointSpec::Tcp(port) => connect_loopback(port.get())
             .await
-            .map(|stream| Reached::Socket(Connected::Tcp(stream))),
+            .map(|stream| ReachedEndpoint::Socket(EndpointSocket::Tcp(stream))),
         EndpointSpec::Command(line) => {
             Command::find(&line, home.as_deref(), env::var_os("PATH").as_deref())
-                .map(Reached::Command)
+                .map(ReachedEndpoint::Command)
         }
         EndpointSpec::Library(path) => {
             let path = path
@@ -138,7 +138,7 @@ pub(crate) async fn connect(
             let loaded = tokio::task::spawn_blocking(move || opener(&path))
                 .await
                 .map_err(io::Error::other)??;
-            Ok(Reached::Library(loaded.into()))
+            Ok(ReachedEndpoint::Library(loaded.into()))
         }
     }
 }
@@ -170,13 +170,13 @@ async fn connect_loopback(port: u16) -> io::Result<tokio::net::TcpStream> {
 }
 
 /// The endpoint's connection, a Unix socket's or a TCP one's.
-pub(crate) enum Connected {
+pub(crate) enum EndpointSocket {
     #[cfg(unix)]
     Unix(tokio::net::UnixStream),
     Tcp(tokio::net::TcpStream),
 }
 
-impl AsyncRead for Connected {
+impl AsyncRead for EndpointSocket {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -190,7 +190,7 @@ impl AsyncRead for Connected {
     }
 }
 
-impl AsyncWrite for Connected {
+impl AsyncWrite for EndpointSocket {
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,

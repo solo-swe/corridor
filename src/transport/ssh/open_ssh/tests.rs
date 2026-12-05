@@ -186,7 +186,7 @@ mod trusting {
 
     fn route(folder: &TempDir) -> OpenSsh {
         let route = OpenSsh::new("build-box".into(), folder.path().join("keys/known_hosts"));
-        *route.waiting() = Some(Waiting {
+        *route.waiting() = Some(UnconfirmedKey {
             fingerprint: "SHA256:right".into(),
             lines: "build-box ssh-ed25519 AAAAC3".into(),
         });

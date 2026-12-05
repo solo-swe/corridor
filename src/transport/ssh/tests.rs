@@ -43,9 +43,9 @@ fn the_command_line_is_corridors_options_then_the_routes_then_the_command_throug
 }
 
 /// A route that only explains, counting how often it is asked.
-struct Explaining(std::sync::atomic::AtomicUsize);
+struct ExplainOnlyRoute(std::sync::atomic::AtomicUsize);
 
-impl Route for Explaining {
+impl Route for ExplainOnlyRoute {
     fn dial(&self, _: &Path) -> impl Future<Output = io::Result<Vec<OsString>>> {
         std::future::ready(Ok(Vec::new()))
     }
@@ -64,7 +64,7 @@ impl Route for Explaining {
 
 #[tokio::test]
 async fn only_ssh_failing_itself_is_explained_by_the_route() {
-    let ssh = SystemSsh::new(Explaining(0.into()));
+    let ssh = SystemSsh::new(ExplainOnlyRoute(0.into()));
     assert_eq!(ssh.explain(Some(1), b"x").await, None);
     assert_eq!(ssh.explain(None, b"x").await, None);
     assert_eq!(

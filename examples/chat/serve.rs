@@ -11,7 +11,7 @@ use corridor::remote::{Ctx, EventSink, Handle, Listener};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::broadcast;
 
-use crate::link::{Call, Chat, Listen};
+use crate::link::{Call, Chat, ListenRequest};
 
 /// Runs `serve` to its end, on a runtime of its own.
 pub fn run(serve: impl Future<Output = io::Result<()>>) -> ExitCode {
@@ -61,7 +61,7 @@ impl<P: Chat> Handle<P> for Talk {
 
     async fn subscribe(
         &self,
-        _listen: Listen,
+        _listen: ListenRequest,
         events: EventSink<String>,
         _ctx: &Ctx,
     ) -> Result<(), RemoteError> {

@@ -33,7 +33,7 @@ impl corridor::Protocol for ChatTcp {
     const ENDPOINT: corridor::Endpoint = corridor::Endpoint::tcp(PORT);
     type Call = link::Call;
     type Reply = ();
-    type Subscribe = link::Listen;
+    type Subscribe = link::ListenRequest;
     type Event = String;
 }
 

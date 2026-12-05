@@ -5,12 +5,12 @@ use serde::{Deserialize, Serialize};
 
 /// A chat protocol: any protocol with these messages, whatever its endpoint.
 pub trait Chat:
-    corridor::Protocol<Call = Call, Reply = (), Subscribe = Listen, Event = String>
+    corridor::Protocol<Call = Call, Reply = (), Subscribe = ListenRequest, Event = String>
 {
 }
 
 impl<P> Chat for P where
-    P: corridor::Protocol<Call = Call, Reply = (), Subscribe = Listen, Event = String>
+    P: corridor::Protocol<Call = Call, Reply = (), Subscribe = ListenRequest, Event = String>
 {
 }
 
@@ -26,4 +26,4 @@ pub enum Call {
 
 /// Asks for the other side's messages, each an event.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct Listen;
+pub struct ListenRequest;

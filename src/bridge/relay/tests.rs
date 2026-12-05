@@ -44,7 +44,7 @@ fn frame(kind: Kind, stream: u32, json: &Value) -> Frame {
 }
 
 /// What the endpoint `connect` gives the relay.
-enum Answer {
+enum EndpointBehavior {
     /// An endpoint served by the test protocol's handler, at protocol version `n`.
     Served(u32),
     /// Nothing listens.
@@ -56,7 +56,7 @@ enum Answer {
 }
 
 /// The client's end of a relayed connection, and the relay.
-struct Relayed {
+struct RelayHarness {
     writer: Option<FrameWriter<DuplexStream>>,
     reader: FrameReader<DuplexStream>,
     relay: JoinHandle<Result<(), Failure>>,
@@ -66,8 +66,8 @@ struct Relayed {
     endpoint_ended: Arc<AtomicBool>,
 }
 
-impl Relayed {
-    fn start(answer: Answer) -> Self {
+impl RelayHarness {
+    fn start(answer: EndpointBehavior) -> Self {
         let (client_out, bridge_in) = duplex(1 << 20);
         let (bridge_out, client_in) = duplex(1 << 20);
         let asked = Arc::new(std::sync::Mutex::new(None));
@@ -77,7 +77,7 @@ impl Relayed {
             *asking.lock().unwrap() = Some(endpoint);
             let (bridge_side, endpoint_side) = duplex(1 << 20);
             match answer {
-                Answer::Served(version) => {
+                EndpointBehavior::Served(version) => {
                     let (input, output) = tokio::io::split(endpoint_side);
                     tokio::spawn(async move {
                         let _ = connection::serve::<Notes, Handler, _, _>(
@@ -90,14 +90,14 @@ impl Relayed {
                         ended.store(true, Ordering::SeqCst);
                     });
                 }
-                Answer::Refused => {
+                EndpointBehavior::Refused => {
                     return Err(io::Error::new(
                         io::ErrorKind::ConnectionRefused,
                         "connection refused",
                     ));
                 }
-                Answer::Closes => drop(endpoint_side),
-                Answer::Garbage(bytes) => {
+                EndpointBehavior::Closes => drop(endpoint_side),
+                EndpointBehavior::Garbage(bytes) => {
                     let mut endpoint_side = endpoint_side;
                     endpoint_side.write_all(bytes).await.unwrap();
                     tokio::spawn(async move {
@@ -106,7 +106,7 @@ impl Relayed {
                     });
                 }
             }
-            Ok(Reached::Socket(bridge_side))
+            Ok(ReachedEndpoint::Socket(bridge_side))
         };
         let relay = tokio::spawn(relay(bridge_in, bridge_out, host(), connect));
         Self {
@@ -151,7 +151,7 @@ impl Relayed {
 
 #[tokio::test]
 async fn a_pipelined_start_reaches_the_endpoint_and_its_hello_comes_back_with_the_host() {
-    let mut relayed = Relayed::start(Answer::Served(3));
+    let mut relayed = RelayHarness::start(EndpointBehavior::Served(3));
     relayed.queue(&frame(Kind::Hello, 0, &client_hello()));
     relayed.queue(&frame(
         Kind::Open,
@@ -186,7 +186,7 @@ async fn a_pipelined_start_reaches_the_endpoint_and_its_hello_comes_back_with_th
 
 #[tokio::test]
 async fn a_bytes_stream_of_several_windows_passes_through_whole_with_its_credit() {
-    let mut relayed = Relayed::start(Answer::Served(3));
+    let mut relayed = RelayHarness::start(EndpointBehavior::Served(3));
     let len = 3 * WINDOW as usize + 7;
     relayed.queue(&frame(Kind::Hello, 0, &client_hello()));
     relayed.queue(&frame(
@@ -226,7 +226,7 @@ async fn a_bytes_stream_of_several_windows_passes_through_whole_with_its_credit(
 
 #[tokio::test]
 async fn an_endpoint_of_another_version_is_passed_on_for_the_client_to_refuse() {
-    let mut relayed = Relayed::start(Answer::Served(4));
+    let mut relayed = RelayHarness::start(EndpointBehavior::Served(4));
     relayed.queue(&frame(Kind::Hello, 0, &client_hello()));
     relayed.flush().await;
     assert_eq!(relayed.greeting().await.app, app(4));
@@ -234,7 +234,7 @@ async fn an_endpoint_of_another_version_is_passed_on_for_the_client_to_refuse() 
 
 #[tokio::test]
 async fn an_endpoint_nobody_listens_at_is_refused_in_the_hello_as_retryable() {
-    let mut relayed = Relayed::start(Answer::Refused);
+    let mut relayed = RelayHarness::start(EndpointBehavior::Refused);
     relayed.queue(&frame(Kind::Hello, 0, &client_hello()));
     relayed.flush().await;
     let hello = relayed.greeting().await;
@@ -260,7 +260,7 @@ async fn an_endpoint_nobody_listens_at_is_refused_in_the_hello_as_retryable() {
 
 #[tokio::test]
 async fn an_endpoint_that_closes_before_its_hello_is_unavailable() {
-    let mut relayed = Relayed::start(Answer::Closes);
+    let mut relayed = RelayHarness::start(EndpointBehavior::Closes);
     relayed.queue(&frame(Kind::Hello, 0, &client_hello()));
     relayed.flush().await;
     let error = relayed.greeting().await.error.unwrap();
@@ -280,7 +280,7 @@ async fn an_endpoint_that_doesnt_speak_the_wire_is_a_bad_endpoint() {
     frame(Kind::Msg, 1, &json!("hi")).encode(&mut not_hello);
     let not_hello: &'static [u8] = not_hello.leak();
     for garbage in [&b"HTTP/1.1 400 Bad Request\r\n\r\n"[..], not_hello] {
-        let mut relayed = Relayed::start(Answer::Garbage(garbage));
+        let mut relayed = RelayHarness::start(EndpointBehavior::Garbage(garbage));
         relayed.queue(&frame(Kind::Hello, 0, &client_hello()));
         relayed.flush().await;
         let error = relayed.greeting().await.error.unwrap();
@@ -295,7 +295,7 @@ async fn an_endpoint_that_doesnt_speak_the_wire_is_a_bad_endpoint() {
 
 #[tokio::test]
 async fn an_endpoint_that_ends_ends_the_relay_with_the_clients_input_still_open() {
-    let mut relayed = Relayed::start(Answer::Served(3));
+    let mut relayed = RelayHarness::start(EndpointBehavior::Served(3));
     relayed.queue(&frame(Kind::Hello, 0, &client_hello()));
     relayed.flush().await;
     relayed.greeting().await;
@@ -343,7 +343,7 @@ async fn a_client_hello_the_bridge_cant_use_ends_it_with_a_protocol_failure() {
         ),
     ];
     for (first, expected) in cases {
-        let mut relayed = Relayed::start(Answer::Served(3));
+        let mut relayed = RelayHarness::start(EndpointBehavior::Served(3));
         relayed.queue(&first);
         relayed.close_input().await;
         relayed.reader.read_preamble().await.unwrap();
@@ -362,7 +362,7 @@ async fn a_client_hello_the_bridge_cant_use_ends_it_with_a_protocol_failure() {
 
 #[tokio::test]
 async fn a_client_that_ends_before_its_hello_ends_the_relay_quietly() {
-    let mut relayed = Relayed::start(Answer::Served(3));
+    let mut relayed = RelayHarness::start(EndpointBehavior::Served(3));
     relayed.close_input().await;
     relayed.reader.read_preamble().await.unwrap();
     assert!(relayed.relay.await.unwrap().is_ok());

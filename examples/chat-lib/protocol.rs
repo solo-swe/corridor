@@ -15,6 +15,6 @@ impl corridor::Protocol for ChatLib {
     const ENDPOINT: corridor::Endpoint = corridor::Endpoint::library("~/.local/lib/libchat.so");
     type Call = link::Call;
     type Reply = ();
-    type Subscribe = link::Listen;
+    type Subscribe = link::ListenRequest;
     type Event = String;
 }

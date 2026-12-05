@@ -113,9 +113,9 @@ fn canceling_while_next_waits_ends_it_and_drops_the_handlers_future() {
 
 #[test]
 fn a_panicking_handler_ends_its_stream_with_library_failed() {
-    struct Panics;
+    struct PanickingHandler;
 
-    impl Handle<Notes> for Panics {
+    impl Handle<Notes> for PanickingHandler {
         async fn call(
             &self,
             _call: crate::remote::testing::Call,
@@ -127,7 +127,7 @@ fn a_panicking_handler_ends_its_stream_with_library_failed() {
         }
     }
 
-    let served = exported::<Notes, _>(Panics);
+    let served = exported::<Notes, _>(PanickingHandler);
     let (kind, error) = served.open(abi::CALL, br#""Fail""#).next();
     assert_eq!(
         (kind, error_code(&error)),
@@ -139,9 +139,9 @@ fn a_panicking_handler_ends_its_stream_with_library_failed() {
 
 #[test]
 fn a_protocol_whose_name_breaks_the_pattern_names_no_app() {
-    struct Bad;
+    struct MisnamedProtocol;
 
-    impl Protocol for Bad {
+    impl Protocol for MisnamedProtocol {
         const NAME: &'static str = "Not A Name";
         const VERSION: u32 = 1;
         const ENDPOINT: crate::Endpoint = crate::Endpoint::library("/lib/x.so");
@@ -151,15 +151,15 @@ fn a_protocol_whose_name_breaks_the_pattern_names_no_app() {
         type Event = ();
     }
 
-    struct Nothing;
+    struct EmptyHandler;
 
-    impl Handle<Bad> for Nothing {
+    impl Handle<MisnamedProtocol> for EmptyHandler {
         fn call(&self, (): (), _ctx: &Ctx) -> impl Future<Output = Result<(), RemoteError>> + Send {
             std::future::ready(Ok(()))
         }
     }
 
-    assert_eq!(exported::<Bad, _>(Nothing).app(), b"");
+    assert_eq!(exported::<MisnamedProtocol, _>(EmptyHandler).app(), b"");
 }
 
 #[test]

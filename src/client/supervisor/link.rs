@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 
-use super::{Command, Error, Incoming, Outcome, State, Supervisor, Ticket};
+use super::{Command, Error, Outcome, State, StreamEvent, Supervisor, Ticket};
 use crate::RemoteError;
 use crate::transport::{Channel, Transport};
 use crate::wire::flow::RecvWindow;
@@ -34,7 +34,7 @@ const STDERR_TAIL: usize = 4096;
 
 /// What the reader task tells the loop.
 #[derive(Debug)]
-enum Inbound {
+enum ReaderMessage {
     Frame(Frame),
     NoPreamble(PreambleError),
     Broken(String),
@@ -43,7 +43,7 @@ enum Inbound {
 
 /// Why the loop stopped.
 #[derive(Debug)]
-enum Stop {
+enum StopReason {
     Closed(Option<tokio::sync::oneshot::Sender<()>>),
     Offline,
     Failed(Error),
@@ -56,7 +56,7 @@ enum Stop {
 
 /// A stream open on this connection.
 #[derive(Debug)]
-struct Live {
+struct OpenStream {
     /// The app's stream; `None` for the keep-alive ping.
     ticket: Option<Ticket>,
     kind: StreamKind,
@@ -70,7 +70,7 @@ struct Live {
 struct Link {
     out: mpsc::UnboundedSender<Frame>,
     opener: Opener,
-    live: HashMap<StreamId, Live>,
+    live: HashMap<StreamId, OpenStream>,
     by_ticket: HashMap<Ticket, StreamId>,
     /// Whether the bridge's HELLO has come.
     hello: bool,
@@ -110,7 +110,7 @@ impl Link {
         }
         self.live.insert(
             id,
-            Live {
+            OpenStream {
                 ticket,
                 kind,
                 replied: false,
@@ -124,7 +124,7 @@ impl Link {
     }
 
     /// Forgets a stream that ended; it frees its slot.
-    fn remove(&mut self, id: StreamId) -> Option<Live> {
+    fn remove(&mut self, id: StreamId) -> Option<OpenStream> {
         let live = self.live.remove(&id)?;
         self.opener.close(id);
         if let Some(ticket) = live.ticket {
@@ -141,9 +141,9 @@ impl Link {
         }
     }
 
-    fn on_deadline(&mut self) -> Option<Stop> {
+    fn on_deadline(&mut self) -> Option<StopReason> {
         if self.ping.is_some() {
-            return Some(Stop::Lost("the bridge stopped answering".into()));
+            return Some(StopReason::Lost("the bridge stopped answering".into()));
         }
         let payload = to_payload(&Open {
             kind: StreamKind::Ping,
@@ -177,8 +177,8 @@ impl<T: Transport> Supervisor<T> {
             exit,
         } = channel;
         let (inbound_tx, mut inbound) = mpsc::channel(INBOUND);
-        let reading = Abort(tokio::spawn(read(output, inbound_tx)));
-        let stderr = Abort(tokio::spawn(tail(errors)));
+        let reading = TaskGuard(tokio::spawn(read(output, inbound_tx)));
+        let stderr = TaskGuard(tokio::spawn(tail(errors)));
         let (out, frames) = mpsc::unbounded_channel();
         let writing = tokio::spawn(write(input, frames));
         let mut link = Link {
@@ -206,20 +206,20 @@ impl<T: Transport> Supervisor<T> {
             let stop = tokio::select! {
                 command = self.commands.recv() => self.on_command(&mut link, command),
                 inbound = inbound.recv() => match inbound {
-                    Some(Inbound::Frame(frame)) => self.on_frame(&mut link, frame),
-                    Some(Inbound::NoPreamble(error)) => Some(Stop::NoPreamble(error)),
-                    Some(Inbound::Broken(why)) => Some(Stop::Lost(why)),
-                    Some(Inbound::Ended) | None => Some(Stop::Ended),
+                    Some(ReaderMessage::Frame(frame)) => self.on_frame(&mut link, frame),
+                    Some(ReaderMessage::NoPreamble(error)) => Some(StopReason::NoPreamble(error)),
+                    Some(ReaderMessage::Broken(why)) => Some(StopReason::Lost(why)),
+                    Some(ReaderMessage::Ended) | None => Some(StopReason::Ended),
                 },
                 () = tokio::time::sleep_until(deadline) => link.on_deadline(),
             };
-            if let Some(stop) = stop.or_else(|| link.broken.take().map(Stop::Lost)) {
+            if let Some(stop) = stop.or_else(|| link.broken.take().map(StopReason::Lost)) {
                 break stop;
             }
         };
         drop(reading);
         let connected = link.hello;
-        let ending = Ending {
+        let ending = Teardown {
             writing,
             exit,
             stderr,
@@ -228,34 +228,34 @@ impl<T: Transport> Supervisor<T> {
     }
 
     /// What a stopped connection's end comes to. A bridge that ended before its HELLO is asked how it exited.
-    async fn wrap_up(&mut self, stop: Stop, mut link: Link, ending: Ending) -> Outcome {
-        let Ending {
+    async fn wrap_up(&mut self, stop: StopReason, mut link: Link, ending: Teardown) -> Outcome {
+        let Teardown {
             writing,
             exit,
             stderr,
         } = ending;
         let outcome = match stop {
-            Stop::Closed(reply) => {
+            StopReason::Closed(reply) => {
                 drop(link);
                 let _ = timeout(self.timing.exit_wait, writing).await;
                 let _ = timeout(self.timing.exit_wait, exit).await;
                 return Outcome::Closed(reply);
             }
-            Stop::Offline => Outcome::Offline,
-            Stop::Failed(error) => Outcome::Failed(error),
-            Stop::Unavailable(error) => {
+            StopReason::Offline => Outcome::Offline,
+            StopReason::Failed(error) => Outcome::Failed(error),
+            StopReason::Unavailable(error) => {
                 tracing::warn!(%error, "the endpoint is unavailable");
                 self.lose(&mut link, &error);
                 return Outcome::Unavailable;
             }
-            Stop::Lost(why) => {
+            StopReason::Lost(why) => {
                 tracing::warn!(why, "the link was lost");
                 Outcome::Lost
             }
-            Stop::NoPreamble(PreambleError::TooMuchNoise { .. }) => Outcome::Failed(
+            StopReason::NoPreamble(PreambleError::TooMuchNoise { .. }) => Outcome::Failed(
                 Error::mismatch("no preamble in the first 64 KiB of the remote's output"),
             ),
-            Stop::NoPreamble(_) | Stop::Ended => {
+            StopReason::NoPreamble(_) | StopReason::Ended => {
                 drop(std::mem::replace(
                     &mut link.out,
                     mpsc::unbounded_channel().0,
@@ -309,7 +309,7 @@ impl<T: Transport> Supervisor<T> {
                 return;
             }
             if std::mem::take(&mut wanted.resubscribe) {
-                let _ = wanted.to_app.send(Incoming::Resubscribed);
+                let _ = wanted.to_app.send(StreamEvent::Resubscribed);
             }
         }
     }
@@ -329,11 +329,11 @@ impl<T: Transport> Supervisor<T> {
         }
     }
 
-    fn on_command(&mut self, link: &mut Link, command: Option<Command>) -> Option<Stop> {
+    fn on_command(&mut self, link: &mut Link, command: Option<Command>) -> Option<StopReason> {
         match command {
-            None => return Some(Stop::Closed(None)),
-            Some(Command::Close(reply)) => return Some(Stop::Closed(Some(reply))),
-            Some(Command::GoOffline) => return Some(Stop::Offline),
+            None => return Some(StopReason::Closed(None)),
+            Some(Command::Close(reply)) => return Some(StopReason::Closed(Some(reply))),
+            Some(Command::GoOffline) => return Some(StopReason::Offline),
             Some(Command::Retry) => {}
             Some(Command::Trust(_, reply)) => {
                 let _ = reply.send(Err(crate::transport::no_key_waiting()));
@@ -362,15 +362,15 @@ impl<T: Transport> Supervisor<T> {
         None
     }
 
-    fn on_frame(&mut self, link: &mut Link, frame: Frame) -> Option<Stop> {
+    fn on_frame(&mut self, link: &mut Link, frame: Frame) -> Option<StopReason> {
         link.heard = Instant::now();
         if !link.hello {
             return self.on_hello(link, &frame);
         }
         let id = frame.stream();
         match frame.kind() {
-            Kind::Hello => return Some(Stop::Lost("the bridge sent a second HELLO".into())),
-            Kind::Open => return Some(Stop::Lost("the bridge opened a stream".into())),
+            Kind::Hello => return Some(StopReason::Lost("the bridge sent a second HELLO".into())),
+            Kind::Open => return Some(StopReason::Lost("the bridge opened a stream".into())),
             Kind::Credit => {}
             Kind::Msg => self.on_msg(link, id, frame.into_payload()),
             Kind::Data => self.on_data(link, id, frame.into_payload()),
@@ -379,7 +379,7 @@ impl<T: Transport> Supervisor<T> {
                 if let Some(live) = link.remove(id) {
                     self.finish(
                         &live,
-                        Incoming::Failed(Error::Remote(RemoteError::new(
+                        StreamEvent::Failed(Error::Remote(RemoteError::new(
                             "reset",
                             "the bridge reset the stream",
                         ))),
@@ -394,9 +394,9 @@ impl<T: Transport> Supervisor<T> {
         None
     }
 
-    fn on_hello(&mut self, link: &mut Link, frame: &Frame) -> Option<Stop> {
+    fn on_hello(&mut self, link: &mut Link, frame: &Frame) -> Option<StopReason> {
         if frame.kind() != Kind::Hello {
-            return Some(Stop::Failed(Error::mismatch(format!(
+            return Some(StopReason::Failed(Error::mismatch(format!(
                 "the bridge's first frame was a {:?}, not a HELLO",
                 frame.kind()
             ))));
@@ -404,24 +404,24 @@ impl<T: Transport> Supervisor<T> {
         let hello: Hello = match from_payload(frame.payload()) {
             Ok(hello) => hello,
             Err(error) => {
-                return Some(Stop::Failed(Error::mismatch(format!(
+                return Some(StopReason::Failed(Error::mismatch(format!(
                     "the bridge's HELLO didn't decode: {error}"
                 ))));
             }
         };
         if hello.corridor != WIRE_VERSION {
-            return Some(Stop::Failed(Error::mismatch(format!(
+            return Some(StopReason::Failed(Error::mismatch(format!(
                 "the bridge speaks wire {}; this client speaks wire {WIRE_VERSION}",
                 hello.corridor
             ))));
         }
         if let Some(error) = hello.error {
             return Some(if error.code == ENDPOINT_UNAVAILABLE {
-                Stop::Unavailable(Error::EndpointUnavailable {
+                StopReason::Unavailable(Error::EndpointUnavailable {
                     reason: error.message,
                 })
             } else {
-                Stop::Failed(Error::mismatch(format!(
+                StopReason::Failed(Error::mismatch(format!(
                     "the bridge couldn't use the endpoint: {}",
                     error.message
                 )))
@@ -429,13 +429,13 @@ impl<T: Transport> Supervisor<T> {
         }
         let app = &self.hello.app;
         if hello.app != *app {
-            return Some(Stop::Failed(Error::mismatch(format!(
+            return Some(StopReason::Failed(Error::mismatch(format!(
                 "the endpoint speaks {} {}; this client speaks {} {}",
                 hello.app.name, hello.app.version, app.name, app.version
             ))));
         }
         let Some(host) = hello.host else {
-            return Some(Stop::Failed(Error::mismatch(
+            return Some(StopReason::Failed(Error::mismatch(
                 "the bridge's HELLO doesn't describe its machine",
             )));
         };
@@ -455,7 +455,7 @@ impl<T: Transport> Supervisor<T> {
             _ => return self.refuse(link, id, "the bridge sent a MSG the stream doesn't take"),
         }
         let live = &link.live[&id];
-        self.deliver(live, Incoming::Msg(payload));
+        self.deliver(live, StreamEvent::Msg(payload));
     }
 
     fn on_data(&mut self, link: &mut Link, id: StreamId, payload: Bytes) {
@@ -473,7 +473,7 @@ impl<T: Transport> Supervisor<T> {
             return self.refuse(link, id, "the bridge sent DATA past its credit");
         }
         let live = &link.live[&id];
-        self.deliver(live, Incoming::Data(payload));
+        self.deliver(live, StreamEvent::Data(payload));
     }
 
     fn on_end(&mut self, link: &mut Link, id: StreamId, payload: &[u8]) {
@@ -485,14 +485,14 @@ impl<T: Transport> Supervisor<T> {
             return;
         }
         let incoming = match from_payload::<End>(payload) {
-            Err(error) => Incoming::Failed(Error::mismatch(format!(
+            Err(error) => StreamEvent::Failed(Error::mismatch(format!(
                 "the bridge's END didn't decode: {error}"
             ))),
-            Ok(End { error: Some(error) }) => Incoming::Failed(remote(error)),
+            Ok(End { error: Some(error) }) => StreamEvent::Failed(remote(error)),
             Ok(End { error: None }) if live.kind == StreamKind::Call && !live.replied => {
-                Incoming::Failed(Error::mismatch("the bridge ended a call without a reply"))
+                StreamEvent::Failed(Error::mismatch("the bridge ended a call without a reply"))
             }
-            Ok(End { error: None }) => Incoming::End,
+            Ok(End { error: None }) => StreamEvent::End,
         };
         self.finish(&live, incoming);
         self.open_waiting(link);
@@ -503,19 +503,19 @@ impl<T: Transport> Supervisor<T> {
         tracing::debug!(stream = %id, why, "stream reset");
         if let Some(live) = link.remove(id) {
             link.send(Frame::reset(id).expect("an app's stream is never stream 0"));
-            self.finish(&live, Incoming::Failed(Error::mismatch(why)));
+            self.finish(&live, StreamEvent::Failed(Error::mismatch(why)));
             self.open_waiting(link);
         }
     }
 
-    fn deliver(&self, live: &Live, incoming: Incoming) {
+    fn deliver(&self, live: &OpenStream, incoming: StreamEvent) {
         if let Some(wanted) = live.ticket.and_then(|ticket| self.wanted.get(&ticket)) {
             let _ = wanted.to_app.send(incoming);
         }
     }
 
     /// The stream is over: the app gets `incoming` last, and the stream isn't opened again.
-    fn finish(&mut self, live: &Live, incoming: Incoming) {
+    fn finish(&mut self, live: &OpenStream, incoming: StreamEvent) {
         if let Some(wanted) = live.ticket.and_then(|ticket| self.wanted.remove(&ticket)) {
             let _ = wanted.to_app.send(incoming);
         }
@@ -536,38 +536,38 @@ fn remote(error: EndError) -> Error {
 }
 
 /// What's left of a connection's process and tasks once its loop stops.
-struct Ending {
+struct Teardown {
     writing: JoinHandle<io::Result<()>>,
     exit: crate::transport::Exit,
-    stderr: Abort<Vec<u8>>,
+    stderr: TaskGuard<Vec<u8>>,
 }
 
 /// Aborts its task when dropped.
-struct Abort<T>(JoinHandle<T>);
+struct TaskGuard<T>(JoinHandle<T>);
 
-impl<T> Abort<T> {
+impl<T> TaskGuard<T> {
     async fn join(mut self) -> Option<T> {
         (&mut self.0).await.ok()
     }
 }
 
-impl<T> Drop for Abort<T> {
+impl<T> Drop for TaskGuard<T> {
     fn drop(&mut self) {
         self.0.abort();
     }
 }
 
-async fn read(output: Box<dyn AsyncRead + Send + Unpin>, inbound: mpsc::Sender<Inbound>) {
+async fn read(output: Box<dyn AsyncRead + Send + Unpin>, inbound: mpsc::Sender<ReaderMessage>) {
     let mut reader = FrameReader::new(output);
     if let Err(error) = reader.read_preamble().await {
-        let _ = inbound.send(Inbound::NoPreamble(error)).await;
+        let _ = inbound.send(ReaderMessage::NoPreamble(error)).await;
         return;
     }
     loop {
         let (next, last) = match reader.read().await {
-            Ok(Some(frame)) => (Inbound::Frame(frame), false),
-            Ok(None) => (Inbound::Ended, true),
-            Err(error) => (Inbound::Broken(error.to_string()), true),
+            Ok(Some(frame)) => (ReaderMessage::Frame(frame), false),
+            Ok(None) => (ReaderMessage::Ended, true),
+            Err(error) => (ReaderMessage::Broken(error.to_string()), true),
         };
         if inbound.send(next).await.is_err() || last {
             return;

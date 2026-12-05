@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::Untyped;
+use super::JsonProtocol;
 use crate::RemoteError;
 use crate::abi;
 use crate::remote::{ByteSink, Ctx, EventSink, Handle};
@@ -102,11 +102,11 @@ pub type Opener = fn(&Path) -> io::Result<Box<dyn Library>>;
 pub(crate) struct Endpoint(pub(crate) Arc<dyn Library>);
 
 impl Endpoint {
-    fn open(&self, kind: StreamKind, request: &Value) -> Result<Opened, RemoteError> {
+    fn open(&self, kind: StreamKind, request: &Value) -> Result<ActiveStream, RemoteError> {
         let request = serde_json::to_vec(request).expect("a JSON value always serializes");
         self.0
             .open(kind, &request)
-            .map(|stream| Opened(Arc::from(stream)))
+            .map(|stream| ActiveStream(Arc::from(stream)))
             .map_err(|error| {
                 RemoteError::new("library_failed", format!("opening the stream: {error}"))
             })
@@ -115,9 +115,9 @@ impl Endpoint {
 
 /// A stream opened, canceled when dropped (the client canceled it, or the connection is gone): the library's stream
 /// is closed once its last `next` has returned too.
-struct Opened(Arc<dyn LibraryStream>);
+struct ActiveStream(Arc<dyn LibraryStream>);
 
-impl Opened {
+impl ActiveStream {
     /// The next item, waited for on a thread of its own, since the library blocks.
     async fn next(&self) -> Item {
         let stream = self.0.clone();
@@ -127,13 +127,13 @@ impl Opened {
     }
 }
 
-impl Drop for Opened {
+impl Drop for ActiveStream {
     fn drop(&mut self) {
         self.0.cancel();
     }
 }
 
-impl Handle<Untyped> for Endpoint {
+impl Handle<JsonProtocol> for Endpoint {
     async fn call(&self, request: Value, _ctx: &Ctx) -> Result<Value, RemoteError> {
         let stream = self.open(StreamKind::Call, &request)?;
         match stream.next().await {

@@ -11,7 +11,7 @@ use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use super::install::{self, Builds, Installed};
+use super::install::{self, Builds, InstallResult};
 use super::{Error, State, backoff};
 use crate::names::Version;
 use crate::transport::{Transport, no_key_waiting};
@@ -43,12 +43,12 @@ pub(crate) struct Request {
     pub(crate) ticket: Ticket,
     pub(crate) kind: StreamKind,
     pub(crate) payload: Vec<u8>,
-    pub(crate) to_app: mpsc::UnboundedSender<Incoming>,
+    pub(crate) to_app: mpsc::UnboundedSender<StreamEvent>,
 }
 
 /// What reaches the app's side of a stream.
 #[derive(Debug)]
-pub(crate) enum Incoming {
+pub(crate) enum StreamEvent {
     Msg(Bytes),
     Data(Bytes),
     /// The bridge ended the stream without an error.
@@ -83,17 +83,17 @@ impl Default for Timing {
 
 /// A stream the app wants open: it waits for a connection, or a free slot on it.
 #[derive(Debug)]
-struct Wanted {
+struct PendingStream {
     kind: StreamKind,
     payload: Vec<u8>,
-    to_app: mpsc::UnboundedSender<Incoming>,
-    /// A subscription that was open when the link was lost; it says [`Incoming::Resubscribed`] when opened again.
+    to_app: mpsc::UnboundedSender<StreamEvent>,
+    /// A subscription that was open when the link was lost; it says [`StreamEvent::Resubscribed`] when opened again.
     resubscribe: bool,
 }
 
-impl Wanted {
+impl PendingStream {
     fn fail(self, error: Error) {
-        let _ = self.to_app.send(Incoming::Failed(error));
+        let _ = self.to_app.send(StreamEvent::Failed(error));
     }
 }
 
@@ -112,7 +112,7 @@ enum Outcome {
 
 /// How the bridge is started, and installed when it isn't there.
 #[derive(Debug)]
-pub(crate) struct Start {
+pub(crate) struct StartConfig {
     /// The start command.
     pub(crate) command: String,
     /// The bridge's builds to install from.
@@ -122,16 +122,16 @@ pub(crate) struct Start {
 }
 
 /// How an install between connections ended.
-enum Installing {
+enum InstallOutcome {
     Done,
     Lost,
     Failed(Error),
-    Stopped(Next),
+    Stopped(NextStep),
 }
 
 /// What comes after a wait between connections.
 #[derive(Debug)]
-enum Next {
+enum NextStep {
     Connect,
     Offline,
     Closed(Option<oneshot::Sender<()>>),
@@ -139,19 +139,19 @@ enum Next {
 
 pub(crate) struct Supervisor<T> {
     transport: T,
-    start: Start,
+    start: StartConfig,
     /// The client's HELLO: its app and the endpoint.
     hello: Hello,
     timing: Timing,
     commands: mpsc::UnboundedReceiver<Command>,
     state: watch::Sender<State>,
-    wanted: BTreeMap<Ticket, Wanted>,
+    wanted: BTreeMap<Ticket, PendingStream>,
 }
 
 impl<T: Transport> Supervisor<T> {
     pub(crate) fn new(
         transport: T,
-        start: Start,
+        start: StartConfig,
         hello: Hello,
         timing: Timing,
         commands: mpsc::UnboundedReceiver<Command>,
@@ -185,29 +185,29 @@ impl<T: Transport> Supervisor<T> {
                     self.backoff(attempt).await
                 }
                 Outcome::Missing => match self.install(&mut installed).await {
-                    Installing::Done => Next::Connect,
-                    Installing::Lost => {
+                    InstallOutcome::Done => NextStep::Connect,
+                    InstallOutcome::Lost => {
                         attempt = attempt.saturating_add(1);
                         self.backoff(attempt).await
                     }
-                    Installing::Failed(error) => {
+                    InstallOutcome::Failed(error) => {
                         attempt = 0;
                         self.stopped(State::Failed(error.clone()), &error).await
                     }
-                    Installing::Stopped(next) => next,
+                    InstallOutcome::Stopped(next) => next,
                 },
-                Outcome::Offline => Next::Offline,
+                Outcome::Offline => NextStep::Offline,
                 Outcome::Failed(error) => {
                     attempt = 0;
                     self.stopped(State::Failed(error.clone()), &error).await
                 }
-                Outcome::Closed(reply) => Next::Closed(reply),
+                Outcome::Closed(reply) => NextStep::Closed(reply),
             };
-            if let Next::Offline = next {
+            if let NextStep::Offline = next {
                 attempt = 0;
                 next = self.stopped(State::Offline, &Error::LinkLost).await;
             }
-            if let Next::Closed(reply) = next {
+            if let NextStep::Closed(reply) = next {
                 break reply;
             }
         };
@@ -224,9 +224,9 @@ impl<T: Transport> Supervisor<T> {
 
     /// Installs the bridge from the client's builds, as [`State::Installing`], once between connections that
     /// reach the HELLO. Streams the app opens meanwhile wait for the connection.
-    async fn install(&mut self, installed: &mut bool) -> Installing {
+    async fn install(&mut self, installed: &mut bool) -> InstallOutcome {
         if *installed {
-            return Installing::Failed(Error::InstallFailed {
+            return InstallOutcome::Failed(Error::InstallFailed {
                 reason: "the bridge is still missing after it was installed".into(),
             });
         }
@@ -240,17 +240,17 @@ impl<T: Transport> Supervisor<T> {
         loop {
             tokio::select! {
                 done = &mut work => return match done {
-                    Installed::Done => {
+                    InstallResult::Done => {
                         *installed = true;
-                        Installing::Done
+                        InstallOutcome::Done
                     }
-                    Installed::Lost => Installing::Lost,
-                    Installed::Failed(error) => Installing::Failed(error),
+                    InstallResult::Lost => InstallOutcome::Lost,
+                    InstallResult::Failed(error) => InstallOutcome::Failed(error),
                 },
                 command = self.commands.recv() => match command {
-                    None => return Installing::Stopped(Next::Closed(None)),
-                    Some(Command::Close(reply)) => return Installing::Stopped(Next::Closed(Some(reply))),
-                    Some(Command::GoOffline) => return Installing::Stopped(Next::Offline),
+                    None => return InstallOutcome::Stopped(NextStep::Closed(None)),
+                    Some(Command::Close(reply)) => return InstallOutcome::Stopped(NextStep::Closed(Some(reply))),
+                    Some(Command::GoOffline) => return InstallOutcome::Stopped(NextStep::Offline),
                     Some(Command::Retry | Command::Consumed(..)) => {}
                     Some(Command::Open(request)) => want(&mut self.wanted, request),
                     Some(Command::Cancel(ticket)) => {
@@ -266,7 +266,7 @@ impl<T: Transport> Supervisor<T> {
 
     /// Waits before attempt `attempt`, as [`State::Reconnecting`]. Streams the app opens meanwhile wait for the
     /// connection.
-    async fn backoff(&mut self, attempt: u32) -> Next {
+    async fn backoff(&mut self, attempt: u32) -> NextStep {
         let delay = backoff::delay(
             attempt,
             self.timing.first_backoff,
@@ -278,12 +278,12 @@ impl<T: Transport> Supervisor<T> {
         self.state.send_replace(State::Reconnecting { attempt, at });
         loop {
             tokio::select! {
-                () = tokio::time::sleep_until(at) => return Next::Connect,
+                () = tokio::time::sleep_until(at) => return NextStep::Connect,
                 command = self.commands.recv() => match command {
-                    None => return Next::Closed(None),
-                    Some(Command::Close(reply)) => return Next::Closed(Some(reply)),
-                    Some(Command::Retry) => return Next::Connect,
-                    Some(Command::GoOffline) => return Next::Offline,
+                    None => return NextStep::Closed(None),
+                    Some(Command::Close(reply)) => return NextStep::Closed(Some(reply)),
+                    Some(Command::Retry) => return NextStep::Connect,
+                    Some(Command::GoOffline) => return NextStep::Offline,
                     Some(Command::Open(request)) => self.want(request),
                     Some(Command::Cancel(ticket)) => {
                         self.wanted.remove(&ticket);
@@ -300,7 +300,7 @@ impl<T: Transport> Supervisor<T> {
     /// Stays in `state` (offline or failed) until the app retries or closes. Calls and bytes streams fail with
     /// `error`, those waiting and those the app opens meanwhile; subscriptions wait, to be opened on the next
     /// connection.
-    async fn stopped(&mut self, state: State, error: &Error) -> Next {
+    async fn stopped(&mut self, state: State, error: &Error) -> NextStep {
         self.state.send_replace(state);
         let waiting: Vec<Ticket> = self
             .wanted
@@ -315,14 +315,14 @@ impl<T: Transport> Supervisor<T> {
         }
         loop {
             match self.commands.recv().await {
-                None => return Next::Closed(None),
-                Some(Command::Close(reply)) => return Next::Closed(Some(reply)),
-                Some(Command::Retry) => return Next::Connect,
+                None => return NextStep::Closed(None),
+                Some(Command::Close(reply)) => return NextStep::Closed(Some(reply)),
+                Some(Command::Retry) => return NextStep::Connect,
                 Some(Command::Open(request)) if request.kind == StreamKind::Subscribe => {
                     self.want(request);
                 }
                 Some(Command::Open(request)) => {
-                    let _ = request.to_app.send(Incoming::Failed(error.clone()));
+                    let _ = request.to_app.send(StreamEvent::Failed(error.clone()));
                 }
                 Some(Command::Cancel(ticket)) => {
                     self.wanted.remove(&ticket);
@@ -341,7 +341,7 @@ impl<T: Transport> Supervisor<T> {
                     let connect = trusted.is_ok();
                     let _ = reply.send(trusted);
                     if connect {
-                        return Next::Connect;
+                        return NextStep::Connect;
                     }
                 }
             }
@@ -353,10 +353,10 @@ impl<T: Transport> Supervisor<T> {
     }
 }
 
-fn want(wanted: &mut BTreeMap<Ticket, Wanted>, request: Request) {
+fn want(wanted: &mut BTreeMap<Ticket, PendingStream>, request: Request) {
     wanted.insert(
         request.ticket,
-        Wanted {
+        PendingStream {
             kind: request.kind,
             payload: request.payload,
             to_app: request.to_app,

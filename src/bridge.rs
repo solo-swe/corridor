@@ -36,9 +36,9 @@ pub(crate) fn main(opener: Option<library::Opener>) -> ExitCode {
 
 /// The protocol of an endpoint the bridge serves itself, a command or a library: the bridge knows no app's types, so
 /// every message is JSON as it came.
-pub(crate) struct Untyped;
+pub(crate) struct JsonProtocol;
 
-impl Protocol for Untyped {
+impl Protocol for JsonProtocol {
     // Never checked: the bridge answers the client's HELLO itself.
     const NAME: &'static str = "untyped";
     const VERSION: u32 = 0;

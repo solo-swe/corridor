@@ -44,7 +44,7 @@ impl corridor::Protocol for ChatCli {
         corridor::Endpoint::command(&["~/.local/bin/chat-cli", "endpoint"]);
     type Call = link::Call;
     type Reply = ();
-    type Subscribe = link::Listen;
+    type Subscribe = link::ListenRequest;
     type Event = String;
 }
 

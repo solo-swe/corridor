@@ -46,7 +46,7 @@ async fn a_tcp_endpoint_is_reached_on_the_loopback_address() {
     let port = listener.local_addr().unwrap().port();
     let endpoint = EndpointSpec::Tcp(std::num::NonZeroU16::new(port).unwrap());
     let (connected, accepted) = tokio::join!(connect(endpoint, None, None), listener.accept());
-    let Reached::Socket(Connected::Tcp(stream)) = connected.unwrap() else {
+    let ReachedEndpoint::Socket(EndpointSocket::Tcp(stream)) = connected.unwrap() else {
         panic!("not a TCP connection");
     };
     assert!(stream.peer_addr().unwrap().ip().is_loopback());
