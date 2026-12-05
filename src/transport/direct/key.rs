@@ -145,6 +145,11 @@ impl SshKey {
     pub fn fingerprint(&self) -> String {
         self.key.fingerprint(HashAlg::Sha256).to_string()
     }
+
+    /// The private key, for the transport to sign the login with.
+    pub(crate) fn private_key(&self) -> &PrivateKey {
+        &self.key
+    }
 }
 
 impl fmt::Debug for SshKey {

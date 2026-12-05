@@ -18,6 +18,8 @@ use crate::wire::messages::Hello;
 use crate::wire::preamble::{MAX_NOISE, PREAMBLE};
 use crate::wire::streams::{MAX_OPEN, StreamId};
 
+#[cfg(all(unix, feature = "direct-ssh"))]
+mod over_direct;
 #[cfg(unix)]
 mod over_local;
 #[cfg(unix)]
@@ -48,6 +50,19 @@ impl Transport for Fake {
             errors: Box::new(errors),
             exit: Box::pin(async move { Ok(exited.await.ok().flatten()) }),
         }))
+    }
+}
+
+/// [`Fake`], whose logins can wait for the user's approval: a stderr line `approve <url>` asks for it.
+struct Approving(Fake);
+
+impl Transport for Approving {
+    fn open(&self, command: &str) -> impl Future<Output = io::Result<Channel>> + Send {
+        self.0.open(command)
+    }
+
+    fn approval_url(&self, line: &str) -> Option<String> {
+        line.strip_prefix("approve ").map(str::to_owned)
     }
 }
 
@@ -611,6 +626,65 @@ async fn a_host_greeting_behind_a_motd_is_found() {
     remote.queued.resize(MAX_NOISE, b'm');
     remote.greet().await;
     state(&client, |s| matches!(s, State::Connected(_))).await;
+}
+
+/// A client of the `notes` protocol over [`Approving`].
+fn approving_client() -> (Client<Notes>, mpsc::UnboundedReceiver<Remote>) {
+    let (remotes, opened) = mpsc::unbounded_channel();
+    let client = Builder::new(Target::local("/unused"))
+        .builds(install::Builds::new(Vec::new(), install::Sums::default()))
+        .connect_with(Approving(Fake { remotes }))
+        .unwrap();
+    (client, opened)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_login_waiting_for_approval_shows_its_url_until_the_bridge_greets() {
+    let (client, mut opened) = approving_client();
+    let mut remote = opened.recv().await.unwrap();
+    remote
+        .errors
+        .write_all(b"a motd line\napprove https://login.example.com/a/1\n")
+        .await
+        .unwrap();
+    assert_eq!(
+        state(&client, |s| matches!(s, State::AwaitingApproval { .. })).await,
+        State::AwaitingApproval {
+            url: "https://login.example.com/a/1".into()
+        }
+    );
+    remote.greet().await;
+    state(&client, |s| matches!(s, State::Connected(_))).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_line_after_the_hello_asks_for_no_approval() {
+    let (client, mut opened) = approving_client();
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    remote.greet().await;
+    state(&client, |s| matches!(s, State::Connected(_))).await;
+    remote
+        .errors
+        .write_all(b"approve https://login.example.com/a/2\n")
+        .await
+        .unwrap();
+    assert!(remote.quiet().await);
+    assert!(matches!(*client.state().borrow(), State::Connected(_)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transport_whose_logins_never_wait_reads_no_approval() {
+    let (client, mut opened) = client();
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    remote
+        .errors
+        .write_all(b"approve https://login.example.com/a/3\n")
+        .await
+        .unwrap();
+    assert!(remote.quiet().await);
+    assert_eq!(*client.state().borrow(), State::Connecting);
 }
 
 #[tokio::test(start_paused = true)]

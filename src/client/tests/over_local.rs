@@ -28,7 +28,7 @@ fn write_program(path: &Path) {
 }
 
 /// Where the start command looks for the bridge in `home`.
-fn installed(home: &Path) -> std::path::PathBuf {
+pub(super) fn installed(home: &Path) -> std::path::PathBuf {
     home.join(format!(".local/share/corridor/bridge-{VERSION}"))
 }
 
@@ -51,14 +51,14 @@ fn kill_bridge(home: &Path) {
 }
 
 /// Every platform the tests may run on.
-const HERE: [&str; 3] = [
+pub(super) const HERE: [&str; 3] = [
     "x86_64-unknown-linux-musl",
     "aarch64-unknown-linux-musl",
     "universal-apple-darwin",
 ];
 
 /// A source of builds named `name`, with the test bridge for each of `targets`, as the embedded builds are.
-fn source(name: &'static str, targets: &[&str]) -> Source {
+pub(super) fn source(name: &'static str, targets: &[&str]) -> Source {
     Source::new(
         name,
         targets.iter().map(|target| {
@@ -71,7 +71,7 @@ fn source(name: &'static str, targets: &[&str]) -> Source {
 }
 
 /// The test bridge's sums, as a release compiles them in.
-fn sums() -> Sums {
+pub(super) fn sums() -> Sums {
     let script = bridge_script();
     Sums::of(HERE.map(|target| (target, script.as_bytes())))
 }

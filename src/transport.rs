@@ -49,6 +49,14 @@ pub(crate) trait Transport: Send + Sync {
         let _ = fingerprint;
         std::future::ready(Err(no_key_waiting()))
     }
+
+    /// The URL that `line`, from the start command's stderr before the bridge's HELLO, asks the user to open to
+    /// approve the login (Tailscale's check mode, the design's §4.4 and §4.5): an `https:` one only, or `None` for a
+    /// line that is no such request. Only a transport whose logins can wait for one says so.
+    fn approval_url(&self, line: &str) -> Option<String> {
+        let _ = line;
+        None
+    }
 }
 
 /// The error for trusting a key when none waits for the user, or another one does.

@@ -122,21 +122,27 @@ impl OpenSsh {
     }
 
     async fn append(&self, lines: &str) -> io::Result<()> {
-        if let Some(folder) = self.known_hosts.parent() {
-            tokio::fs::create_dir_all(folder).await?;
-        }
-        let mut options = tokio::fs::OpenOptions::new();
-        options.create(true).append(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options.open(&self.known_hosts).await?;
-        let mut lines = lines.to_owned();
-        if !lines.ends_with('\n') {
-            lines.push('\n');
-        }
-        file.write_all(lines.as_bytes()).await?;
-        file.sync_all().await
+        append_known_hosts(&self.known_hosts, lines).await
     }
+}
+
+/// Adds `lines` to corridor's known-hosts file at `path`, made with mode 0600 (and its folder) if it isn't there: the
+/// file is only ever added to.
+pub(crate) async fn append_known_hosts(path: &Path, lines: &str) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        tokio::fs::create_dir_all(folder).await?;
+    }
+    let mut options = tokio::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(path).await?;
+    let mut lines = lines.to_owned();
+    if !lines.ends_with('\n') {
+        lines.push('\n');
+    }
+    file.write_all(lines.as_bytes()).await?;
+    file.sync_all().await
 }
 
 impl Route for OpenSsh {

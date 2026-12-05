@@ -587,6 +587,10 @@ key.public_line("notes on Ana’s phone")?;                     // `ssh-ed25519 
 key.authorized_keys_command("notes on Ana’s phone")?;         // the line to run on the host once, to add it
 ```
 
+`Target::direct` gives a `DirectTarget`, whose `port`, `key`, `password` and `host_key` exist only there; it converts
+into a `Target`, and `Client::connect` takes either (`impl Into<Target>`). Its `Debug` shows the key's fingerprint and
+never the password.
+
 **What it reads, and what it doesn't.** `Target::direct` takes a host (a name or an address), a user name, a folder
 the app owns, and optionally a port, a key and a password. It reads no `~/.ssh/config`, no agent and no user's
 known-hosts files: a phone has none, and on a desktop `Target::ssh` is the way to the user's own setup. The host and
@@ -596,7 +600,12 @@ the user go through the same check as an `ssh` destination (§4).
 installing, the install's commands on the same session, so an install costs no second login. Keep-alives every 15 s,
 3 missed ending the session (as `ServerAliveInterval=15`, `ServerAliveCountMax=3`). corridor requests no pty, no
 agent forwarding, no X11 and no port forwarding, and opens no channel but its exec channels. A session that ends is a
-lost link (§7), and the next connect opens a new one.
+lost link (§7), and the next connect opens a new one. Reaching the server (the TCP connection and the key exchange)
+and opening a channel are each held to 15 s, and a session that doesn't open a channel in time is given up; a login
+isn't held to a time, since it may wait for the user's approval. A command's channel goes to the client at once, and
+the session's connect and login run behind it, so a client whose login waits still closes or goes offline when the
+app says so. A login the user has to act on (refused, an unknown or changed host key) ends that channel, and the
+transport says why, as `ssh`'s stderr does for `SystemSsh` (§4.1).
 
 **Logging in.**
 
@@ -608,9 +617,10 @@ lost link (§7), and the next connect opens a new one.
   3. **The password**, when the app gave one: what a Mac's Remote Login takes with nothing set up, the user's own
      login password.
 
-  A server that takes none of them fails with `AuthFailed`, its reason naming the methods the server offered, so the
-  app can say what to set up (`publickey` only: add the key; `password` only: give the password). No
-  keyboard-interactive (2FA) in the first version.
+  A server that takes none of them fails with `AuthFailed`, its reason naming the methods the server offered (`the
+  server takes publickey, password`), so the app can say what to set up (`publickey` only: add the key; `password`
+  only: give the password). A server that closes the connection while logging in is a network error, retried, not a
+  refusal. No keyboard-interactive (2FA) in the first version.
 - **Secrets are the app's.** The key and the password come from the app, which keeps them in the platform's secure
   storage (Android's Keystore-backed storage, the iOS Keychain), per machine, as herdr mobile does. corridor writes
   them nowhere, holds them in memory for as long as a `Client` that uses them lives, wipes that memory when it is
@@ -664,9 +674,12 @@ desktop's port 22:
   check-mode rule ("The SSH initialization provides a URL for signing in", in Tailscale's words) holds the login until
   the user approves in a browser. Tailscale's docs don't say which part of SSH carries the URL, so corridor looks
   wherever it can come: the SSH auth banner, which `russh` hands over, and the session's stderr before the bridge's
-  HELLO, as the `Tailscale` route reads `ssh`'s (§4.4). Either way the client enters `AwaitingApproval { url }`
-  (§7.1), an `https:` URL only, for the app to open on the user's click (in the system browser, not a web view, since
-  sign-in providers refuse those). When the desktop runs its own `sshd`, the key or the password logs in, as on the
+  HELLO, as the `Tailscale` route reads `ssh`'s (§4.4). The transport writes the banner to the start command's
+  stderr, ahead of the command's own, as `ssh` prints one; the client reads each line of that stderr before the HELLO
+  and asks the transport whether it asks for an approval. Only a transport whose logins can wait for one says yes
+  (the direct one here), so over `OpenSsh` a URL on stderr stays text. Either way the client enters
+  `AwaitingApproval { url }` (§7.1), an `https:` URL only (the first in the line, without trailing punctuation), for
+  the app to open on the user's click (in the system browser, not a web view, since sign-in providers refuse those). When the desktop runs its own `sshd`, the key or the password logs in, as on the
   LAN.
 - **Which desktops can be Tailscale SSH hosts:** Linux, and macOS only with the open-source `tailscaled`; the macOS
   Tailscale apps (App Store and standalone) can't run a Tailscale SSH server. A Mac with those apps is reached at its

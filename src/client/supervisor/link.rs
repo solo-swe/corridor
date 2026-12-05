@@ -31,6 +31,8 @@ const INBOUND: usize = 64;
 const BATCH: usize = 32;
 /// How much of the bridge's standard error is kept, to log when the connection ends.
 const STDERR_TAIL: usize = 4096;
+/// How much of one stderr line, before the HELLO, is read for an approval URL.
+const LINE_MAX: usize = 4096;
 
 /// What the reader task tells the loop.
 #[derive(Debug)]
@@ -178,7 +180,9 @@ impl<T: Transport> Supervisor<T> {
         } = channel;
         let (inbound_tx, mut inbound) = mpsc::channel(INBOUND);
         let reading = TaskGuard(tokio::spawn(read(output, inbound_tx)));
-        let stderr = TaskGuard(tokio::spawn(tail(errors)));
+        let (lines_tx, lines_rx) = mpsc::unbounded_channel();
+        let mut lines = Some(lines_rx);
+        let stderr = TaskGuard(tokio::spawn(tail(errors, lines_tx)));
         let (out, frames) = mpsc::unbounded_channel();
         let writing = tokio::spawn(write(input, frames));
         let mut link = Link {
@@ -212,9 +216,20 @@ impl<T: Transport> Supervisor<T> {
                     Some(ReaderMessage::Ended) | None => Some(StopReason::Ended),
                 },
                 () = tokio::time::sleep_until(deadline) => link.on_deadline(),
+                said = next_line(&mut lines), if !link.hello => {
+                    match said {
+                        Some(said) => self.on_stderr_line(&said),
+                        None => lines = None,
+                    }
+                    None
+                }
             };
             if let Some(stop) = stop.or_else(|| link.broken.take().map(StopReason::Lost)) {
                 break stop;
+            }
+            if link.hello {
+                // Past the HELLO a line asks nothing: the tail stops handing them over.
+                lines = None;
             }
         };
         drop(reading);
@@ -326,6 +341,15 @@ impl<T: Transport> Supervisor<T> {
             } else if let Some(wanted) = self.wanted.remove(&ticket) {
                 wanted.fail(error.clone());
             }
+        }
+    }
+
+    /// A line of the start command's stderr before the HELLO: a login waiting for the user's approval, when the
+    /// transport says it is one.
+    fn on_stderr_line(&self, line: &str) {
+        if let Some(url) = self.transport.approval_url(line) {
+            tracing::info!(url, "the login waits for the user's approval");
+            self.state.send_replace(State::AwaitingApproval { url });
         }
     }
 
@@ -591,19 +615,48 @@ async fn write(
     writer.close().await
 }
 
-/// Reads the bridge's standard error to its end, so it never blocks on it; keeps the last part.
-async fn tail(mut errors: Box<dyn AsyncRead + Send + Unpin>) -> Vec<u8> {
+/// Reads the bridge's standard error to its end, so it never blocks on it; keeps the last part, and hands each line
+/// to `lines` (its first [`LINE_MAX`] bytes) while the loop still listens.
+async fn tail(
+    mut errors: Box<dyn AsyncRead + Send + Unpin>,
+    lines: mpsc::UnboundedSender<String>,
+) -> Vec<u8> {
     let mut tail = Vec::new();
+    let mut line = Vec::new();
     let mut buf = [0_u8; 4096];
     loop {
         match errors.read(&mut buf).await {
-            Ok(0) | Err(_) => return tail,
+            Ok(0) | Err(_) => {
+                if !line.is_empty() {
+                    let _ = lines.send(String::from_utf8_lossy(&line).into_owned());
+                }
+                return tail;
+            }
             Ok(n) => {
                 tail.extend_from_slice(&buf[..n]);
                 if tail.len() > STDERR_TAIL {
                     tail.drain(..tail.len() - STDERR_TAIL);
                 }
+                if lines.is_closed() {
+                    continue;
+                }
+                for &byte in &buf[..n] {
+                    if byte == b'\n' {
+                        let _ = lines.send(String::from_utf8_lossy(&line).into_owned());
+                        line.clear();
+                    } else if line.len() < LINE_MAX {
+                        line.push(byte);
+                    }
+                }
             }
         }
+    }
+}
+
+/// The next stderr line, or never once there are none.
+async fn next_line(lines: &mut Option<mpsc::UnboundedReceiver<String>>) -> Option<String> {
+    match lines {
+        Some(lines) => lines.recv().await,
+        None => std::future::pending().await,
     }
 }

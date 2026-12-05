@@ -25,6 +25,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 pub(crate) use backoff::random;
 pub use error::Error;
 pub use state::{BuildSource, HostInfo, State};
+#[cfg(feature = "direct-ssh")]
+pub use target::DirectTarget;
 pub use target::Target;
 pub(crate) use target::in_memory_target;
 
@@ -134,14 +136,14 @@ impl<P: Protocol> Client<P> {
     ///
     /// [`Error::ProtocolMismatch`] when the protocol's `NAME` doesn't match `^[a-z0-9][a-z0-9.-]{0,63}$`, or its
     /// `ENDPOINT` is outside its pattern ([`Endpoint::unix`](crate::Endpoint::unix));
-    /// [`Error::AuthFailed`] for an ssh destination that is empty, starts with `-` or has spaces or control
-    /// characters, or when there is no home folder for corridor's known-hosts file.
+    /// [`Error::AuthFailed`] for an ssh destination, or a direct target's host or user, that is empty, starts with
+    /// `-` or has spaces or control characters, or when there is no home folder for corridor's known-hosts file.
     ///
     /// # Panics
     ///
     /// Outside a tokio runtime.
-    pub fn connect(target: Target) -> Result<Self, Error> {
-        Builder::new(target).connect()
+    pub fn connect(target: impl Into<Target>) -> Result<Self, Error> {
+        Builder::new(target.into()).connect()
     }
 
     /// The connection's state, to watch.
@@ -287,6 +289,9 @@ pub(crate) struct Builder<P> {
     /// The `ssh` and `ssh-keygen` to run, in place of those on `PATH`.
     #[cfg(test)]
     programs: Option<(PathBuf, PathBuf)>,
+    /// The direct transport's timings: the design's, which tests shorten.
+    #[cfg(feature = "direct-ssh")]
+    direct_timing: crate::transport::direct::DirectTiming,
     protocol: PhantomData<fn() -> P>,
 }
 
@@ -300,6 +305,8 @@ impl<P: Protocol> Builder<P> {
             known_hosts: None,
             #[cfg(test)]
             programs: None,
+            #[cfg(feature = "direct-ssh")]
+            direct_timing: crate::transport::direct::DirectTiming::default(),
             protocol: PhantomData,
         }
     }
@@ -330,7 +337,20 @@ impl<P: Protocol> Builder<P> {
                 }
                 self.connect_with(SystemSsh::new(OpenSsh::new(destination, known_hosts)))
             }
+            #[cfg(feature = "direct-ssh")]
+            Reach::Direct(target) => {
+                let transport =
+                    crate::transport::direct::DirectSsh::new(target, self.direct_timing)
+                        .map_err(|reason| Error::AuthFailed { reason })?;
+                self.connect_with(transport)
+            }
         }
+    }
+
+    #[cfg(all(test, feature = "direct-ssh"))]
+    pub(crate) fn direct_timing(mut self, timing: crate::transport::direct::DirectTiming) -> Self {
+        self.direct_timing = timing;
+        self
     }
 
     #[cfg(all(test, unix))]

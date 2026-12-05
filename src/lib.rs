@@ -21,6 +21,8 @@ mod testing;
 mod transport;
 mod wire;
 
+#[cfg(feature = "direct-ssh")]
+pub use client::DirectTarget;
 pub use client::{
     BuildSource, ByteStream, Client, Error, HostInfo, State, Subscription, Target, Update,
 };

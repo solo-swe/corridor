@@ -2862,7 +2862,7 @@
       "description": "§12 item 11. A test fixture: `russh`'s server half running in the test process on a loopback port, so `cargo test` needs no network beyond loopback and no system `sshd`.\n\n## What it does\n- Runs exec requests through `sh -c` with a temporary home as its working folder and `HOME`.\n- Switches for each case [§10](docs/design.md#10-tests) lists: its host key (and a changed one), the auth methods it offers (`none`, public key, password, any mix), the right key and password, an auth banner (an approval URL), output on stderr before the bridge starts, and going silent (for keep-alives).\n- Unix only (`#[cfg(all(test, unix))]` or in `tests/`), as the other fixtures are.\n\nTests of the fixture itself are enough here; the transport's tests come with the next task.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a2409d-e049-702e-90bc-133e267bc890"
       ],
@@ -2871,7 +2871,7 @@
         "tests/scenarios/fixture.rs"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-05T08:27:57Z",
+      "updated_at": "2026-12-05T08:58:31Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2892,15 +2892,35 @@
         }
       ],
       "review_requested_at": "2026-12-05T00:03:26Z",
-      "review_state": "waiting",
       "notes": [
         {
           "at": "2026-12-05T00:03:26Z",
           "kind": "review",
           "text": "CR-32: Direct SSH: the in-process russh test server",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-05T08:58:27Z",
+          "kind": "note",
+          "text": "Approved: in CR-32 (round 2)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-05T08:58:31Z",
+          "kind": "outcome",
+          "text": "Approved in CR-32: the in-process russh test server and its 15 tests; the DirectSsh fixture comes with COR-44.",
+          "by": "claude:3d78b292"
         }
-      ]
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-05T00:03:26Z",
+          "to": "2026-12-05T08:58:27Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-05T08:58:31Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a2409d-e049-702e-90bc-1340384f88d5",
@@ -2914,7 +2934,7 @@
       "description": "§12 item 12: the transport as [§4.5](docs/design.md#45-direct-ssh-corridors-own-ssh-client-for-a-phone) describes it.\n\n## Change\n- `Target::direct(host, user, folder)` with `.port()`, `.key()`, `.password()`, `.host_key(fingerprint)`.\n- `DirectSsh`: one session per machine, an exec channel per command, keep-alives every 15 s with 3 misses, no pty, no forwarding.\n- Login in order, each only if the server offers it: `none`, the key, the password; `AuthFailed` naming the methods offered; no keyboard-interactive.\n- Known hosts in `<folder>/corridor/known_hosts`: unknown key and `trust_host_key` as for `SystemSsh`, a changed key stops, `host_key(fingerprint)` pins in advance.\n- An approval URL (https only) from the auth banner or from stderr before HELLO becomes `AwaitingApproval { url }`.\n- Errors mapped as §4.5 lists. Secrets in memory only, never logged.\n- Update the design in the same commit if anything changes.\n\n## Tests\nEvery transport case §10 lists, against the test server.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a2409d-e049-702e-90bc-133e267bc890",
         "01a2409d-e049-702e-90bc-133f99ffc71a"
@@ -2926,7 +2946,7 @@
         "docs/design.md"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-04T10:33:38Z",
+      "updated_at": "2026-12-05T08:58:32Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2936,7 +2956,9 @@
         }
       ],
       "sprint": "Mobile Transport",
-      "number": 43
+      "number": 43,
+      "started_at": "2026-12-05T08:58:32Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a2409d-e049-702e-90bc-13410cf261cd",
@@ -3122,14 +3144,14 @@
       "description": "The [Rust guide](docs/guides/rust.md)'s Names rule: structs and enums are nouns that say what the thing is, never an adjective, a participle or a clause. Traits may name a capability or a role.\n\n## Change\nRename the types in `src/` and `bridge/src/` that break it (tests included), each to a noun for what it holds: for example `Waiting`, `Running`, `Opened`, `Loaded`, `Relayed`, `Explaining`, `Scripted`, `Gives`, `Nameless`, `Untyped`, `Shared`, `Ran`, `Live`, `Ending`, `Wanted`, `Exported`, `InProcess`, `Panics`, `Bad`, `CallsOnly`, the enums `Connected`, `Reached`, `Installed`, `Installing`, `Incoming`, `Inbound`, and the verb-named `Fetch`, `Start`, `Next`, `Stop`, `Answer`, `Abort`. Plural nouns (`Builds`, `Sums`, `Streams`) are fine.\n\nThe public API doesn't change. The wire messages `Open` and `End` are named after the design's frames: leave them as they are.\n\n## Checks\nBuild, tests, clippy and fmt, with and without `direct-ssh`; `cargo doc --no-deps`.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/",
         "bridge/src/"
       ],
       "created_at": "2026-12-05T08:29:18Z",
-      "updated_at": "2026-12-05T08:29:21Z",
+      "updated_at": "2026-12-05T08:58:10Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3141,7 +3163,44 @@
       "sprint": "Mobile Transport",
       "number": 49,
       "started_at": "2026-12-05T08:29:21Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "511c384fd9ba3735f7adc94d8009569f8625dda7",
+      "code_reviews": [
+        {
+          "id": "01a24557-56d1-774f-b299-d456ccb671a1",
+          "ref": "CR-33"
+        }
+      ],
+      "review_requested_at": "2026-12-05T08:34:41Z",
+      "notes": [
+        {
+          "at": "2026-12-05T08:34:41Z",
+          "kind": "review",
+          "text": "CR-33: Rename structs and enums that aren’t nouns",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-05T08:58:06Z",
+          "kind": "note",
+          "text": "Approved: in CR-33 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-05T08:58:10Z",
+          "kind": "outcome",
+          "text": "Approved in CR-33: 37 structs and enums renamed to nouns; no behavior, API or wire change.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-05T08:34:41Z",
+          "to": "2026-12-05T08:58:06Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-05T08:58:10Z",
+      "completed_by": "claude:3d78b292"
     }
   ]
 }
