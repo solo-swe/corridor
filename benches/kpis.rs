@@ -52,7 +52,7 @@ fn main() -> ExitCode {
         .build()
         .unwrap();
     let mut report = report::Report::default();
-    for transport in fixture::Transport::available() {
+    for transport in fixture::Transport::benchmarked() {
         runtime.block_on(measure::all(transport, &mut report));
     }
     let target = std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into());

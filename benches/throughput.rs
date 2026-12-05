@@ -37,7 +37,7 @@ fn main() -> ExitCode {
     let mut criterion = criterion::Criterion::default()
         .sample_size(10)
         .configure_from_args();
-    for transport in fixture::Transport::available() {
+    for transport in fixture::Transport::benchmarked() {
         measure::bulk(&mut criterion, transport);
         measure::events(&mut criterion, transport);
     }

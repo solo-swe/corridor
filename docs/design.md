@@ -1033,7 +1033,8 @@ and the `release` environment can hold it for the maintainer's approval.
   output that isn't JSON, a canceled stream sending `SIGTERM` with the connection kept, a command nobody installed).
   The scenario suite
   (`tests/scenarios.rs`) writes these once against the public API, with the limits and the connection states, and
-  runs each over every transport's fixture: `Local`, and `SystemSsh` in the SSH test job. The test binary is both the
+  runs each over every transport's fixture: `Local`, `DirectSsh` with the `direct-ssh` feature, and `SystemSsh` in
+  the SSH test job. The test binary is both the
   bridge, through a hook that isn't public, and the endpoint, in a process of its own.
 - **Installing**, over `Local` with a temporary home: missing, installed from the embedded builds, checked, a build
   whose sum doesn't match the compiled-in one (or has none) never uploaded, a source without a build for the platform

@@ -38,7 +38,7 @@ fn main() -> ExitCode {
         .enable_all()
         .build()
         .unwrap();
-    for transport in fixture::Transport::available() {
+    for transport in fixture::Transport::benchmarked() {
         runtime.block_on(profile::run(transport));
     }
     ExitCode::SUCCESS

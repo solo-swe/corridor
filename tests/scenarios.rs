@@ -1,6 +1,7 @@
 //! The client-host scenarios: a client, corridor's bridge and the app's endpoint together, each scenario run over
-//! every transport this machine has (`Local` now; the SSH test job adds the container's `SystemSsh`). Written once,
-//! against the public API and corridor's hidden hook that runs the bridge.
+//! every transport this machine has (`Local`; with the `direct-ssh` feature, `DirectSsh` against the test server in
+//! this process, `scenarios/direct_server.rs`; the SSH test job adds the container's `SystemSsh`). Written once,
+//! against the public API and corridor's hidden hook that runs the bridge. Every scenario applies to every transport.
 //!
 //! This binary is also the scenarios' bridge and endpoint: started as `<binary> corridor`, it relays; as
 //! `<binary> endpoint <socket>`, it serves the suite's protocol with `corridor::remote::serve`. So it has its own

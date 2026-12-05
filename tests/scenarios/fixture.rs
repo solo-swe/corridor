@@ -16,6 +16,14 @@ use tokio::time::timeout;
 
 use crate::protocol::{Handler, Notes, NotesTcp, TCP_PORT};
 
+#[cfg(feature = "direct-ssh")]
+#[path = "direct_server.rs"]
+#[allow(
+    dead_code,
+    reason = "the server's switches that the fixture doesn't turn"
+)]
+mod direct_server;
+
 /// What this binary does when started as the bridge or the endpoint, if it was; `None` when it runs as itself.
 pub fn as_remote() -> Option<ExitCode> {
     let mut args = std::env::args().skip(1);
@@ -137,17 +145,104 @@ fn endpoint_tcp_main() -> ExitCode {
 pub enum Transport {
     /// This machine, with no SSH.
     Local,
+    /// corridor's own SSH client (the design's §4.5), against the test server in this process on a loopback port,
+    /// which runs commands in the remote's home as `Local` does.
+    #[cfg(feature = "direct-ssh")]
+    Direct,
 }
 
 impl Transport {
     /// Those this machine can run.
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
     pub fn available() -> Vec<Self> {
+        vec![
+            Self::Local,
+            #[cfg(feature = "direct-ssh")]
+            Self::Direct,
+        ]
+    }
+
+    /// Those the benchmarks measure: the ones with a baseline ([`Fixture::cat`], [`Fixture::raw_route`]) over the same
+    /// route.
+    #[allow(dead_code, reason = "used by the benchmarks, which share this fixture")]
+    pub fn benchmarked() -> Vec<Self> {
         vec![Self::Local]
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Local => "local",
+            #[cfg(feature = "direct-ssh")]
+            Self::Direct => "direct",
+        }
+    }
+}
+
+/// The test server for [`Transport::Direct`], on a runtime of its own: a scenario's runtime is its client's, and the
+/// server outlives none of it.
+#[cfg(feature = "direct-ssh")]
+struct DirectRemote {
+    server: direct_server::DirectServer,
+    runtime: Option<tokio::runtime::Runtime>,
+    /// The app's folder, where corridor keeps its known-hosts file.
+    folder: TempDir,
+    /// The server's host key's fingerprint, pinned in the target, as an app that was given it would.
+    fingerprint: String,
+}
+
+#[cfg(feature = "direct-ssh")]
+impl DirectRemote {
+    /// A server that takes `none`, as a Tailscale SSH server does, running commands in `home`.
+    fn start(home: &Path) -> Self {
+        use direct_server::{DirectServer, Method, Settings};
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let settings = Settings {
+            offers: vec![Method::None],
+            ..Settings::new()
+        };
+        let fingerprint = settings
+            .host_key
+            .public_key()
+            .fingerprint(russh::keys::HashAlg::Sha256)
+            .to_string();
+        // From a thread of its own: the fixture is made on the scenario's runtime, which mustn't block on another.
+        let server = std::thread::scope(|scope| {
+            scope
+                .spawn(|| runtime.block_on(DirectServer::start(home, settings)))
+                .join()
+                .unwrap()
+        });
+        Self {
+            server,
+            runtime: Some(runtime),
+            folder: TempDir::new(),
+            fingerprint,
+        }
+    }
+
+    fn target(&self) -> Target {
+        Target::direct("127.0.0.1", "ana", self.folder.path())
+            .port(self.server.port())
+            .host_key(&self.fingerprint)
+            .into()
+    }
+}
+
+#[cfg(feature = "direct-ssh")]
+impl Drop for DirectRemote {
+    /// Ends the server's connections and their commands without waiting, since a scenario drops its fixture on its own
+    /// runtime, where blocking isn't allowed.
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
         }
     }
 }
@@ -168,6 +263,9 @@ pub enum Remote {
 /// A remote reached over one transport.
 pub struct Fixture {
     transport: Transport,
+    /// The test server, for [`Transport::Direct`]; ended before the home it runs commands in is deleted.
+    #[cfg(feature = "direct-ssh")]
+    direct: Option<DirectRemote>,
     home: TempDir,
     endpoints: Mutex<Vec<Child>>,
 }
@@ -175,9 +273,12 @@ pub struct Fixture {
 impl Fixture {
     /// Sets the remote up.
     pub fn new(transport: Transport, remote: Remote) -> Self {
+        let home = TempDir::new();
         let fixture = Self {
             transport,
-            home: TempDir::new(),
+            #[cfg(feature = "direct-ssh")]
+            direct: (transport == Transport::Direct).then(|| DirectRemote::start(home.path())),
+            home,
             endpoints: Mutex::new(Vec::new()),
         };
         match remote {
@@ -346,6 +447,12 @@ impl Fixture {
     fn target(&self) -> Target {
         match self.transport {
             Transport::Local => Target::local(self.home.path()),
+            #[cfg(feature = "direct-ssh")]
+            Transport::Direct => self
+                .direct
+                .as_ref()
+                .expect("a direct fixture has its server")
+                .target(),
         }
     }
 
@@ -389,6 +496,10 @@ impl Fixture {
                     .kill_on_drop(true);
                 command
             }
+            #[cfg(feature = "direct-ssh")]
+            Transport::Direct => {
+                unreachable!("the benchmarks measure only Transport::benchmarked()")
+            }
         }
     }
 
@@ -405,6 +516,10 @@ impl Fixture {
                     .env("PATH", std::env::var_os("PATH").unwrap_or_default())
                     .kill_on_drop(true);
                 command
+            }
+            #[cfg(feature = "direct-ssh")]
+            Transport::Direct => {
+                unreachable!("the benchmarks measure only Transport::benchmarked()")
             }
         }
     }

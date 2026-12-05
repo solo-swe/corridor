@@ -2934,7 +2934,7 @@
       "description": "§12 item 12: the transport as [§4.5](docs/design.md#45-direct-ssh-corridors-own-ssh-client-for-a-phone) describes it.\n\n## Change\n- `Target::direct(host, user, folder)` with `.port()`, `.key()`, `.password()`, `.host_key(fingerprint)`.\n- `DirectSsh`: one session per machine, an exec channel per command, keep-alives every 15 s with 3 misses, no pty, no forwarding.\n- Login in order, each only if the server offers it: `none`, the key, the password; `AuthFailed` naming the methods offered; no keyboard-interactive.\n- Known hosts in `<folder>/corridor/known_hosts`: unknown key and `trust_host_key` as for `SystemSsh`, a changed key stops, `host_key(fingerprint)` pins in advance.\n- An approval URL (https only) from the auth banner or from stderr before HELLO becomes `AwaitingApproval { url }`.\n- Errors mapped as §4.5 lists. Secrets in memory only, never logged.\n- Update the design in the same commit if anything changes.\n\n## Tests\nEvery transport case §10 lists, against the test server.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a2409d-e049-702e-90bc-133e267bc890",
         "01a2409d-e049-702e-90bc-133f99ffc71a"
@@ -2946,7 +2946,7 @@
         "docs/design.md"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-05T08:58:32Z",
+      "updated_at": "2026-12-05T09:18:04Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2958,7 +2958,44 @@
       "sprint": "Mobile Transport",
       "number": 43,
       "started_at": "2026-12-05T08:58:32Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "6651b618e971df138398768780430fb251681e8e",
+      "code_reviews": [
+        {
+          "id": "01a2457e-1ed6-7384-871d-3379f903bccb",
+          "ref": "CR-34"
+        }
+      ],
+      "review_requested_at": "2026-12-05T09:17:03Z",
+      "notes": [
+        {
+          "at": "2026-12-05T09:17:03Z",
+          "kind": "review",
+          "text": "CR-34: Direct SSH: DirectSsh and Target::direct",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-05T09:18:00Z",
+          "kind": "note",
+          "text": "Approved: in CR-34 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-05T09:18:04Z",
+          "kind": "outcome",
+          "text": "DirectSsh over russh and the public Target::direct builder (6651b61), approved in CR-34.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-05T09:17:03Z",
+          "to": "2026-12-05T09:18:00Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-05T09:18:04Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a2409d-e049-702e-90bc-13410cf261cd",
@@ -2971,7 +3008,7 @@
       "description": "§12 item 13. A third fixture in `tests/scenarios/fixture.rs` that runs the whole scenario suite over `DirectSsh` against the test server, with the install (the embedded bridge uploaded). The suite runs unchanged; each scenario that can't apply to this transport says why.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a2409d-e049-702e-90bc-1340384f88d5"
       ],
@@ -2980,7 +3017,7 @@
         "tests/scenarios/fixture.rs"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-04T10:33:38Z",
+      "updated_at": "2026-12-05T09:18:06Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2990,7 +3027,9 @@
         }
       ],
       "sprint": "Mobile Transport",
-      "number": 44
+      "number": 44,
+      "started_at": "2026-12-05T09:18:06Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a2409d-e049-702e-90bc-1342daa7cd54",
