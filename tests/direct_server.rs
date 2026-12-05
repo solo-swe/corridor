@@ -18,15 +18,15 @@ use tokio::time::timeout;
 
 use direct_server::{DirectServer, Method, Settings, host_key};
 
-/// What the client saw of the server: the host key it was shown and the banners it was sent.
+/// The client's record of the server: the host keys it was shown and the banners it was sent.
 #[derive(Default)]
-struct Seen {
+struct ClientLog {
     host_keys: Vec<PublicKey>,
     banners: Vec<String>,
 }
 
 /// A client that takes any host key and notes what it sees.
-struct Client(Arc<Mutex<Seen>>);
+struct Client(Arc<Mutex<ClientLog>>);
 
 #[allow(
     clippy::unused_async_trait_impl,
@@ -58,8 +58,8 @@ impl client::Handler for Client {
 async fn connect_with(
     server: &DirectServer,
     config: client::Config,
-) -> (Handle<Client>, Arc<Mutex<Seen>>) {
-    let seen = Arc::new(Mutex::new(Seen::default()));
+) -> (Handle<Client>, Arc<Mutex<ClientLog>>) {
+    let seen = Arc::new(Mutex::new(ClientLog::default()));
     let handle = client::connect(
         Arc::new(config),
         ("127.0.0.1", server.port()),
@@ -70,7 +70,7 @@ async fn connect_with(
     (handle, seen)
 }
 
-async fn connect(server: &DirectServer) -> (Handle<Client>, Arc<Mutex<Seen>>) {
+async fn connect(server: &DirectServer) -> (Handle<Client>, Arc<Mutex<ClientLog>>) {
     connect_with(server, client::Config::default()).await
 }
 
@@ -93,16 +93,16 @@ async fn logged_in(server: &DirectServer) -> Handle<Client> {
     handle
 }
 
-/// What a command gave: its stdout, its stderr and its exit status.
+/// A command's result: its stdout, its stderr and its exit status.
 #[derive(Debug, PartialEq, Eq)]
-struct Ran {
-    output: String,
-    errors: String,
+struct CommandResult {
+    stdout: String,
+    stderr: String,
     status: Option<u32>,
 }
 
 /// Runs `command` on a new channel, sending `input` and EOF, and collects what comes back until the channel closes.
-async fn exec(handle: &Handle<Client>, command: &str, input: &[u8]) -> Ran {
+async fn exec(handle: &Handle<Client>, command: &str, input: &[u8]) -> CommandResult {
     let mut channel = handle.channel_open_session().await.unwrap();
     channel.exec(true, command).await.unwrap();
     if !input.is_empty() {
@@ -121,9 +121,9 @@ async fn exec(handle: &Handle<Client>, command: &str, input: &[u8]) -> Ran {
             _ => {}
         }
     }
-    Ran {
-        output: String::from_utf8(output).unwrap(),
-        errors: String::from_utf8(errors).unwrap(),
+    CommandResult {
+        stdout: String::from_utf8(output).unwrap(),
+        stderr: String::from_utf8(errors).unwrap(),
         status,
     }
 }
@@ -150,7 +150,7 @@ async fn a_command_runs_through_sh_in_its_home_without_the_servers_environment()
     let home = TempDir::new();
     let server = open_server(home.path()).await;
     let handle = logged_in(&server).await;
-    let ran = exec(
+    let result = exec(
         &handle,
         "printf '%s|%s|%s' \"$HOME\" \"$PWD\" \"${CARGO_PKG_NAME:-unset}\"; echo oops >&2; exit 3",
         b"",
@@ -158,10 +158,10 @@ async fn a_command_runs_through_sh_in_its_home_without_the_servers_environment()
     .await;
     let home = home.path().display();
     assert_eq!(
-        ran,
-        Ran {
-            output: format!("{home}|{home}|unset"),
-            errors: "oops\n".to_owned(),
+        result,
+        CommandResult {
+            stdout: format!("{home}|{home}|unset"),
+            stderr: "oops\n".to_owned(),
             status: Some(3),
         }
     );
@@ -173,9 +173,9 @@ async fn a_commands_stdin_is_the_channels_data_until_its_eof() {
     let home = TempDir::new();
     let server = open_server(home.path()).await;
     let handle = logged_in(&server).await;
-    let ran = exec(&handle, "cat; echo done", b"hello\n").await;
+    let result = exec(&handle, "cat; echo done", b"hello\n").await;
     assert_eq!(
-        (ran.output.as_str(), ran.status),
+        (result.stdout.as_str(), result.status),
         ("hello\ndone\n", Some(0))
     );
 }
@@ -185,9 +185,9 @@ async fn a_missing_program_exits_127_as_sh_says() {
     let home = TempDir::new();
     let server = open_server(home.path()).await;
     let handle = logged_in(&server).await;
-    let ran = exec(&handle, "exec corridor-test-no-such-program", b"").await;
-    assert_eq!(ran.status, Some(127));
-    assert_ne!(ran.errors, "");
+    let result = exec(&handle, "exec corridor-test-no-such-program", b"").await;
+    assert_eq!(result.status, Some(127));
+    assert_ne!(result.stderr, "");
 }
 
 #[tokio::test]
@@ -196,7 +196,7 @@ async fn commands_share_one_session() {
     let server = open_server(home.path()).await;
     let handle = logged_in(&server).await;
     assert_eq!(exec(&handle, "echo one > note", b"").await.status, Some(0));
-    assert_eq!(exec(&handle, "cat note", b"").await.output, "one\n");
+    assert_eq!(exec(&handle, "cat note", b"").await.stdout, "one\n");
     let log = server.log();
     assert_eq!(
         (log.connections, log.commands),
@@ -380,7 +380,7 @@ async fn a_held_login_waits_for_its_release() {
     let settings = Settings {
         offers: vec![Method::None],
         banner: Some("Approve at https://login.example.com/a/1\n".to_owned()),
-        hold_login: true,
+        holds_login: true,
         ..Settings::new()
     };
     let server = DirectServer::start(home.path(), settings).await;
@@ -406,7 +406,7 @@ async fn text_on_stderr_comes_before_a_held_command_which_runs_once_released() {
     let settings = Settings {
         offers: vec![Method::None],
         stderr: Some("Approve at https://login.example.com/a/2\n".to_owned()),
-        hold_command: true,
+        holds_command: true,
         ..Settings::new()
     };
     let server = DirectServer::start(home.path(), settings).await;
@@ -461,7 +461,7 @@ async fn a_silent_server_lets_keep_alives_end_the_session_and_answers_the_next()
         handle.authenticate_none("ana").await.unwrap(),
         AuthResult::Success
     );
-    assert_eq!(exec(&handle, "echo up", b"").await.output, "up\n");
+    assert_eq!(exec(&handle, "echo up", b"").await.stdout, "up\n");
     server.silence();
     timeout(Duration::from_secs(5), async {
         while !handle.is_closed() {
@@ -471,7 +471,7 @@ async fn a_silent_server_lets_keep_alives_end_the_session_and_answers_the_next()
     .await
     .expect("the keep-alives didn't end the session");
     let handle = logged_in(&server).await;
-    assert_eq!(exec(&handle, "echo back", b"").await.output, "back\n");
+    assert_eq!(exec(&handle, "echo back", b"").await.stdout, "back\n");
 }
 
 // What corridor never asks for.

@@ -2862,7 +2862,7 @@
       "description": "§12 item 11. A test fixture: `russh`'s server half running in the test process on a loopback port, so `cargo test` needs no network beyond loopback and no system `sshd`.\n\n## What it does\n- Runs exec requests through `sh -c` with a temporary home as its working folder and `HOME`.\n- Switches for each case [§10](docs/design.md#10-tests) lists: its host key (and a changed one), the auth methods it offers (`none`, public key, password, any mix), the right key and password, an auth banner (an approval URL), output on stderr before the bridge starts, and going silent (for keep-alives).\n- Unix only (`#[cfg(all(test, unix))]` or in `tests/`), as the other fixtures are.\n\nTests of the fixture itself are enough here; the transport's tests come with the next task.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a2409d-e049-702e-90bc-133e267bc890"
       ],
@@ -2871,7 +2871,7 @@
         "tests/scenarios/fixture.rs"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-04T23:54:54Z",
+      "updated_at": "2026-12-05T00:03:26Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2883,7 +2883,24 @@
       "sprint": "Mobile Transport",
       "number": 42,
       "started_at": "2026-12-04T23:54:54Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "c8b7e2d393a1ebc0163adf7b60833d395d068552",
+      "code_reviews": [
+        {
+          "id": "01a24383-46fe-76b8-9de8-c8e1a54ba22e",
+          "ref": "CR-32"
+        }
+      ],
+      "review_requested_at": "2026-12-05T00:03:26Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-05T00:03:26Z",
+          "kind": "review",
+          "text": "CR-32: Direct SSH: the in-process russh test server",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a2409d-e049-702e-90bc-1340384f88d5",

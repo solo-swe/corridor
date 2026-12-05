@@ -62,11 +62,11 @@ pub struct Settings {
     ///
     /// `russh`'s server writes nothing while it waits on its handler, so the [`banner`](Self::banner) reaches the
     /// client with the login's answer, just before it, not while the login is held. A URL that must arrive while the
-    /// client waits goes on stderr instead, with [`hold_command`](Self::hold_command).
-    pub hold_login: bool,
+    /// client waits goes on stderr instead, with [`holds_command`](Self::holds_command).
+    pub holds_login: bool,
     /// Whether each command waits for [`DirectServer::release`], after its [`stderr`](Self::stderr) text, before it
     /// runs.
-    pub hold_command: bool,
+    pub holds_command: bool,
 }
 
 impl Settings {
@@ -79,8 +79,8 @@ impl Settings {
             password: None,
             banner: None,
             stderr: None,
-            hold_login: false,
-            hold_command: false,
+            holds_login: false,
+            holds_command: false,
         }
     }
 }
@@ -107,16 +107,17 @@ pub struct Log {
 /// The server, listening on a loopback port until dropped.
 pub struct DirectServer {
     port: u16,
-    shared: Arc<Shared>,
+    shared: Arc<ServerState>,
     accepting: JoinHandle<()>,
 }
 
-struct Shared {
+/// What the server and its connections share: its home, settings, log, release and the connections' silence flags.
+struct ServerState {
     home: PathBuf,
     settings: Mutex<Settings>,
     log: Mutex<Log>,
     released: watch::Sender<bool>,
-    quiet: Mutex<Vec<Weak<AtomicBool>>>,
+    silence_flags: Mutex<Vec<Weak<AtomicBool>>>,
 }
 
 impl DirectServer {
@@ -124,12 +125,12 @@ impl DirectServer {
     pub async fn start(home: &Path, settings: Settings) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let shared = Arc::new(Shared {
+        let shared = Arc::new(ServerState {
             home: home.to_owned(),
             settings: Mutex::new(settings),
             log: Mutex::new(Log::default()),
             released: watch::Sender::new(false),
-            quiet: Mutex::new(Vec::new()),
+            silence_flags: Mutex::new(Vec::new()),
         });
         let accepting = tokio::spawn(accept(listener, Arc::clone(&shared)));
         Self {
@@ -162,7 +163,7 @@ impl DirectServer {
     /// Makes every connection open now stop answering, as a server that hangs or a network that drops packets: it
     /// reads nothing more and what it writes goes nowhere, and the connection stays open. Later connections answer.
     pub fn silence(&self) {
-        for flag in self.shared.quiet.lock().unwrap().drain(..) {
+        for flag in self.shared.silence_flags.lock().unwrap().drain(..) {
             if let Some(flag) = flag.upgrade() {
                 flag.store(true, Ordering::SeqCst);
             }
@@ -178,15 +179,19 @@ impl Drop for DirectServer {
 }
 
 /// Takes connections until aborted; aborting it ends them all, since the sessions are its own tasks.
-async fn accept(listener: TcpListener, shared: Arc<Shared>) {
+async fn accept(listener: TcpListener, shared: Arc<ServerState>) {
     let mut sessions = JoinSet::new();
     loop {
         let Ok((stream, _)) = listener.accept().await else {
             continue;
         };
         stream.set_nodelay(true).unwrap();
-        let quiet = Arc::new(AtomicBool::new(false));
-        shared.quiet.lock().unwrap().push(Arc::downgrade(&quiet));
+        let silenced = Arc::new(AtomicBool::new(false));
+        shared
+            .silence_flags
+            .lock()
+            .unwrap()
+            .push(Arc::downgrade(&silenced));
         shared.log.lock().unwrap().connections += 1;
         let settings = shared.settings.lock().unwrap().clone();
         let config = Arc::new(russh::server::Config {
@@ -205,7 +210,8 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
         };
         sessions.spawn(async move {
             if let Ok(session) =
-                russh::server::run_stream(config, Quiet { stream, quiet }, handler).await
+                russh::server::run_stream(config, SilenceableStream { stream, silenced }, handler)
+                    .await
             {
                 let _ = session.await;
             }
@@ -228,7 +234,7 @@ fn listed(offers: &[Method]) -> MethodSet {
 
 /// One client's connection.
 struct Connection {
-    shared: Arc<Shared>,
+    shared: Arc<ServerState>,
     /// The settings as they were when it connected.
     settings: Settings,
     /// Session channels opened and not yet given a command.
@@ -293,7 +299,7 @@ impl Handler for Connection {
         if !self.offers(Method::None) {
             return Ok(self.reject());
         }
-        if self.settings.hold_login {
+        if self.settings.holds_login {
             self.released().await;
         }
         Ok(Auth::Accept)
@@ -371,7 +377,7 @@ impl Handler for Connection {
         session.channel_success(channel)?;
         let held = self
             .settings
-            .hold_command
+            .holds_command
             .then(|| self.shared.released.subscribe());
         self.commands.spawn(run(
             open,
@@ -587,53 +593,53 @@ async fn run(
     }
 }
 
-/// A connection's stream that can be made to stop answering: once `quiet` is set, it reads nothing more and its
+/// A connection's stream that can be made to stop answering: once `silenced` is set, it reads nothing more and its
 /// writes go nowhere, while the TCP connection stays open.
-struct Quiet {
+struct SilenceableStream {
     stream: TcpStream,
-    quiet: Arc<AtomicBool>,
+    silenced: Arc<AtomicBool>,
 }
 
-impl Quiet {
-    fn is_quiet(&self) -> bool {
-        self.quiet.load(Ordering::SeqCst)
+impl SilenceableStream {
+    fn is_silenced(&self) -> bool {
+        self.silenced.load(Ordering::SeqCst)
     }
 }
 
-impl AsyncRead for Quiet {
+impl AsyncRead for SilenceableStream {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        if self.is_quiet() {
+        if self.is_silenced() {
             return Poll::Pending;
         }
         Pin::new(&mut self.stream).poll_read(cx, buf)
     }
 }
 
-impl AsyncWrite for Quiet {
+impl AsyncWrite for SilenceableStream {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        if self.is_quiet() {
+        if self.is_silenced() {
             return Poll::Ready(Ok(buf.len()));
         }
         Pin::new(&mut self.stream).poll_write(cx, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if self.is_quiet() {
+        if self.is_silenced() {
             return Poll::Ready(Ok(()));
         }
         Pin::new(&mut self.stream).poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if self.is_quiet() {
+        if self.is_silenced() {
             return Poll::Ready(Ok(()));
         }
         Pin::new(&mut self.stream).poll_shutdown(cx)

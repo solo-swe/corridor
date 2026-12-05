@@ -25,8 +25,11 @@ Written in American English, names, messages and comments alike: `canceled`, `be
   `pub(crate)`. A change to the public API updates the design in the same commit.
 - **Module files:** `foo.rs` next to a `foo/` directory, never `foo/mod.rs`.
 - **One concept per module:** each public type and each concern in a file of its own.
-- **Names:** types, fields and enum variants are nouns for what they are, not clauses or verbs; functions are verbs;
-  booleans read as a statement (`is_open`, `has_credit`).
+- **Names:** structs, enums, fields and enum variants are nouns that say what the thing is (`CommandResult`,
+  `ClientLog`, `SilenceableStream`), never an adjective, a participle or a clause (`Seen`, `Ran`, `Quiet`, `Shared`):
+  a reader should know from the name alone whether it is a message, a record, a stream or a result. Traits may name a
+  capability or a role (`Read`, `Handler`). Functions are verbs; booleans read as a statement (`is_open`,
+  `has_credit`, `holds_login`).
 - **Newtypes** for identifiers on the wire (`StreamId`) and for validated strings (`AppName`, `Version`, `MachineName`),
   built only through their checks, never bare `String` or `u32` in APIs.
 - **No knowledge of any app.** Nothing in corridor names or assumes a particular app; examples use an imaginary one.
