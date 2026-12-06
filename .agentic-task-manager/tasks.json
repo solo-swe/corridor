@@ -127,7 +127,7 @@
       {
         "id": "Tailscale Route",
         "state": "planned",
-        "goal": "The Tailscale route, and real SSH tested in CI (docs/design.md)",
+        "goal": "The Tailscale route over the system’s ssh, and Target::host, which picks plain SSH or Tailscale (docs/design.md §4.4)",
         "release": "0.3.0",
         "due": "2026-12-14"
       },
@@ -582,10 +582,10 @@
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9e2961d990",
-      "name": "The Tailscale route",
-      "type": "feature",
-      "priority": "P2",
-      "description": "From [the design](docs/design.md) §4.4.\n\n## Change\n- Finding the `tailscale` CLI (on `PATH`, or the macOS app's bundle); `TailscaleUnavailable` without it.\n- The machine list from `tailscale status --json` (online, Tailscale SSH or not); machine names checked against a host-name pattern and passed as one argument, never through a shell.\n- The tailnet's host keys in a per-connection known-hosts file; `ProxyCommand` through `tailscale nc` in userspace networking.\n- The check-mode banner read from stderr: `AwaitingApproval { url }`, `https:` URLs only.\n\n## Tests\nA fake `tailscale` CLI printing recorded outputs (online and offline machines, with and without Tailscale SSH, userspace networking, no CLI); the approval banner from recorded stderr, a non-`https:` URL refused; the container sshd given the fake tailnet's host key for the connection itself (once the SSH test job exists).\n\n## By hand\nOn a real tailnet before the first release with this route: an accept rule, a check rule (approve once, reconnect without a prompt), userspace networking. Note the results on the task.",
+      "name": "Design: the Tailscale route",
+      "type": "docs",
+      "priority": "P1",
+      "description": "**Design first, reviewed with Hakan before any code.** The implementation tasks are added once the design is approved, in this sprint; this task stays design-only.\n\n[The design](docs/design.md) §4.4 sketches the Tailscale route over the system's `ssh`, written before the 0.2.0 phone check. That check (the notes below, and §4.5's \"What a phone does to a connection\") showed Tailscale SSH serving with no `sshd`, the check-mode URL in the SSH auth banner, and Direct SSH reaching a tailnet machine at its plain address. The design brings §4.4 up to date with what was seen.\n\n## The design covers\n- **Finding the CLI:** on `PATH`, or the macOS app's bundle; the open-source `tailscaled` too. `TailscaleUnavailable` without one.\n- **The machine list:** `tailscale status --json` (online, Tailscale SSH or not); machine names checked against a host-name pattern and passed as one argument, never through a shell.\n- **Host keys:** the tailnet's host keys in a per-connection known-hosts file, or pinning on first use as for `OpenSsh`; which, and why.\n- **Reaching the machine:** `ProxyCommand` through `tailscale nc` (userspace networking), or the system's tailnet route when there is one.\n- **Check mode:** the approval URL from the auth banner on stderr, `https:` only, as `AwaitingApproval { url }`; how long a held login may wait, and that it doesn't count as silence before the HELLO (60 s, `Link::deadline`).\n- **Direct SSH over Tailscale:** what a phone with the Tailscale app needs (a plain target at the MagicDNS name or `100.x` address works today), and whether `Target::tailscale` means anything without a CLI.\n- **`Target::host` (COR-14):** how the route is chosen, so its task can follow from this design.\n- **The security rules (§8)** each still hold, or change with Hakan's agreement; the tests for each.\n- **Tests:** a fake `tailscale` CLI with recorded outputs (online and offline machines, with and without Tailscale SSH, userspace networking, no CLI), the banner from recorded stderr, and the by-hand check on a real tailnet before 0.3.0.\n\nThe result: `docs/design.md` §4.4 (and the sections it touches) and, if a choice is big enough, an ADR.\n",
       "requirements": [],
       "use_cases": [],
       "status": "todo",
@@ -593,10 +593,11 @@
         "01a23587-2d96-73e1-9956-ae9d7df338bf"
       ],
       "files": [
-        "src/"
+        "docs/design.md",
+        "docs/adr/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-06T08:30:09Z",
+      "updated_at": "2026-12-06T08:35:05Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -632,6 +633,9 @@
           "text": "From the 0.2.0 phone check (design §4.5): Tailscale SSH sends the check-mode URL in the SSH auth banner, while the login is held; ssh prints banners to stderr at its default LogLevel, which corridor keeps. Approve once, reconnect without a prompt: seen. The hold time is unmeasured: keep a held login from counting as pre-HELLO silence (60 s). Tailscale SSH serves with no sshd (seen with Remote Login off), using the host keys in /etc/ssh.",
           "by": "claude:3d78b292"
         }
+      ],
+      "labels": [
+        "design"
       ]
     },
     {
@@ -4057,10 +4061,17 @@
         "README.md"
       ],
       "created_at": "2026-12-06T08:30:09Z",
-      "updated_at": "2026-12-06T08:30:09Z",
+      "updated_at": "2026-12-06T08:34:53Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
-      "number": 56
+      "number": 56,
+      "sprint_history": [
+        {
+          "sprint": "Tailscale Route",
+          "from": "2026-12-06T08:34:53Z"
+        }
+      ],
+      "sprint": "Tailscale Route"
     }
   ]
 }
