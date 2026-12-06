@@ -148,8 +148,9 @@
       },
       {
         "id": "Protocol Error Handling",
-        "state": "planned",
-        "goal": "Version ranges, and errors that say what is wrong at the endpoint and how to fix it: VersionMismatch, WrongApp, NotCorridor, ProtocolViolation (design §3.1, approved in CR-26)"
+        "state": "active",
+        "goal": "Version ranges, and errors that say what is wrong at the endpoint and how to fix it: VersionMismatch, WrongApp, NotCorridor, ProtocolViolation (design §3.1, approved in CR-26)",
+        "start": "2026-12-06T21:41:05Z"
       }
     ],
     "releases": [
