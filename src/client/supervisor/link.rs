@@ -80,6 +80,9 @@ struct Link {
     heard: Instant,
     /// When the outstanding ping went out.
     ping: Option<Instant>,
+    /// Whether the login waits for the user's approval: a held login isn't silence, so no deadline runs until the
+    /// next frame (the design's §4.4).
+    held: bool,
     /// Why the connection can't go on, found while handling an event.
     broken: Option<String>,
 }
@@ -193,6 +196,7 @@ impl<T: Transport> Supervisor<T> {
             hello: false,
             heard: Instant::now(),
             ping: None,
+            held: false,
             broken: None,
         };
         link.send(
@@ -215,10 +219,10 @@ impl<T: Transport> Supervisor<T> {
                     Some(ReaderMessage::Broken(why)) => Some(StopReason::Lost(why)),
                     Some(ReaderMessage::Ended) | None => Some(StopReason::Ended),
                 },
-                () = tokio::time::sleep_until(deadline) => link.on_deadline(),
+                () = tokio::time::sleep_until(deadline), if !link.held => link.on_deadline(),
                 said = next_line(&mut lines), if !link.hello => {
                     match said {
-                        Some(said) => self.on_stderr_line(&said),
+                        Some(said) => self.on_stderr_line(&mut link, &said),
                         None => lines = None,
                     }
                     None
@@ -362,10 +366,11 @@ impl<T: Transport> Supervisor<T> {
     }
 
     /// A line of the start command's stderr before the HELLO: a login waiting for the user's approval, when the
-    /// transport says it is one.
-    fn on_stderr_line(&self, line: &str) {
-        if let Some(url) = self.transport.approval_url(line) {
+    /// transport says it is one. The link then waits as long as the server holds the login.
+    fn on_stderr_line(&self, link: &mut Link, said: &str) {
+        if let Some(url) = self.transport.approval_url(said) {
             tracing::info!(url, "the login waits for the user's approval");
+            link.held = true;
             self.state.send_replace(State::AwaitingApproval { url });
         }
     }
@@ -405,6 +410,7 @@ impl<T: Transport> Supervisor<T> {
 
     fn on_frame(&mut self, link: &mut Link, frame: Frame) -> Option<StopReason> {
         link.heard = Instant::now();
+        link.held = false;
         if !link.hello {
             return self.on_hello(link, &frame);
         }

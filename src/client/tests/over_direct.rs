@@ -372,6 +372,35 @@ async fn an_approval_url_in_the_banner_waits_for_the_user_then_connects() {
 }
 
 #[tokio::test]
+async fn a_login_held_for_approval_past_the_silence_deadline_still_connects() {
+    let setup = Setup::new(Settings {
+        banner: Some("To approve, visit https://login.example.com/a/4\n".into()),
+        holds_command: true,
+        ..offering(&[Method::None])
+    })
+    .await;
+    let ping_after = Duration::from_millis(200);
+    let client = Builder::<Notes>::new(setup.trusted_target().into())
+        .builds(Builds::new(Vec::new(), install::Sums::default()))
+        .timing(Timing {
+            ping_after,
+            ..quick()
+        })
+        .connect()
+        .unwrap();
+    wait_for(&client, |s| matches!(s, State::AwaitingApproval { .. })).await;
+    // Held for many times the deadline a silent link is given up after.
+    tokio::time::sleep(ping_after * 10).await;
+    assert!(matches!(
+        *client.state().borrow(),
+        State::AwaitingApproval { .. }
+    ));
+    setup.server.release();
+    connected(&client).await;
+    client.close().await;
+}
+
+#[tokio::test]
 async fn an_approval_url_on_stderr_before_the_hello_waits_for_the_user_then_connects() {
     let setup = Setup::new(Settings {
         stderr: Some("Approve this sign-in: https://login.example.com/a/2\n".into()),

@@ -658,6 +658,41 @@ async fn a_login_waiting_for_approval_shows_its_url_until_the_bridge_greets() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_login_held_for_approval_isnt_silence_however_long_it_waits() {
+    let (client, mut opened) = approving_client();
+    let mut remote = opened.recv().await.unwrap();
+    remote
+        .errors
+        .write_all(b"approve https://login.example.com/a/1\n")
+        .await
+        .unwrap();
+    state(&client, |s| matches!(s, State::AwaitingApproval { .. })).await;
+    // Far past the 60 s a silent link is given up after: no ping, no reconnect.
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert!(matches!(
+        *client.state().borrow(),
+        State::AwaitingApproval { .. }
+    ));
+    assert!(opened.try_recv().is_err());
+    remote.hello().await;
+    remote.greet().await;
+    state(&client, |s| matches!(s, State::Connected(_))).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_silent_before_its_hello_with_no_approval_is_still_given_up() {
+    let (client, mut opened) = approving_client();
+    let mut remote = opened.recv().await.unwrap();
+    remote.errors.write_all(b"a motd line\n").await.unwrap();
+    remote.hello().await;
+    assert_eq!(remote.expect().await, open(1, "ping", &Value::Null));
+    assert_eq!(
+        reconnecting_why(&client).await,
+        "the bridge stopped answering"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_line_after_the_hello_asks_for_no_approval() {
     let (client, mut opened) = approving_client();
     let mut remote = opened.recv().await.unwrap();
