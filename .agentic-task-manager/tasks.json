@@ -4070,7 +4070,7 @@
       "description": "[The design](docs/design.md) §8 says `DirectSsh` wipes the app's key and password from memory when the client that holds them is dropped (`zeroize`), and §10 lists a test for it; none exists. Found while writing the README's security table for 0.2.0, which leaves the claim out until it is tested.\n\n## Change\n- Find where the password and the private key live in `src/transport/direct.rs` and `src/transport/direct/key.rs`, and check each is held in a type that wipes itself (`Zeroizing`, or `Zeroize` on drop), including copies made on the way to `russh`.\n- A unit test per secret that it is wiped when dropped, without `unsafe` (the crate forbids it): for example by holding the secret in a type whose drop is observable, or by testing that the holder implements `ZeroizeOnDrop`. If a copy can't be wiped (one `russh` keeps), say so in §8 rather than claim it.\n- The README's security row gains the test; §8 and §10 say exactly what is wiped.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/transport/direct.rs",
@@ -4079,7 +4079,7 @@
         "README.md"
       ],
       "created_at": "2026-12-06T08:30:09Z",
-      "updated_at": "2026-12-06T08:38:48Z",
+      "updated_at": "2026-12-06T08:43:39Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "number": 56,
@@ -4091,7 +4091,44 @@
       ],
       "sprint": "Tailscale Route",
       "started_at": "2026-12-06T08:38:48Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "a4eaeb2ae8ed6d814b384fa3761c39447e14fd61",
+      "code_reviews": [
+        {
+          "id": "01a24a83-3555-774f-b450-947af8487c3a",
+          "ref": "CR-49"
+        }
+      ],
+      "review_requested_at": "2026-12-06T08:40:42Z",
+      "notes": [
+        {
+          "at": "2026-12-06T08:40:42Z",
+          "kind": "review",
+          "text": "CR-49: Tests that Direct SSH wipes keys and passwords",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T08:43:33Z",
+          "kind": "note",
+          "text": "Approved: in CR-49 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T08:43:39Z",
+          "kind": "outcome",
+          "text": "Wipe tests: password in a ZeroizeOnDrop type and dropped with the transport, as the key; every key kind’s private part wipes itself; to_openssh’s text too. §8, §10 and README say what is wiped. CR-49 approved.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T08:40:42Z",
+          "to": "2026-12-06T08:43:33Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T08:43:39Z",
+      "completed_by": "claude:3d78b292"
     }
   ]
 }
