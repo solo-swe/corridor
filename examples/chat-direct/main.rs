@@ -102,7 +102,7 @@ async fn connect(
                 State::Failed(Error::HostKeyUnknown { fingerprint }) => {
                     println!("-- the host's key is {fingerprint}");
                     println!(
-                        "   check it on the host (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on a Mac)"
+                        "   check it on the host: ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -"
                     );
                     if ask("type yes to trust it: ").await?.trim() != "yes" {
                         client.close().await;

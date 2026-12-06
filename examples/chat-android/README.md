@@ -19,13 +19,21 @@ tests, so corridor itself has no Android code.
    example's stand-in for the Android Keystore. The screen shows the command that adds the key on the host, with a
    button that copies it.
 2. **The host's key.** The first time, a dialog shows the host's fingerprint, to compare with what the host prints
-   (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on a Mac). Trusting it pins it in corridor's known-hosts file,
-   in the same storage. A key that changes later stops the app.
-3. **A password,** when the host doesn't take the key yet: a dialog asks for it, and the app connects again with it.
-   corridor keeps it in memory only.
+   (`ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -`, run on the host). Trusting it pins it in corridor's
+   known-hosts file, in the same storage. A key that changes later stops the app.
+3. **A password,** when the host doesn't take the key yet: the status line says so and a dialog asks for it, and the
+   app connects again with it. corridor keeps it in memory only.
 4. **An approval,** on a Tailscale SSH host with a check-mode rule: a button opens the login's URL in the browser.
 
 Then it chats: what you send shows as `me: …` and its ACK as `✓ (12 ms)`; the other side's messages as `them: …`.
+While it isn't connected, the status line says why, as corridor's `Reconnecting` state gives it ("the server didn't
+answer in time", "Connection refused"), and which attempt comes next.
+
+Every event the app shows is also in the phone's log, to follow a run from a computer with the phone on USB:
+
+```sh
+adb logcat -s corridorchat
+```
 
 ## Building
 

@@ -150,21 +150,24 @@ async fn run(login: Login, mut commands: mpsc::UnboundedReceiver<Command>) -> io
     let mut target = Target::direct(&login.host, &login.user, &login.folder)
         .port(login.port)
         .key(read_key(&login.folder)?);
-    let password_given = login.password.is_some();
+    let mut shown = Shown {
+        last: String::new(),
+        password_given: login.password.is_some(),
+    };
     if let Some(password) = &login.password {
         target = target.password(password.as_str());
     }
     let client = Arc::new(Client::<ChatDirect>::connect(target).map_err(io::Error::other)?);
     tokio::spawn(listen(Arc::clone(&client)));
     let mut states = client.state();
-    show(&states.borrow_and_update(), password_given);
+    shown.show(&states.borrow_and_update());
     loop {
         tokio::select! {
             changed = states.changed() => {
                 if changed.is_err() {
                     return Ok(());
                 }
-                show(&states.borrow_and_update(), password_given);
+                shown.show(&states.borrow_and_update());
             }
             command = commands.recv() => match command {
                 None => {
@@ -181,40 +184,61 @@ async fn run(login: Login, mut commands: mpsc::UnboundedReceiver<Command>) -> io
     }
 }
 
-/// Tells the app the connection's state, or the step it asks of the user.
-fn show(state: &State, password_given: bool) {
-    match state {
-        State::Failed(Error::HostKeyUnknown { fingerprint }) => tell("hostkey", fingerprint),
-        State::Failed(Error::AuthFailed { reason })
-            if !password_given && reason.contains("password") =>
-        {
-            tell("password", reason);
-        }
-        State::AwaitingApproval { url } => tell("approve", url),
-        State::Connecting => tell("state", "connecting"),
-        State::Installing {
-            from: BuildSource::DownloadedByRemote,
-            ..
-        } => tell("state", "the host is downloading the bridge"),
-        State::Installing { sent, total, .. } => {
-            let tenth = sent.saturating_mul(10) / (*total).max(1);
-            tell("state", &format!("installing the bridge: {}%", tenth * 10));
-        }
-        State::Connected(host) => tell(
-            "state",
-            &format!(
+/// What the app was told of the connection: a state line that reads the same as the last isn't told again (an
+/// install's progress changes the state far more often than its tenths).
+struct Shown {
+    /// The last state line told.
+    last: String,
+    password_given: bool,
+}
+
+impl Shown {
+    /// Tells the app the connection's state, and the step it asks of the user, if any.
+    fn show(&mut self, state: &State) {
+        let line = match state {
+            State::Failed(Error::HostKeyUnknown { fingerprint }) => {
+                self.line("the host's key isn't known yet: check its fingerprint");
+                return tell("hostkey", fingerprint);
+            }
+            State::Failed(Error::AuthFailed { reason })
+                if !self.password_given && reason.contains("password") =>
+            {
+                // It may come from a retry long after the user's tap: the status says why a dialog opens.
+                self.line("the host didn't take this app's key: it asks for a password");
+                return tell("password", reason);
+            }
+            State::AwaitingApproval { url } => {
+                self.line("the login waits for approval in the browser");
+                return tell("approve", url);
+            }
+            State::Connecting => "connecting".to_owned(),
+            State::Installing {
+                from: BuildSource::DownloadedByRemote,
+                ..
+            } => "the host is downloading the bridge".to_owned(),
+            State::Installing { sent, total, .. } => {
+                let tenth = sent.saturating_mul(10) / (*total).max(1);
+                format!("installing the bridge: {}%", tenth * 10)
+            }
+            State::Connected(host) => format!(
                 "connected to {}@{} ({} {})",
                 host.user, host.hostname, host.os, host.cpu
             ),
-        ),
-        State::Reconnecting { attempt, .. } => {
-            tell(
-                "state",
-                &format!("not connected; reconnecting (attempt {attempt})"),
-            );
+            State::Reconnecting { attempt, why, .. } => {
+                format!("not connected ({why}); reconnecting (attempt {attempt})")
+            }
+            State::Offline => "offline".to_owned(),
+            State::Failed(error) => format!("failed: {error}"),
+        };
+        self.line(&line);
+    }
+
+    /// Tells the app `line` as the state, unless it was the last one told.
+    fn line(&mut self, line: &str) {
+        if self.last != line {
+            line.clone_into(&mut self.last);
+            tell("state", line);
         }
-        State::Offline => tell("state", "offline"),
-        State::Failed(error) => tell("state", &format!("failed: {error}")),
     }
 }
 

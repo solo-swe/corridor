@@ -3646,7 +3646,7 @@
       "description": "Found on a phone (COR-47): `Reconnecting { attempt, at }` doesn't say why, so an app can show only \"reconnecting (attempt n)\" when the cause (\"the server didn't answer in time\") would point at the problem. Decided by Hakan: in 0.2.0, though it changes the public API.\n\n## Change\n`State::Reconnecting` gains the cause of the last loss or failed attempt (an `Error`, e.g. `LinkLost` or one carrying the transport's message). Design §7 and the README's examples follow; the CHANGELOG for 0.2.0 names the change.\n\n## Tests\nThe states' tests check the cause: a lost link, a connect that times out, a transport that refuses.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/client/state.rs",
@@ -3655,7 +3655,7 @@
         "README.md"
       ],
       "created_at": "2026-12-06T07:05:36Z",
-      "updated_at": "2026-12-06T07:11:07Z",
+      "updated_at": "2026-12-06T07:15:54Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3667,7 +3667,44 @@
       "sprint": "Mobile Transport",
       "number": 52,
       "started_at": "2026-12-06T07:11:07Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "9207a0d5057f03545351d54d60e6f2bee0465405",
+      "code_reviews": [
+        {
+          "id": "01a24a34-f0f7-7483-89df-78edea03615a",
+          "ref": "CR-42"
+        }
+      ],
+      "review_requested_at": "2026-12-06T07:15:13Z",
+      "notes": [
+        {
+          "at": "2026-12-06T07:15:13Z",
+          "kind": "review",
+          "text": "CR-42: State::Reconnecting says why (why: String)",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T07:15:49Z",
+          "kind": "note",
+          "text": "Approved: in CR-42 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T07:15:54Z",
+          "kind": "outcome",
+          "text": "State::Reconnecting carries why (words to show): the transport’s error, else the start command’s last stderr line, else what corridor found. Approved in CR-42.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T07:15:13Z",
+          "to": "2026-12-06T07:15:49Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T07:15:54Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a24a2c-22f7-7612-8d18-a3926c022b94",
@@ -3680,7 +3717,7 @@
       "description": "Found on a phone (COR-47), in `examples/chat-android` (and the desktop `chat-direct` where the same applies):\n\n- The host-key hint names `/etc/ssh/ssh_host_ed25519_key.pub`, which recent macOS doesn't have: say `ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -` (run on the host) instead, in the app and the READMEs.\n- Each state line is shown once, not again when it reads the same.\n- The status shows `Reconnecting`'s cause (with new-3).\n- A password asked for by a background retry is still a surprise: the status line says the host wants a password before the dialog opens.\n- The app logs its events to logcat (`corridorchat`), for following a run from a computer; the README says how.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a24a2c-22f7-7612-8d18-a39189ccc560"
       ],
@@ -3691,7 +3728,7 @@
         "examples/chat/README.md"
       ],
       "created_at": "2026-12-06T07:05:36Z",
-      "updated_at": "2026-12-06T07:05:36Z",
+      "updated_at": "2026-12-06T07:15:55Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3701,7 +3738,9 @@
         }
       ],
       "sprint": "Mobile Transport",
-      "number": 53
+      "number": 53,
+      "started_at": "2026-12-06T07:15:55Z",
+      "started_by": "claude:3d78b292"
     }
   ]
 }

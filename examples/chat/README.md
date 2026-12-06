@@ -96,7 +96,8 @@ cargo run --example chat-direct --features direct-ssh -- localhost "$USER"
    it there once (in another terminal, for this Mac) and later runs log in with the key alone.
 2. **The host's key.** corridor keeps its own known-hosts file, in the same folder, apart from `~/.ssh/known_hosts`.
    The first time, the client shows the host's fingerprint; compare it with what the host prints
-   (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on a Mac) and type `yes`. A key that changes later stops the
+   (`ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -`, run on the host: it asks the host's own `sshd`, wherever
+   the system keeps its keys) and type `yes`. A key that changes later stops the
    client.
 3. **A password,** when the host doesn't take the key yet: the user's own login password on a Mac. It is read with
    the terminal's echo off and kept in memory only.

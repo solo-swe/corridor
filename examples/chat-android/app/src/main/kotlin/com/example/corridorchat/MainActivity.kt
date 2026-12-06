@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.util.Log
 import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
@@ -162,6 +163,8 @@ class MainActivity : Activity() {
     }
 
     private fun handle(event: String) {
+        // For following a session from a computer: adb logcat -s corridorchat
+        Log.i("corridorchat", event)
         val kind = event.substringBefore('\t')
         val text = event.substringAfter('\t')
         when (kind) {
@@ -191,8 +194,8 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Trust this host?")
             .setMessage(
-                "Its key is\n$fingerprint\n\nCheck it on the host first " +
-                    "(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on a Mac).",
+                "Its key is\n$fingerprint\n\nCheck it on the host first: " +
+                    "ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -",
             )
             .setPositiveButton("Trust") { _, _ -> Native.trust(fingerprint) }
             .setNegativeButton("Cancel") { _, _ ->
