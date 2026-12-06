@@ -589,7 +589,7 @@
       "description": "**Design first, reviewed with Hakan before any code.** The implementation tasks are added once the design is approved, in this sprint; this task stays design-only.\n\n[The design](docs/design.md) §4.4 sketches the Tailscale route over the system's `ssh`, written before the 0.2.0 phone check. That check (the notes below, and §4.5's \"What a phone does to a connection\") showed Tailscale SSH serving with no `sshd`, the check-mode URL in the SSH auth banner, and Direct SSH reaching a tailnet machine at its plain address. The design brings §4.4 up to date with what was seen.\n\n## The design covers\n- **Finding the CLI:** on `PATH`, or the macOS app's bundle; the open-source `tailscaled` too. `TailscaleUnavailable` without one.\n- **The machine list:** `tailscale status --json` (online, Tailscale SSH or not); machine names checked against a host-name pattern and passed as one argument, never through a shell.\n- **Host keys:** the tailnet's host keys in a per-connection known-hosts file, or pinning on first use as for `OpenSsh`; which, and why.\n- **Reaching the machine:** `ProxyCommand` through `tailscale nc` (userspace networking), or the system's tailnet route when there is one.\n- **Check mode:** the approval URL from the auth banner on stderr, `https:` only, as `AwaitingApproval { url }`; how long a held login may wait, and that it doesn't count as silence before the HELLO (60 s, `Link::deadline`).\n- **Direct SSH over Tailscale:** what a phone with the Tailscale app needs (a plain target at the MagicDNS name or `100.x` address works today), and whether `Target::tailscale` means anything without a CLI.\n- **`Target::host` (COR-14):** how the route is chosen, so its task can follow from this design.\n- **The security rules (§8)** each still hold, or change with Hakan's agreement; the tests for each.\n- **Tests:** a fake `tailscale` CLI with recorded outputs (online and offline machines, with and without Tailscale SSH, userspace networking, no CLI), the banner from recorded stderr, and the by-hand check on a real tailnet before 0.3.0.\n\nThe result: `docs/design.md` §4.4 (and the sections it touches) and, if a choice is big enough, an ADR.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9d7df338bf"
       ],
@@ -598,7 +598,7 @@
         "docs/adr/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-06T08:35:29Z",
+      "updated_at": "2026-12-06T08:38:45Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -633,13 +633,28 @@
           "kind": "note",
           "text": "From the 0.2.0 phone check (design §4.5): Tailscale SSH sends the check-mode URL in the SSH auth banner, while the login is held; ssh prints banners to stderr at its default LogLevel, which corridor keeps. Approve once, reconnect without a prompt: seen. The hold time is unmeasured: keep a held login from counting as pre-HELLO silence (60 s). Tailscale SSH serves with no sshd (seen with Remote Login off), using the host keys in /etc/ssh.",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T08:38:45Z",
+          "kind": "review",
+          "text": "CR-48: Design: the Tailscale route (§4.4)",
+          "by": "claude:3d78b292"
         }
       ],
       "labels": [
         "design"
       ],
       "started_at": "2026-12-06T08:35:29Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "77c9e18f05905e1eb56703a0773da78ec0caad0b",
+      "code_reviews": [
+        {
+          "id": "01a24a81-6bf6-73ff-84e3-5cf6cf879e7b",
+          "ref": "CR-48"
+        }
+      ],
+      "review_requested_at": "2026-12-06T08:38:45Z",
+      "review_state": "waiting"
     },
     {
       "id": "01a23587-2d96-73e1-9956-ae9f8282d4bc",
@@ -4055,7 +4070,7 @@
       "description": "[The design](docs/design.md) §8 says `DirectSsh` wipes the app's key and password from memory when the client that holds them is dropped (`zeroize`), and §10 lists a test for it; none exists. Found while writing the README's security table for 0.2.0, which leaves the claim out until it is tested.\n\n## Change\n- Find where the password and the private key live in `src/transport/direct.rs` and `src/transport/direct/key.rs`, and check each is held in a type that wipes itself (`Zeroizing`, or `Zeroize` on drop), including copies made on the way to `russh`.\n- A unit test per secret that it is wiped when dropped, without `unsafe` (the crate forbids it): for example by holding the secret in a type whose drop is observable, or by testing that the holder implements `ZeroizeOnDrop`. If a copy can't be wiped (one `russh` keeps), say so in §8 rather than claim it.\n- The README's security row gains the test; §8 and §10 say exactly what is wiped.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [],
       "files": [
         "src/transport/direct.rs",
@@ -4064,7 +4079,7 @@
         "README.md"
       ],
       "created_at": "2026-12-06T08:30:09Z",
-      "updated_at": "2026-12-06T08:34:53Z",
+      "updated_at": "2026-12-06T08:38:48Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "number": 56,
@@ -4074,7 +4089,9 @@
           "from": "2026-12-06T08:34:53Z"
         }
       ],
-      "sprint": "Tailscale Route"
+      "sprint": "Tailscale Route",
+      "started_at": "2026-12-06T08:38:48Z",
+      "started_by": "claude:3d78b292"
     }
   ]
 }

@@ -143,6 +143,29 @@ fn a_host_or_user_that_could_be_an_option_is_refused() {
     assert!(DirectSsh::new(target, DirectTiming::default()).is_ok());
 }
 
+/// Holds for a type that wipes itself when dropped, so only such a value compiles here.
+fn wipes_on_drop<T: zeroize::ZeroizeOnDrop>(_value: &T) -> bool {
+    true
+}
+
+#[test]
+fn the_key_and_the_password_are_wiped_once_the_transport_is_dropped() {
+    let target = crate::Target::direct("studio.local", "ana", "/data")
+        .key(SshKey::generate().unwrap())
+        .password("hunter2");
+    let transport = DirectSsh::new(target, DirectTiming::default()).unwrap();
+    let login = &transport.session.login;
+    let password = login.password.as_ref().unwrap();
+    // The password is held in a type that wipes itself; the key's private part wipes itself too (`SshKey`'s tests).
+    assert!(wipes_on_drop(&**password));
+    let password = Arc::downgrade(password);
+    let key = Arc::downgrade(login.key.as_ref().unwrap());
+    drop(transport);
+    // Nothing else holds them, so dropping the transport dropped them, and with them their bytes were wiped.
+    assert!(password.upgrade().is_none());
+    assert!(key.upgrade().is_none());
+}
+
 #[test]
 fn a_targets_debug_shows_no_password() {
     let target = crate::Target::direct("studio.local", "ana", "/data").password("hunter2");

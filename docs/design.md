@@ -1053,7 +1053,7 @@ further. Its answers are data.
 
 | Rule | How |
 |---|---|
-| No credentials stored | keys and passphrases stay with `ssh` and the agent (§4.1). With `DirectSsh`, the key and the password are the app's, kept in its platform's secure storage: corridor holds them in memory only while a client that uses them lives, wiped when dropped (`zeroize`), and never writes or logs them; it generates keys as Ed25519, and reads Ed25519 and ECDSA keys, with their passphrase (§4.5) |
+| No credentials stored | keys and passphrases stay with `ssh` and the agent (§4.1). With `DirectSsh`, the key and the password are the app's, kept in its platform's secure storage: corridor holds them in memory only while a client that uses them lives, wiped when dropped (`zeroize`), and never writes or logs them. What is wiped: the password, in a `Zeroizing` string, and the copy `russh` makes for each login, which its own `Drop` wipes; the key's private part, whose `ssh-key` types (Ed25519, ECDSA) wipe themselves, as does the copy each login hands `russh`; and `to_openssh`'s text. What isn't corridor's to wipe: a passphrase, and the strings the app passes in, which the app owns. It generates keys as Ed25519, and reads Ed25519 and ECDSA keys, with their passphrase (§4.5) |
 | Host keys pinned on first use; a changed key is a hard stop | §4.2 (the `OpenSsh` route); `DirectSsh` the same, in corridor's file in the folder the app gives, with the host key read in the key exchange before any credential is offered, and a fingerprint the app pins in advance accepted only when it matches (§4.5) |
 | Direct SSH asks for nothing but its exec channels | no pty, no agent, X11 or port forwarding; `none`, the app's key and the app's password as the only login methods, each only when the server offers it, never keyboard-interactive; the approval URL handed over only when it is `https:`; keep-alives ending a dead session; Ed25519 and ECDSA host keys, no RSA (ADR 0003) (§4.5) |
 | Over Tailscale, the tailnet is the trust anchor | the host keys and the login come from the user's own `tailscaled`, which the tailnet's control server authenticates; corridor writes those keys only to a per-connection known-hosts file (mode 0600, deleted with the client), never into the user's files, and reads none of the user's SSH configuration for the route (`-F none`) (§4.4) |
@@ -1167,7 +1167,9 @@ and the `release` environment can hold it for the maintainer's approval.
   forwarding or agent asked for; a name's addresses raced (one that never answers costing 250 ms, a refusal moving on
   at once, the first to connect winning, the last failure given when none does). `SshKey`: a generated key read back, its `authorized_keys` line and command, ECDSA keys
   read, an encrypted key read with its passphrase and refused with a wrong one or none, an RSA or malformed key
-  refused, and the memory of keys and passwords wiped on drop. The address check, as `Target::ssh`'s.
+  refused, and what wipes keys and passwords: the password held in a type that wipes itself and dropped with the
+  transport, as the key is, and every kind of key held having a private part that wipes itself when dropped (memory
+  isn't read after it is freed, which would take `unsafe`). The address check, as `Target::ssh`'s.
 - **Mobile builds:** CI checks that `corridor` with `direct-ssh` builds for `aarch64-linux-android` (the NDK's
   `clang`) and `aarch64-apple-ios` (on macOS). Running on a phone is checked by hand before the release, with a
   small Android app against a Mac (§12): done for 0.2.0 over the LAN (by name and by address, password and key,

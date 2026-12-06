@@ -1,3 +1,4 @@
+use russh::keys::ssh_key::private::{EcdsaKeypair, KeypairData};
 use russh::keys::ssh_key::rand_core::UnwrapErr;
 use russh::keys::ssh_key::{Algorithm, EcdsaCurve, LineEnding, PrivateKey};
 
@@ -242,6 +243,52 @@ fn keys_of_other_algorithms_are_refused_by_name() {
             }
         );
     }
+}
+
+/// Whether dropping `value` runs code. A type that is nothing but bytes in place (an array) runs none unless it has a
+/// `Drop` of its own: `ssh-key`'s private key types are such arrays, and theirs wipes them (`zeroize`).
+fn runs_code_on_drop<T>(_value: &T) -> bool {
+    std::mem::needs_drop::<T>()
+}
+
+#[test]
+fn every_kind_of_key_held_wipes_its_private_part_when_dropped() {
+    // The control: the same bytes with no `Drop` of their own run nothing.
+    assert!(!std::mem::needs_drop::<[u8; 32]>());
+    let ecdsa = |curve| SshKey::from_openssh(&openssh(&random(Algorithm::Ecdsa { curve })), None);
+    let keys = [
+        SshKey::generate().unwrap(),
+        ecdsa(EcdsaCurve::NistP256).unwrap(),
+        ecdsa(EcdsaCurve::NistP384).unwrap(),
+        ecdsa(EcdsaCurve::NistP521).unwrap(),
+    ];
+    for key in &keys {
+        let wiped = match key.private_key().key_data() {
+            KeypairData::Ed25519(pair) => runs_code_on_drop(&pair.private),
+            KeypairData::Ecdsa(EcdsaKeypair::NistP256 { private, .. }) => {
+                runs_code_on_drop(private)
+            }
+            KeypairData::Ecdsa(EcdsaKeypair::NistP384 { private, .. }) => {
+                runs_code_on_drop(private)
+            }
+            KeypairData::Ecdsa(EcdsaKeypair::NistP521 { private, .. }) => {
+                runs_code_on_drop(private)
+            }
+            other => panic!("an SshKey holds Ed25519 and ECDSA keys only, not {other:?}"),
+        };
+        assert!(wiped, "{key:?}");
+    }
+}
+
+#[test]
+fn the_private_key_given_to_the_app_wipes_itself_when_dropped() {
+    let text = SshKey::generate().unwrap().to_openssh();
+    assert!(wipes_on_drop(&text));
+}
+
+/// Holds for a type that wipes itself when dropped, so only such a value compiles here.
+fn wipes_on_drop<T: zeroize::ZeroizeOnDrop>(_value: &T) -> bool {
+    true
 }
 
 #[test]
