@@ -100,13 +100,6 @@ pub enum Versions {
 
 /// One side's versions: its own, and the oldest of the other side's it works with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the HELLO checks apply the rule next (COR-36, COR-37)"
-    )
-)]
 pub(crate) struct Range {
     pub(crate) version: u32,
     pub(crate) compatible: u32,
@@ -116,13 +109,6 @@ pub(crate) struct Range {
 /// version is at least the oldest the other works with. Otherwise the side that is too old is the one to update; both
 /// can't be, since that would need `remote.version < client.compatible ≤ client.version < remote.compatible ≤
 /// remote.version`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the HELLO checks apply the rule next (COR-36, COR-37)"
-    )
-)]
 pub(crate) fn agree(client: Range, remote: Range) -> Result<(), Fix> {
     if remote.version < client.compatible {
         Err(Fix::UpdateRemote)

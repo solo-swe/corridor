@@ -2743,7 +2743,7 @@
       "description": "The client's errors for [§3.1's three cases](docs/design.md#:~:text=Three%20ways%20to%20reach%20the%20wrong%20thing) and [§3.2](docs/design.md#32-the-client).\n\n## Change\n- `Error::VersionMismatch { versions, fix }`, `WrongApp { endpoint, expected, found }`, `NotCorridor { endpoint, reason }`, and `ProtocolViolation { reason }`, which replaces `ProtocolMismatch` everywhere (a protocol outside its patterns, a value that doesn't fit its types, a bridge exit 70).\n- `endpoint` is the protocol's `Endpoint`, which gains a `Display` (\"the Unix socket ~/…\", \"the loopback TCP port …\", \"the command …\", \"the library …\").\n- Each message says the fix in plain words (\"the remote side is version 2, and this app needs at least 3: update the app on the remote\"; \"… is the app notes, not chat: check the endpoint\").\n- Rustdoc and the README updated; the examples and tests that match `ProtocolMismatch` move to the new names.\n\n## Tests\nEach error's message and `is_retryable` (all four final); `Endpoint`'s display for each kind.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a23d97-9b26-74ec-9500-99dd975d525c"
       ],
@@ -2756,7 +2756,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-06T22:22:35Z",
+      "updated_at": "2026-12-06T22:26:46Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2768,7 +2768,24 @@
       "sprint": "Protocol Error Handling",
       "number": 35,
       "started_at": "2026-12-06T22:22:35Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "563bbef803d58a942af0fd4c1040cc4606cb9d19",
+      "code_reviews": [
+        {
+          "id": "01a24d77-7d03-76fb-b506-fe3ffbff15c2",
+          "ref": "CR-53"
+        }
+      ],
+      "review_requested_at": "2026-12-06T22:26:46Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-06T22:26:46Z",
+          "kind": "review",
+          "text": "CR-53: The error set: VersionMismatch, WrongApp, NotCorridor, ProtocolViolation",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a23d97-9b26-74ec-9500-99dfcdecd56b",
@@ -2814,7 +2831,7 @@
       "description": "The endpoint's side of [§3.3](docs/design.md#33-the-remote-side) and [§5](docs/design.md#:~:text=Streams%2C%20at%20the%20endpoint).\n\n## Change\n- `remote::serve` sends its HELLO first (with `compatible`), applies the range rule to the client's, and closes a client of another wire, another `NAME` or outside the range, logging which side is too old.\n- `Ctx::client_version()`: the client's `VERSION`, within the range.\n- `export!`'s `corridor_app` names `compatible`; the bridge passes it on for the client to check.\n- A command endpoint keeps answering with the client's own app (its version is the command's to check).\n\n## Tests\n`serve` with a client in range on each side, each side too old (the client still gets the endpoint's HELLO), another wire and another `NAME`; `client_version` in a handler; an exported library naming `compatible`.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23d97-9b26-74ec-9500-99dd975d525c"
       ],
@@ -2825,7 +2842,7 @@
         "src/remote.rs"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-03T20:27:55Z",
+      "updated_at": "2026-12-06T22:26:46Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2835,7 +2852,9 @@
         }
       ],
       "sprint": "Protocol Error Handling",
-      "number": 37
+      "number": 37,
+      "started_at": "2026-12-06T22:26:46Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23d97-9b26-74ec-9500-99e1dc061b2c",

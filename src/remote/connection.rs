@@ -14,6 +14,7 @@ use tokio::task::{JoinError, JoinHandle};
 
 use super::Handle;
 use super::sinks::{ByteSink, Ctx, EventSink, Out};
+use crate::protocol::{Range, agree};
 use crate::wire::frame::{Frame, Kind};
 use crate::wire::io::{FrameReader, FrameWriter, ReadError};
 use crate::wire::messages::{
@@ -21,7 +22,7 @@ use crate::wire::messages::{
 };
 use crate::wire::outbox::{Class, Outbox};
 use crate::wire::streams::{Acceptor, StreamId};
-use crate::{Protocol, RemoteError};
+use crate::{Fix, Protocol, RemoteError};
 
 /// Frames waiting for the writer, beyond which senders wait.
 const OUT_CAPACITY: usize = 64;
@@ -41,19 +42,24 @@ pub(crate) enum Failure {
     NoHello(Kind),
     #[error("the client's HELLO didn't decode: {0}")]
     BadHello(serde_json::Error),
-    #[error(
-        "the client speaks wire {wire} with {name} {version}; this endpoint speaks wire {WIRE_VERSION} with {ours}"
-    )]
-    Mismatch {
-        wire: u32,
-        name: String,
-        version: u32,
-        ours: String,
-    },
+    #[error("the client speaks corridor's wire {wire}; this endpoint speaks wire {WIRE_VERSION}")]
+    OtherWire { wire: u32 },
+    #[error("the client is the app {name}, not {ours}")]
+    OtherApp { name: String, ours: String },
+    #[error("the client is version {client} and this endpoint version {ours}, outside each other's range: {}", too_old(*.fix))]
+    OutOfRange { client: u32, ours: u32, fix: Fix },
     #[error("the client sent a second HELLO")]
     SecondHello,
     #[error("the writer stopped: {0}")]
     Writer(JoinError),
+}
+
+/// Which side a client outside the range should update, as the endpoint logs it.
+fn too_old(fix: Fix) -> &'static str {
+    match fix {
+        Fix::UpdateClient => "the client is too old, so the user updates the app on their side",
+        Fix::UpdateRemote => "this endpoint is too old, so the user updates it",
+    }
 }
 
 /// Serves one connection on `input` and `output`: returns when `input` ends.
@@ -88,16 +94,18 @@ where
     writer.flush().await?;
 
     let mut reader = FrameReader::new(input);
-    if !read_hello(&mut reader, &app).await? {
+    let Some(client_version) = read_hello(&mut reader, &app).await? else {
         return Ok(());
-    }
-    serve_streams::<P, H, R, W>(handler, reader, writer).await
+    };
+    serve_streams::<P, H, R, W>(handler, Some(client_version), reader, writer).await
 }
 
 /// Serves the streams of a connection whose HELLOs are done, `reader` holding whatever came behind the client's: each
-/// stream the client opens, in a task of its own, until the input ends. The bridge serves a command endpoint so.
+/// stream the client opens, in a task of its own, until the input ends. The bridge serves a command endpoint so, with
+/// no `client_version` (the command checks the version itself).
 pub(crate) async fn serve_streams<P, H, R, W>(
     handler: Arc<H>,
+    client_version: Option<u32>,
     reader: FrameReader<R>,
     writer: FrameWriter<W>,
 ) -> Result<(), Failure>
@@ -109,7 +117,7 @@ where
 {
     let (out, frames) = mpsc::channel(OUT_CAPACITY);
     let writing = tokio::spawn(write_frames(writer, frames));
-    let reading = read_frames::<P, H, R>(handler, reader, out).await;
+    let reading = read_frames::<P, H, R>(handler, client_version, reader, out).await;
     let written = writing.await.map_err(Failure::Writer)?;
     reading?;
     Ok(written?)
@@ -141,38 +149,54 @@ async fn write_frames<W: AsyncWrite + Unpin>(
     writer.close().await
 }
 
-/// Reads the client's HELLO and checks it names this wire and `app`; false when the input ended first.
+/// Reads the client's HELLO and checks it names this wire and `app`, at a version within the range the two work with
+/// (the design's §3.1): the client's version, or `None` when the input ended first.
 async fn read_hello<R: AsyncRead + Unpin>(
     reader: &mut FrameReader<R>,
     app: &App,
-) -> Result<bool, Failure> {
+) -> Result<Option<u32>, Failure> {
     let Some(first) = reader.read().await? else {
-        return Ok(false);
+        return Ok(None);
     };
     if first.kind() != Kind::Hello {
         return Err(Failure::NoHello(first.kind()));
     }
     let hello: Hello = from_payload(first.payload()).map_err(Failure::BadHello)?;
-    if hello.corridor != WIRE_VERSION
-        || (&hello.app.name, hello.app.version) != (&app.name, app.version)
-    {
-        return Err(Failure::Mismatch {
+    if hello.corridor != WIRE_VERSION {
+        return Err(Failure::OtherWire {
             wire: hello.corridor,
-            name: hello.app.name.to_string(),
-            version: hello.app.version,
-            ours: format!("{} {}", app.name, app.version),
         });
     }
-    Ok(true)
+    if hello.app.name != app.name {
+        return Err(Failure::OtherApp {
+            name: hello.app.name.to_string(),
+            ours: app.name.to_string(),
+        });
+    }
+    let client = Range {
+        version: hello.app.version,
+        compatible: hello.app.compatible,
+    };
+    let ours = Range {
+        version: app.version,
+        compatible: app.compatible,
+    };
+    agree(client, ours).map_err(|fix| Failure::OutOfRange {
+        client: hello.app.version,
+        ours: app.version,
+        fix,
+    })?;
+    Ok(Some(hello.app.version))
 }
 
 async fn read_frames<P: Protocol, H: Handle<P>, R: AsyncRead + Unpin>(
     handler: Arc<H>,
+    client_version: Option<u32>,
     mut reader: FrameReader<R>,
     out: Out,
 ) -> Result<(), Failure> {
     tracing::debug!("connection open");
-    let mut streams = Streams::<P, H>::new(handler, out);
+    let mut streams = Streams::<P, H>::new(handler, client_version, out);
     let result = loop {
         match reader.read().await {
             Ok(Some(frame)) => {
@@ -198,6 +222,7 @@ struct HandlerTask {
 
 struct Streams<P, H> {
     handler: Arc<H>,
+    client_version: Option<u32>,
     out: Out,
     acceptor: Acceptor,
     running: HashMap<StreamId, HandlerTask>,
@@ -207,10 +232,11 @@ struct Streams<P, H> {
 }
 
 impl<P: Protocol, H: Handle<P>> Streams<P, H> {
-    fn new(handler: Arc<H>, out: Out) -> Self {
+    fn new(handler: Arc<H>, client_version: Option<u32>, out: Out) -> Self {
         let (done, finished) = mpsc::unbounded_channel();
         Self {
             handler,
+            client_version,
             out,
             acceptor: Acceptor::new(),
             running: HashMap::new(),
@@ -294,7 +320,7 @@ impl<P: Protocol, H: Handle<P>> Streams<P, H> {
         };
         tracing::debug!(stream = %id, kind = ?open.kind, "stream open");
         let (cancel, canceled) = watch::channel(false);
-        let ctx = Ctx::new(canceled);
+        let ctx = Ctx::new(canceled, self.client_version);
         let (handler, out, done) = (self.handler.clone(), self.out.clone(), self.done.clone());
         let (task, grants) = match open.kind {
             StreamKind::Call => (

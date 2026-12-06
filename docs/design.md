@@ -288,7 +288,8 @@ Unlike a Unix socket, a loopback port is open to every local user, so an app tha
 - **One handler, every connection and stream:** the handler is shared by every connection (one per client), and
   each stream runs in a task of its own, so a slow call doesn't hold up another. A
   stream the client cancels (`RESET`, or `END` on a subscription) drops the handler's future; `Ctx` says so too, for
-  work the handler started elsewhere. `Ctx::client_version()` is the client's `VERSION`, within the range (§3.1).
+  work the handler started elsewhere. `Ctx::client_version()` is the client's `VERSION`, within the range (§3.1);
+  `None` in a library endpoint, whose C ABI doesn't carry the client's HELLO (the client applies the range there).
 - **A client outside the range** gets the endpoint's HELLO, which `serve` sends first, so it reports
   `VersionMismatch` itself; `serve` then closes that connection and logs which side is too old.
 - **`subscribe` and `bytes` are optional:** a handler that offers only calls answers the others with `unsupported`.

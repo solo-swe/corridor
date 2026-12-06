@@ -34,11 +34,24 @@ pub enum SendError {
 #[derive(Debug, Clone)]
 pub struct Ctx {
     canceled: watch::Receiver<bool>,
+    client_version: Option<u32>,
 }
 
 impl Ctx {
-    pub(crate) fn new(canceled: watch::Receiver<bool>) -> Self {
-        Self { canceled }
+    pub(crate) fn new(canceled: watch::Receiver<bool>, client_version: Option<u32>) -> Self {
+        Self {
+            canceled,
+            client_version,
+        }
+    }
+
+    /// The client's [`VERSION`](crate::Protocol::VERSION), within the range the two sides work with (the design's
+    /// §3.1), for a handler that adapts what it sends to an older client. `None` in a library endpoint
+    /// ([`export!`](crate::remote::export)), whose C ABI doesn't carry the client's HELLO: there the client applies
+    /// the range itself.
+    #[must_use]
+    pub fn client_version(&self) -> Option<u32> {
+        self.client_version
     }
 
     /// Whether the client has canceled the stream, or the connection has ended. The handler's own future is dropped
@@ -154,14 +167,14 @@ mod tests {
     #[tokio::test]
     async fn a_ctx_is_canceled_when_told_or_when_its_stream_is_gone() {
         let (tx, rx) = watch::channel(false);
-        let ctx = Ctx::new(rx);
+        let ctx = Ctx::new(rx, Some(3));
         assert!(!ctx.is_canceled());
         tx.send(true).unwrap();
         assert!(ctx.is_canceled());
         ctx.canceled().await;
 
         let (tx, rx) = watch::channel(false);
-        let ctx = Ctx::new(rx);
+        let ctx = Ctx::new(rx, None);
         drop(tx);
         assert!(ctx.is_canceled());
         ctx.canceled().await;

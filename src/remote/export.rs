@@ -95,7 +95,8 @@ impl<P: Protocol, H: Handle<P>> Serve for ExportedHandler<P, H> {
             self.handler.clone(),
             kind,
             request.to_vec(),
-            Ctx::new(canceled),
+            // The C ABI doesn't carry the client's HELLO; the client applies the range itself.
+            Ctx::new(canceled, None),
             out,
             granted,
         ));

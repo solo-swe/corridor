@@ -266,7 +266,7 @@ impl Library for OneItemLibrary {
 #[tokio::test]
 async fn what_a_library_gives_wrongly_ends_the_stream_with_an_error() {
     let endpoint = Endpoint(Arc::new(OneItemLibrary(Item::Reply(b"not json".to_vec()))));
-    let ctx = Ctx::new(tokio::sync::watch::channel(false).1);
+    let ctx = Ctx::new(tokio::sync::watch::channel(false).1, None);
     let code = |error: RemoteError| error.code().to_owned();
     assert_eq!(
         endpoint

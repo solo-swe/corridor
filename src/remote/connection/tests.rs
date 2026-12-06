@@ -32,11 +32,16 @@ struct Client {
 
 impl Client {
     fn start<H: Handle<Notes>>(handler: H) -> Self {
+        Self::start_as(handler, app("notes", 3))
+    }
+
+    /// Starts an endpoint that names `app`.
+    fn start_as<H: Handle<Notes>>(handler: H, app: App) -> Self {
         let (client_out, host_in) = duplex(1 << 20);
         let (host_out, client_in) = duplex(1 << 20);
         let served = tokio::spawn(serve::<Notes, H, _, _>(
             Arc::new(handler),
-            app("notes", 3),
+            app,
             host_in,
             host_out,
         ));
@@ -453,18 +458,115 @@ async fn fails_with(hello: Option<&Value>, then: Option<Frame>) -> Failure {
 }
 
 #[tokio::test]
-async fn a_client_of_another_wire_protocol_or_version_is_refused() {
-    for hello in [
-        json!({"corridor": 1, "app": {"name": "notes", "version": 3}}),
-        json!({"corridor": 3, "app": {"name": "todo", "version": 3}}),
-        json!({"corridor": 3, "app": {"name": "notes", "version": 4}}),
-    ] {
-        let failure = fails_with(Some(&hello), None).await;
-        assert!(
-            matches!(failure, Failure::Mismatch { .. }),
-            "{hello}: {failure}"
-        );
+async fn a_client_of_another_wire_or_app_is_refused() {
+    let failure = fails_with(
+        Some(&json!({"corridor": 1, "app": {"name": "notes", "version": 3}})),
+        None,
+    )
+    .await;
+    assert!(
+        matches!(failure, Failure::OtherWire { wire: 1 }),
+        "{failure}"
+    );
+    let failure = fails_with(
+        Some(&json!({"corridor": 3, "app": {"name": "todo", "version": 3}})),
+        None,
+    )
+    .await;
+    assert_eq!(failure.to_string(), "the client is the app todo, not notes");
+}
+
+/// Answers every call with the client's version, as its `Ctx` says it.
+struct ClientVersion;
+
+impl Handle<Notes> for ClientVersion {
+    fn call(
+        &self,
+        _call: crate::remote::testing::Call,
+        ctx: &Ctx,
+    ) -> impl Future<Output = Result<String, RemoteError>> + Send {
+        std::future::ready(Ok(format!("{:?}", ctx.client_version())))
     }
+}
+
+fn ranged(version: u32, compatible: u32) -> App {
+    App {
+        compatible,
+        ..app("notes", version)
+    }
+}
+
+/// Serves `endpoint`, greets with `client`'s app (version and compatible), and gives what came of it: the handler's
+/// answer to a call, or the failure.
+async fn serve_client(endpoint: App, client: (u32, u32)) -> (Hello, Result<String, Failure>) {
+    let mut connection = Client::start_as(ClientVersion, endpoint);
+    let greeting = connection.greeting().await;
+    connection.queue(
+        Kind::Hello,
+        0,
+        &json!({"corridor": 3, "app": {"name": "notes", "version": client.0, "compatible": client.1}}),
+    );
+    connection.open(1, "call", &json!({"Echo": "which"}));
+    connection.flush().await;
+    let answer = match connection.reader.read().await {
+        Ok(Some(frame)) if frame.kind() == Kind::Msg => {
+            Ok(serde_json::from_slice::<String>(frame.payload()).unwrap())
+        }
+        _ => Err(connection.close().await.unwrap_err()),
+    };
+    (greeting, answer)
+}
+
+#[tokio::test]
+async fn a_client_within_the_range_on_either_side_is_served_and_its_version_known() {
+    // An older client the endpoint still works with, and a newer one that still works with this endpoint.
+    for (endpoint, client) in [
+        (ranged(3, 2), (2, 2)),
+        (ranged(3, 3), (4, 3)),
+        (ranged(3, 3), (3, 3)),
+    ] {
+        let (greeting, answer) = serve_client(endpoint.clone(), client).await;
+        assert_eq!(greeting.app, endpoint);
+        assert_eq!(answer.unwrap(), format!("Some({})", client.0), "{client:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_client_outside_the_range_gets_the_hello_and_is_closed_naming_the_side_too_old() {
+    for (endpoint, client, fix, words) in [
+        (
+            ranged(3, 3),
+            (2, 2),
+            Fix::UpdateClient,
+            "the client is too old",
+        ),
+        (
+            ranged(3, 3),
+            (5, 4),
+            Fix::UpdateRemote,
+            "this endpoint is too old",
+        ),
+    ] {
+        let (greeting, answer) = serve_client(endpoint.clone(), client).await;
+        assert_eq!(
+            greeting.app, endpoint,
+            "the client gets the HELLO to report it"
+        );
+        let failure = answer.unwrap_err();
+        assert!(
+            matches!(failure, Failure::OutOfRange { fix: found, .. } if found == fix),
+            "{failure}"
+        );
+        assert!(failure.to_string().contains(words), "{failure}");
+    }
+}
+
+#[tokio::test]
+async fn a_client_hello_without_compatible_is_taken_as_its_exact_version() {
+    let mut connection = Client::connect(ClientVersion).await;
+    connection.open(1, "call", &json!({"Echo": "which"}));
+    connection.flush().await;
+    assert_eq!(connection.expect().await, msg(1, "\"Some(3)\""));
 }
 
 #[tokio::test]

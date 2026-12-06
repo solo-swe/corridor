@@ -202,7 +202,7 @@ where
         },
     )
     .await?;
-    connection::serve_streams::<JsonProtocol, H, _, _>(Arc::new(handler), from_client, client)
+    connection::serve_streams::<JsonProtocol, H, _, _>(Arc::new(handler), None, from_client, client)
         .await
         .map_err(Failure::Served)
 }
