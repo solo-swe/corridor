@@ -272,7 +272,7 @@ impl<T: Transport> Supervisor<T> {
                 Outcome::Lost(why)
             }
             StopReason::NoPreamble(PreambleError::TooMuchNoise { .. }) => Outcome::Failed(
-                Error::mismatch("no preamble in the first 64 KiB of the remote's output"),
+                Error::violation("no preamble in the first 64 KiB of the remote's output"),
             ),
             StopReason::NoPreamble(_) | StopReason::Ended => {
                 drop(std::mem::replace(
@@ -297,7 +297,7 @@ impl<T: Transport> Supervisor<T> {
                 } else if code == Some(PROTOCOL_EXIT) {
                     let said = String::from_utf8_lossy(&tail);
                     let said = said.trim().lines().last().unwrap_or("").trim();
-                    Outcome::Failed(Error::mismatch(format!(
+                    Outcome::Failed(Error::violation(format!(
                         "the bridge refused the connection: {}",
                         said.chars().take(500).collect::<String>()
                     )))
@@ -443,7 +443,7 @@ impl<T: Transport> Supervisor<T> {
 
     fn on_hello(&mut self, link: &mut Link, frame: &Frame) -> Option<StopReason> {
         if frame.kind() != Kind::Hello {
-            return Some(StopReason::Failed(Error::mismatch(format!(
+            return Some(StopReason::Failed(Error::violation(format!(
                 "the bridge's first frame was a {:?}, not a HELLO",
                 frame.kind()
             ))));
@@ -451,13 +451,13 @@ impl<T: Transport> Supervisor<T> {
         let hello: Hello = match from_payload(frame.payload()) {
             Ok(hello) => hello,
             Err(error) => {
-                return Some(StopReason::Failed(Error::mismatch(format!(
+                return Some(StopReason::Failed(Error::violation(format!(
                     "the bridge's HELLO didn't decode: {error}"
                 ))));
             }
         };
         if hello.corridor != WIRE_VERSION {
-            return Some(StopReason::Failed(Error::mismatch(format!(
+            return Some(StopReason::Failed(Error::violation(format!(
                 "the bridge speaks wire {}; this client speaks wire {WIRE_VERSION}",
                 hello.corridor
             ))));
@@ -468,7 +468,7 @@ impl<T: Transport> Supervisor<T> {
                     reason: error.message,
                 })
             } else {
-                StopReason::Failed(Error::mismatch(format!(
+                StopReason::Failed(Error::violation(format!(
                     "the bridge couldn't use the endpoint: {}",
                     error.message
                 )))
@@ -476,13 +476,13 @@ impl<T: Transport> Supervisor<T> {
         }
         let app = &self.hello.app;
         if (&hello.app.name, hello.app.version) != (&app.name, app.version) {
-            return Some(StopReason::Failed(Error::mismatch(format!(
+            return Some(StopReason::Failed(Error::violation(format!(
                 "the endpoint speaks {} {}; this client speaks {} {}",
                 hello.app.name, hello.app.version, app.name, app.version
             ))));
         }
         let Some(host) = hello.host else {
-            return Some(StopReason::Failed(Error::mismatch(
+            return Some(StopReason::Failed(Error::violation(
                 "the bridge's HELLO doesn't describe its machine",
             )));
         };
@@ -533,12 +533,12 @@ impl<T: Transport> Supervisor<T> {
             return;
         }
         let incoming = match from_payload::<End>(payload) {
-            Err(error) => StreamEvent::Failed(Error::mismatch(format!(
+            Err(error) => StreamEvent::Failed(Error::violation(format!(
                 "the bridge's END didn't decode: {error}"
             ))),
             Ok(End { error: Some(error) }) => StreamEvent::Failed(remote(error)),
             Ok(End { error: None }) if live.kind == StreamKind::Call && !live.replied => {
-                StreamEvent::Failed(Error::mismatch("the bridge ended a call without a reply"))
+                StreamEvent::Failed(Error::violation("the bridge ended a call without a reply"))
             }
             Ok(End { error: None }) => StreamEvent::End,
         };
@@ -551,7 +551,7 @@ impl<T: Transport> Supervisor<T> {
         tracing::debug!(stream = %id, why, "stream reset");
         if let Some(live) = link.remove(id) {
             link.send(Frame::reset(id).expect("an app's stream is never stream 0"));
-            self.finish(&live, StreamEvent::Failed(Error::mismatch(why)));
+            self.finish(&live, StreamEvent::Failed(Error::violation(why)));
             self.open_waiting(link);
         }
     }

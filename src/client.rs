@@ -134,8 +134,9 @@ impl<P: Protocol> Client<P> {
     ///
     /// # Errors
     ///
-    /// [`Error::ProtocolMismatch`] when the protocol's `NAME` doesn't match `^[a-z0-9][a-z0-9.-]{0,63}$`, or its
-    /// `ENDPOINT` is outside its pattern ([`Endpoint::unix`](crate::Endpoint::unix));
+    /// [`Error::ProtocolViolation`] when the protocol's `NAME` doesn't match `^[a-z0-9][a-z0-9.-]{0,63}$`, its
+    /// `COMPATIBLE` is above its `VERSION`, or its `ENDPOINT` is outside its pattern
+    /// ([`Endpoint::unix`](crate::Endpoint::unix));
     /// [`Error::AuthFailed`] for an ssh destination, or a direct target's host or user, that is empty, starts with
     /// `-` or has spaces or control characters, or when there is no home folder for corridor's known-hosts file.
     ///
@@ -158,7 +159,7 @@ impl<P: Protocol> Client<P> {
     /// # Errors
     ///
     /// [`Error::LinkLost`] when the connection dropped before the reply came (the call isn't resent); the handler's
-    /// [`Error::Remote`]; [`Error::TooLarge`] for a request or a reply over 4 MiB; [`Error::ProtocolMismatch`] for a
+    /// [`Error::Remote`]; [`Error::TooLarge`] for a request or a reply over 4 MiB; [`Error::ProtocolViolation`] for a
     /// request that doesn't serialize or a reply that doesn't decode; when [`Offline`](State::Offline),
     /// [`Error::LinkLost`], and when [`Failed`](State::Failed), its error; [`Error::Canceled`] once the client is
     /// closed.
@@ -168,9 +169,9 @@ impl<P: Protocol> Client<P> {
         stream.done = true;
         match incoming {
             Some(StreamEvent::Msg(payload)) => from_payload(&payload)
-                .map_err(|error| Error::mismatch(format!("the reply didn't decode: {error}"))),
+                .map_err(|error| Error::violation(format!("the reply didn't decode: {error}"))),
             Some(StreamEvent::Failed(error)) => Err(error),
-            Some(other) => Err(Error::mismatch(format!(
+            Some(other) => Err(Error::violation(format!(
                 "a call got {other:?} instead of a reply"
             ))),
             None => Err(Error::Canceled),
@@ -182,7 +183,7 @@ impl<P: Protocol> Client<P> {
     ///
     /// # Errors
     ///
-    /// [`Error::TooLarge`] for a request over 4 MiB, [`Error::ProtocolMismatch`] for one that doesn't serialize, and
+    /// [`Error::TooLarge`] for a request over 4 MiB, [`Error::ProtocolViolation`] for one that doesn't serialize, and
     /// [`Error::Canceled`] once the client is closed. The rest come from [`Subscription::next`].
     pub fn subscribe(&self, request: P::Subscribe) -> Result<Subscription<P::Event>, Error> {
         Ok(Subscription {
@@ -251,9 +252,9 @@ impl<P: Protocol> Client<P> {
 
     fn open<T: Serialize>(&self, kind: StreamKind, body: T) -> Result<AppStream, Error> {
         let body = serde_json::to_value(body)
-            .map_err(|error| Error::mismatch(format!("the request didn't serialize: {error}")))?;
+            .map_err(|error| Error::violation(format!("the request didn't serialize: {error}")))?;
         let payload = to_payload(&Open { kind, body })
-            .map_err(|error| Error::mismatch(format!("the request didn't serialize: {error}")))?;
+            .map_err(|error| Error::violation(format!("the request didn't serialize: {error}")))?;
         if payload.len() > MAX_MSG {
             return Err(Error::TooLarge);
         }
@@ -381,10 +382,10 @@ impl<P: Protocol> Builder<P> {
         self,
         transport: T,
     ) -> Result<Client<P>, Error> {
-        let app = crate::protocol::app::<P>().map_err(Error::mismatch)?;
+        let app = crate::protocol::app::<P>().map_err(Error::violation)?;
         let endpoint = P::ENDPOINT
             .spec()
-            .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
+            .map_err(|error| Error::violation(format!("the protocol's {error}")))?;
         let version =
             Version::new(BRIDGE_VERSION).expect("corridor's version matches the name pattern");
         let start = StartConfig {
@@ -470,7 +471,7 @@ impl<E: DeserializeOwned> Subscription<E> {
     /// # Errors
     ///
     /// The handler's [`Error::Remote`], or [`Error::Canceled`] once the client is closed, each the last item; an
-    /// event that doesn't decode is [`Error::ProtocolMismatch`], and the subscription goes on.
+    /// event that doesn't decode is [`Error::ProtocolViolation`], and the subscription goes on.
     pub async fn next(&mut self) -> Option<Result<Update<E>, Error>> {
         if self.ended {
             return None;
@@ -478,9 +479,9 @@ impl<E: DeserializeOwned> Subscription<E> {
         let item = match self.stream.next().await {
             Some(StreamEvent::Msg(payload)) => from_payload(&payload)
                 .map(Update::Event)
-                .map_err(|error| Error::mismatch(format!("an event didn't decode: {error}"))),
+                .map_err(|error| Error::violation(format!("an event didn't decode: {error}"))),
             Some(StreamEvent::Resubscribed) => Ok(Update::Resubscribed),
-            Some(StreamEvent::Data(_)) => Err(Error::mismatch("a subscription got DATA")),
+            Some(StreamEvent::Data(_)) => Err(Error::violation("a subscription got DATA")),
             Some(StreamEvent::End) => {
                 self.end();
                 return None;

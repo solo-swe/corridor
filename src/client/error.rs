@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-use crate::RemoteError;
+use crate::{Endpoint, Fix, RemoteError, Versions};
 
 /// Why a request, or the connection, failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -47,11 +47,40 @@ pub enum Error {
         /// What the bridge found.
         reason: String,
     },
-    /// The two sides don't speak the same protocol: another wire, `NAME` or `VERSION`, or a value that doesn't fit
-    /// the protocol's types.
-    #[error("the two sides don't speak the same protocol: {reason}")]
-    ProtocolMismatch {
-        /// What differs.
+    /// The app at the endpoint is this one, but at a version outside the range the two sides work with (the
+    /// design's §3.1), or built with another corridor. Final: the user updates the side `fix` names, then the app
+    /// calls [`retry`](crate::Client::retry).
+    #[error("{}", version_mismatch(versions, *fix))]
+    VersionMismatch {
+        /// The two versions, to show.
+        versions: Versions,
+        /// Which side the user updates.
+        fix: Fix,
+    },
+    /// What answers at the endpoint is corridor, but another app: the endpoint is set up wrong. Final.
+    #[error("{endpoint} is the app {found}, not {expected}: check the endpoint")]
+    WrongApp {
+        /// The protocol's endpoint.
+        endpoint: Endpoint,
+        /// This client's app, its protocol's `NAME`.
+        expected: String,
+        /// The app found there.
+        found: String,
+    },
+    /// What is at the endpoint doesn't speak corridor at all (another server on the port, a file that isn't a
+    /// library of corridor's): the endpoint is set up wrong. Final.
+    #[error("{endpoint} doesn't speak corridor ({reason}): check the endpoint")]
+    NotCorridor {
+        /// The protocol's endpoint.
+        endpoint: Endpoint,
+        /// What was found there.
+        reason: String,
+    },
+    /// A side broke the protocol: a protocol outside its patterns, a value that doesn't fit its types, or a frame
+    /// against the wire's rules. A bug on one side, not a setup to fix; `reason` is for the developer.
+    #[error("the protocol was broken: {reason}")]
+    ProtocolViolation {
+        /// What was wrong.
         reason: String,
     },
     /// The handler's own error.
@@ -77,11 +106,28 @@ impl Error {
         }
     }
 
-    pub(crate) fn mismatch(reason: impl Into<String>) -> Self {
-        Self::ProtocolMismatch {
+    pub(crate) fn violation(reason: impl Into<String>) -> Self {
+        Self::ProtocolViolation {
             reason: reason.into(),
         }
     }
+}
+
+/// [`Error::VersionMismatch`]'s message: which side is at which version, and the fix, in plain words.
+fn version_mismatch(versions: &Versions, fix: Fix) -> String {
+    let (client, remote, what) = match *versions {
+        Versions::App { client, remote } => (client, remote, "version"),
+        Versions::Corridor { client, remote } => (client, remote, "built with corridor's version"),
+    };
+    let too_old = match fix {
+        Fix::UpdateRemote => {
+            format!("the app's remote side is {what} {remote}, too old for this app ({client})")
+        }
+        Fix::UpdateClient => {
+            format!("this app is {what} {client}, too old for its remote side ({remote})")
+        }
+    };
+    format!("{too_old}: {fix}")
 }
 
 #[cfg(test)]
@@ -103,8 +149,72 @@ mod tests {
             Error::HostKeyChanged,
             Error::TooLarge,
             Error::Canceled,
-            Error::mismatch("notes 4"),
         ] {
+            assert!(!error.is_retryable(), "{error}");
+        }
+    }
+
+    fn wrong_endpoint_errors() -> [Error; 6] {
+        let endpoint = Endpoint::unix("~/.local/share/chat/chat.sock");
+        [
+            Error::VersionMismatch {
+                versions: Versions::App {
+                    client: 3,
+                    remote: 2,
+                },
+                fix: Fix::UpdateRemote,
+            },
+            Error::VersionMismatch {
+                versions: Versions::App {
+                    client: 2,
+                    remote: 4,
+                },
+                fix: Fix::UpdateClient,
+            },
+            Error::VersionMismatch {
+                versions: Versions::Corridor {
+                    client: 3,
+                    remote: 2,
+                },
+                fix: Fix::UpdateRemote,
+            },
+            Error::WrongApp {
+                endpoint,
+                expected: "chat".into(),
+                found: "notes".into(),
+            },
+            Error::NotCorridor {
+                endpoint,
+                reason: "no HELLO in its first bytes".into(),
+            },
+            Error::violation("an event didn't decode"),
+        ]
+    }
+
+    #[test]
+    fn each_wrong_endpoint_error_says_its_fix_in_plain_words() {
+        let messages: Vec<String> = wrong_endpoint_errors()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "the app's remote side is version 2, too old for this app (3): update the app on the remote",
+                "this app is version 2, too old for its remote side (4): update this app",
+                "the app's remote side is built with corridor's version 2, too old for this app (3): update the \
+                 app on the remote",
+                "the Unix socket ~/.local/share/chat/chat.sock is the app notes, not chat: check the endpoint",
+                "the Unix socket ~/.local/share/chat/chat.sock doesn't speak corridor (no HELLO in its first bytes): \
+                 check the endpoint",
+                "the protocol was broken: an event didn't decode",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wrong_endpoint_and_a_broken_protocol_are_final() {
+        for error in wrong_endpoint_errors() {
             assert!(!error.is_retryable(), "{error}");
         }
     }

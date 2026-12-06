@@ -204,7 +204,7 @@ async fn a_library_of_another_abi_version_is_a_protocol_mismatch() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&error, Error::ProtocolMismatch { reason } if reason.contains("ABI 99")),
+        matches!(&error, Error::ProtocolViolation { reason } if reason.contains("ABI 99")),
         "{error:?}"
     );
 }
@@ -219,7 +219,7 @@ async fn a_file_that_isnt_a_library_is_a_protocol_mismatch() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&error, Error::ProtocolMismatch { reason } if reason.contains("doesn't load")),
+        matches!(&error, Error::ProtocolViolation { reason } if reason.contains("doesn't load")),
         "{error:?}"
     );
 }

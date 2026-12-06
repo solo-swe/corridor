@@ -206,7 +206,7 @@ async fn a_library_of_another_abi_or_naming_no_app_is_a_mismatch() {
         let client = connect(&home, Some(opener));
         let error = client.call(Call::Echo("hi".into())).await.unwrap_err();
         assert!(
-            matches!(&error, Error::ProtocolMismatch { reason } if reason.contains("~/lib/libnotes.so")),
+            matches!(&error, Error::ProtocolViolation { reason } if reason.contains("~/lib/libnotes.so")),
             "{error:?}"
         );
     }
@@ -231,7 +231,10 @@ async fn a_library_of_another_app_is_the_clients_mismatch() {
         Client::<Other>::connect(in_memory_target(home.path().to_owned(), Some(open_notes)))
             .unwrap();
     let error = client.call(Call::Echo("hi".into())).await.unwrap_err();
-    assert!(matches!(error, Error::ProtocolMismatch { .. }), "{error:?}");
+    assert!(
+        matches!(error, Error::ProtocolViolation { .. }),
+        "{error:?}"
+    );
 }
 
 /// A library stream that gives one scripted item, then ends.

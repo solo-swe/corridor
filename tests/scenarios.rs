@@ -14,9 +14,9 @@
 //!   first call pipelined behind the HELLO; `close` ending the bridge; a missing bridge installed from the build
 //!   embedded for this machine; a bridge run from the install folder keeping the 3 most recently used versions.
 //! - **Failures:** a handler error (`Remote`); the bridge killed mid-call (`LinkLost`) and mid-subscription
-//!   (`Resubscribed`); another protocol version, and another app's name (`ProtocolMismatch`); an install folder that
+//!   (`Resubscribed`); another protocol version, and another app's name (`ProtocolViolation`); an install folder that
 //!   can't be made (`InstallFailed`); nothing listening at the endpoint yet (`EndpointUnavailable`, retried); the
-//!   preamble behind a 60 KiB banner, and lost behind 70 KiB (`ProtocolMismatch`); a call canceled by dropping it, the
+//!   preamble behind a 60 KiB banner, and lost behind 70 KiB (`ProtocolViolation`); a call canceled by dropping it, the
 //!   connection kept.
 //! - **Limits:** a request of 4 MiB and one byte more (`TooLarge`); a reply of 4 MiB and one byte more; 64 open streams
 //!   and the 65th waiting for a slot; a slow reader holding the bridge to one window; a call answered while a download

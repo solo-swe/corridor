@@ -89,6 +89,19 @@ impl Endpoint {
     }
 }
 
+/// Where, in words for a message: "the Unix socket ~/…", "the loopback TCP port …", "the command …" (its program)
+/// or "the library …".
+impl fmt::Display for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Kind::Unix(path) => write!(f, "the Unix socket {path}"),
+            Kind::Tcp(port) => write!(f, "the loopback TCP port {port}"),
+            Kind::Command(line) => write!(f, "the command {}", line.first().unwrap_or(&"")),
+            Kind::Library(path) => write!(f, "the library {path}"),
+        }
+    }
+}
+
 /// An endpoint outside its pattern. It doesn't carry the string, which may be the client's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error(
@@ -260,6 +273,28 @@ pub(crate) fn widen_buffers(socket: &impl std::os::fd::AsFd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_kind_says_where_it_is() {
+        for (endpoint, shown) in [
+            (
+                Endpoint::unix("~/.local/share/chat/chat.sock"),
+                "the Unix socket ~/.local/share/chat/chat.sock",
+            ),
+            (Endpoint::tcp(7420), "the loopback TCP port 7420"),
+            (
+                Endpoint::command(&["chat-remote", "--json"]),
+                "the command chat-remote",
+            ),
+            (Endpoint::command(&[]), "the command "),
+            (
+                Endpoint::library("~/lib/libchat.so"),
+                "the library ~/lib/libchat.so",
+            ),
+        ] {
+            assert_eq!(endpoint.to_string(), shown);
+        }
+    }
 
     #[test]
     fn paths_matching_the_pattern_are_accepted() {

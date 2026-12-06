@@ -47,12 +47,12 @@ pub async fn a_version_mismatch(transport: Transport) {
     let client = fixture.client::<NotesV2>();
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
     assert!(
-        matches!(&failed, State::Failed(Error::ProtocolMismatch { reason }) if reason.contains("notes 2")),
+        matches!(&failed, State::Failed(Error::ProtocolViolation { reason }) if reason.contains("notes 2")),
         "{failed:?}"
     );
     assert!(matches!(
         client.call(Call::Echo("hi".into())).await,
-        Err(Error::ProtocolMismatch { .. })
+        Err(Error::ProtocolViolation { .. })
     ));
 }
 
@@ -61,7 +61,7 @@ pub async fn a_name_mismatch(transport: Transport) {
     let client = fixture.client::<Jots>();
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
     assert!(
-        matches!(&failed, State::Failed(Error::ProtocolMismatch { reason }) if reason.contains("notes")),
+        matches!(&failed, State::Failed(Error::ProtocolViolation { reason }) if reason.contains("notes")),
         "{failed:?}"
     );
 }
@@ -104,7 +104,7 @@ pub async fn the_preamble_lost_behind_too_much_noise(transport: Transport) {
     let client = fixture.client::<Notes>();
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
     assert!(
-        matches!(failed, State::Failed(Error::ProtocolMismatch { .. })),
+        matches!(failed, State::Failed(Error::ProtocolViolation { .. })),
         "{failed:?}"
     );
 }

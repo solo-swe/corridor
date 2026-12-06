@@ -294,7 +294,7 @@ async fn an_endpoint_of_another_version_is_a_protocol_mismatch() {
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
     assert_eq!(
         failed,
-        State::Failed(Error::mismatch(
+        State::Failed(Error::violation(
             "the endpoint speaks notes 3; this client speaks notes 4"
         ))
     );

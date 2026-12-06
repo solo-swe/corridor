@@ -302,7 +302,7 @@ async fn a_reply_that_doesnt_fit_the_protocol_is_a_mismatch() {
     remote.answer(1, &json!(42)).await;
     assert!(matches!(
         call.await.unwrap(),
-        Err(Error::ProtocolMismatch { .. })
+        Err(Error::ProtocolViolation { .. })
     ));
 
     let call = spawn_call(&client, Call::Echo("hi".into()));
@@ -310,7 +310,7 @@ async fn a_reply_that_doesnt_fit_the_protocol_is_a_mismatch() {
     remote.send(Kind::End, 3, b"{}").await;
     assert_eq!(
         call.await.unwrap(),
-        Err(Error::mismatch("the bridge ended a call without a reply"))
+        Err(Error::violation("the bridge ended a call without a reply"))
     );
 }
 
@@ -342,7 +342,7 @@ async fn a_subscription_ended_with_an_error_yields_it_last() {
     remote.send(Kind::End, 1, end.to_string().as_bytes()).await;
     assert!(matches!(
         changes.next().await,
-        Some(Err(Error::ProtocolMismatch { .. }))
+        Some(Err(Error::ProtocolViolation { .. }))
     ));
     assert_eq!(changes.next().await, Some(Err(remote_error("nope"))));
     assert_eq!(changes.next().await, None);
@@ -453,7 +453,7 @@ async fn a_host_sending_past_its_credit_has_its_stream_reset() {
     let error = error.into_inner().unwrap().downcast::<Error>().unwrap();
     assert_eq!(
         *error,
-        Error::mismatch("the bridge sent DATA past its credit")
+        Error::violation("the bridge sent DATA past its credit")
     );
 }
 
@@ -542,7 +542,7 @@ async fn a_host_that_breaks_a_streams_rules_has_it_reset() {
     assert_eq!(remote.expect().await, (Kind::Reset, 1, String::new()));
     assert!(matches!(
         call.await.unwrap(),
-        Err(Error::ProtocolMismatch { .. })
+        Err(Error::ProtocolViolation { .. })
     ));
 
     let call = spawn_call(&client, Call::Echo("hi".into()));
@@ -583,7 +583,7 @@ async fn a_host_of_another_protocol_fails_the_connection_until_the_app_retries()
         remote.hello().await;
         remote.greet_with(&hello).await;
         let failed = state(&client, |s| matches!(s, State::Failed(_))).await;
-        let State::Failed(error @ Error::ProtocolMismatch { .. }) = failed else {
+        let State::Failed(error @ Error::ProtocolViolation { .. }) = failed else {
             panic!("{failed:?} for {hello}")
         };
         assert_eq!(call.await.unwrap(), Err(error.clone()));
@@ -603,7 +603,7 @@ async fn a_first_frame_other_than_a_hello_fails_the_connection() {
     remote.send(Kind::Msg, 1, b"1").await;
     assert!(matches!(
         state(&client, |s| matches!(s, State::Failed(_))).await,
-        State::Failed(Error::ProtocolMismatch { .. })
+        State::Failed(Error::ProtocolViolation { .. })
     ));
 }
 
@@ -730,7 +730,7 @@ async fn a_remote_printing_more_than_64_kib_before_the_preamble_fails() {
     remote.greet().await;
     assert!(matches!(
         state(&client, |s| matches!(s, State::Failed(_))).await,
-        State::Failed(Error::ProtocolMismatch { .. })
+        State::Failed(Error::ProtocolViolation { .. })
     ));
 }
 
@@ -1032,11 +1032,11 @@ async fn a_protocol_whose_name_or_endpoint_is_outside_its_pattern_is_refused() {
     let refused = Builder::<BadName>::new(Target::local("/unused")).connect_with(Fake {
         remotes: remotes.clone(),
     });
-    assert!(matches!(refused, Err(Error::ProtocolMismatch { .. })));
+    assert!(matches!(refused, Err(Error::ProtocolViolation { .. })));
     let refused =
         Builder::<BadEndpoint>::new(Target::local("/unused")).connect_with(Fake { remotes });
     assert!(
-        matches!(&refused, Err(Error::ProtocolMismatch { reason }) if reason.contains("endpoint")),
+        matches!(&refused, Err(Error::ProtocolViolation { reason }) if reason.contains("endpoint")),
         "{refused:?}"
     );
     assert!(opened.try_recv().is_err());
@@ -1076,7 +1076,7 @@ async fn an_endpoint_that_doesnt_speak_the_wire_fails_the_connection() {
     remote.greet_with(&refusal).await;
     assert_eq!(
         state(&client, |s| matches!(s, State::Failed(_))).await,
-        State::Failed(Error::mismatch(
+        State::Failed(Error::violation(
             "the bridge couldn't use the endpoint: began with a Msg"
         ))
     );
@@ -1094,7 +1094,7 @@ async fn a_bridge_that_exits_70_before_its_hello_fails_with_its_reason() {
     remote.exit(Some(70));
     assert_eq!(
         state(&client, |s| matches!(s, State::Failed(_))).await,
-        State::Failed(Error::mismatch(
+        State::Failed(Error::violation(
             "the bridge refused the connection: corridor: the client speaks wire 2; this bridge speaks wire 3"
         ))
     );

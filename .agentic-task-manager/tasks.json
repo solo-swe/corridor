@@ -2672,7 +2672,7 @@
       "description": "The version range of [the design §3.1](docs/design.md#31-the-protocol-one-type-the-client-and-the-remote-side-share) (*Versions: a range, and which side to update*), approved in CR-26.\n\n## Change\n- `Protocol::COMPATIBLE: u32`, defaulting to `VERSION`; a protocol whose `COMPATIBLE` is above its `VERSION` is refused when the client is built, as a bad `NAME` is.\n- The rule in one crate-private place, used by the client and `remote::serve`: client (c, c′) and remote side (r, r′) work together when r ≥ c′ and c ≥ r′; otherwise `Fix::UpdateRemote` (r < c′) or `Fix::UpdateClient` (c < r′).\n- The public `Fix` (`UpdateClient`, `UpdateRemote`) and `Versions` (`App { client, remote }`, `Corridor { client, remote }`) types.\n- The HELLO's `app` gains `compatible`: always sent, and a missing one read as `version`. No wire bump ([§5](docs/design.md#5-the-wire)); the golden vectors change.\n\n## Tests\nThe rule for every order of the four numbers, as a table and as a proptest (both sides decide the same; a mismatch names exactly one side); `COMPATIBLE` above `VERSION` refused; a HELLO without `compatible` read as exact; the golden vectors.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/protocol.rs",
@@ -2681,7 +2681,7 @@
         "src/lib.rs"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-06T21:41:24Z",
+      "updated_at": "2026-12-06T22:22:35Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2693,7 +2693,44 @@
       "sprint": "Protocol Error Handling",
       "number": 34,
       "started_at": "2026-12-06T21:41:24Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "a52c262b0f8640931558da854497700a4bcdb577",
+      "code_reviews": [
+        {
+          "id": "01a24d66-5d62-741e-89b7-ae0026ea9e02",
+          "ref": "CR-52"
+        }
+      ],
+      "review_requested_at": "2026-12-06T22:08:04Z",
+      "notes": [
+        {
+          "at": "2026-12-06T22:08:04Z",
+          "kind": "review",
+          "text": "CR-52: Version ranges: COMPATIBLE, the rule, and app.compatible",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T22:22:17Z",
+          "kind": "note",
+          "text": "Approved: in CR-52 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T22:22:35Z",
+          "kind": "outcome",
+          "text": "COMPATIBLE, the rule (agree), Fix and Versions, and app.compatible in the HELLO (missing = version, no wire bump). CR-52 approved.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T22:08:04Z",
+          "to": "2026-12-06T22:22:17Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T22:22:35Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23d97-9b26-74ec-9500-99de2b4b84b4",
@@ -2706,7 +2743,7 @@
       "description": "The client's errors for [§3.1's three cases](docs/design.md#:~:text=Three%20ways%20to%20reach%20the%20wrong%20thing) and [§3.2](docs/design.md#32-the-client).\n\n## Change\n- `Error::VersionMismatch { versions, fix }`, `WrongApp { endpoint, expected, found }`, `NotCorridor { endpoint, reason }`, and `ProtocolViolation { reason }`, which replaces `ProtocolMismatch` everywhere (a protocol outside its patterns, a value that doesn't fit its types, a bridge exit 70).\n- `endpoint` is the protocol's `Endpoint`, which gains a `Display` (\"the Unix socket ~/…\", \"the loopback TCP port …\", \"the command …\", \"the library …\").\n- Each message says the fix in plain words (\"the remote side is version 2, and this app needs at least 3: update the app on the remote\"; \"… is the app notes, not chat: check the endpoint\").\n- Rustdoc and the README updated; the examples and tests that match `ProtocolMismatch` move to the new names.\n\n## Tests\nEach error's message and `is_retryable` (all four final); `Endpoint`'s display for each kind.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23d97-9b26-74ec-9500-99dd975d525c"
       ],
@@ -2719,7 +2756,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-03T20:27:55Z",
+      "updated_at": "2026-12-06T22:22:35Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2729,7 +2766,9 @@
         }
       ],
       "sprint": "Protocol Error Handling",
-      "number": 35
+      "number": 35,
+      "started_at": "2026-12-06T22:22:35Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23d97-9b26-74ec-9500-99dfcdecd56b",
