@@ -347,7 +347,7 @@ impl<P: Protocol> Builder<P> {
         }
     }
 
-    #[cfg(all(test, feature = "direct-ssh"))]
+    #[cfg(all(test, unix, feature = "direct-ssh"))]
     pub(crate) fn direct_timing(mut self, timing: crate::transport::direct::DirectTiming) -> Self {
         self.direct_timing = timing;
         self
