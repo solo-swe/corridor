@@ -360,7 +360,7 @@ client checks as it checks a socket endpoint's.
   | Function | Does |
   |---|---|
   | `uint32_t corridor_abi_version(void)` | the ABI's version, now 1; the bridge calls it first, and nothing else if it isn't its own |
-  | `const uint8_t *corridor_app(size_t *len)` | the app, `{"name", "version"}`, in a buffer the library keeps |
+  | `const uint8_t *corridor_app(size_t *len)` | the app, `{"name", "version", "compatible"}` (a missing `compatible` is `version`), in a buffer the library keeps |
   | `corridor_stream *corridor_open(uint32_t kind, const uint8_t *request, size_t len)` | opens a call (1), subscription (2) or bytes stream (3) with its request as JSON; returns at once |
   | `int32_t corridor_next(corridor_stream *, uint8_t **data, size_t *len)` | blocks until the stream's next item: `END` (0), `REPLY` (1), `EVENT` (2), `DATA` (3) or `ERROR` (4, `{"code", "message", "retryable"}`), its buffer the bridge's |
   | `void corridor_cancel(corridor_stream *)` | cancels it, from any thread, also while `corridor_next` blocks, which then returns `END` soon |

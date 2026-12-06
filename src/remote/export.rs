@@ -17,9 +17,8 @@ use tokio::task::{AbortHandle, JoinHandle};
 use super::Handle;
 use super::connection::{end, reply};
 use super::sinks::{ByteSink, Ctx, EventSink, Out};
-use crate::names::AppName;
 use crate::wire::frame::{Frame, Kind};
-use crate::wire::messages::{App, End, EndError};
+use crate::wire::messages::{End, EndError};
 use crate::wire::outbox::Class;
 use crate::wire::streams::StreamId;
 use crate::{Protocol, RemoteError, abi};
@@ -32,7 +31,7 @@ const STREAM: StreamId = StreamId::from_wire(1);
 
 /// A protocol and its handler, exported.
 pub trait Serve: Send + Sync {
-    /// The app, as `{"name": …, "version": …}`: `corridor_app`'s answer.
+    /// The app, as `{"name": …, "version": …, "compatible": …}`: `corridor_app`'s answer.
     fn app(&self) -> &[u8];
 
     /// Opens a stream of `kind` (the C ABI's number for it) with `request`: `corridor_open`.
@@ -41,15 +40,9 @@ pub trait Serve: Send + Sync {
 
 /// Exports `handler` for the protocol `P`.
 pub fn exported<P: Protocol, H: Handle<P>>(handler: H) -> Box<dyn Serve> {
-    let app = AppName::new(P::NAME)
+    let app = crate::protocol::app::<P>()
         .ok()
-        .and_then(|name| {
-            serde_json::to_vec(&App {
-                name,
-                version: P::VERSION,
-            })
-            .ok()
-        })
+        .and_then(|app| serde_json::to_vec(&app).ok())
         // The bridge refuses a library that names no app, with `bad_endpoint`.
         .unwrap_or_default();
     let runtime = start_runtime().map_err(|error| error.to_string());

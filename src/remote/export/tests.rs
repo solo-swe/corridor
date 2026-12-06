@@ -22,9 +22,12 @@ fn error_code(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_app_is_the_protocols_name_and_version() {
+fn the_app_is_the_protocols_name_version_and_compatible() {
     let (served, _) = serve();
-    assert_eq!(served.app(), br#"{"name":"notes","version":3}"#);
+    assert_eq!(
+        served.app(),
+        br#"{"name":"notes","version":3,"compatible":3}"#
+    );
 }
 
 #[test]

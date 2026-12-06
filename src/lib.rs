@@ -27,7 +27,7 @@ pub use client::{
     BuildSource, ByteStream, Client, Error, HostInfo, State, Subscription, Target, Update,
 };
 pub use endpoint::Endpoint;
-pub use protocol::Protocol;
+pub use protocol::{Fix, Protocol, Versions};
 pub use remote_error::RemoteError;
 #[cfg(feature = "direct-ssh")]
 pub use transport::direct::{SshKey, SshKeyError};

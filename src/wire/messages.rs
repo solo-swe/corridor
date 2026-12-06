@@ -32,11 +32,32 @@ pub(crate) const ENDPOINT_UNAVAILABLE: &str = "endpoint_unavailable";
 /// The code of a bridge's HELLO `error` when what answers at the endpoint doesn't speak corridor's wire.
 pub(crate) const BAD_ENDPOINT: &str = "bad_endpoint";
 
-/// The app's protocol: its `NAME` and `VERSION`.
+/// The app's protocol: its `NAME`, `VERSION` and `COMPATIBLE`. `compatible` is always sent; one a peer leaves out is
+/// its `version` (an exact match, as a peer without it checks), so the field needs no new wire (the design's §5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "AppFields")]
 pub(crate) struct App {
     pub(crate) name: AppName,
     pub(crate) version: u32,
+    pub(crate) compatible: u32,
+}
+
+/// [`App`] as read, `compatible` optional.
+#[derive(Deserialize)]
+struct AppFields {
+    name: AppName,
+    version: u32,
+    compatible: Option<u32>,
+}
+
+impl From<AppFields> for App {
+    fn from(fields: AppFields) -> Self {
+        Self {
+            name: fields.name,
+            version: fields.version,
+            compatible: fields.compatible.unwrap_or(fields.version),
+        }
+    }
 }
 
 /// The machine the bridge runs on. Data from the remote, shown to the app and never put into a command.
@@ -104,6 +125,7 @@ mod tests {
             app: App {
                 name: AppName::new("notes").unwrap(),
                 version: 3,
+                compatible: 2,
             },
             endpoint: None,
             host: None,
@@ -129,7 +151,8 @@ mod tests {
         }
     }
 
-    /// The golden JSON: each payload's text, fixed. Changing one changes the wire's version.
+    /// The golden JSON: each payload's text, fixed. Changing one changes the wire's version, but for a field a peer of
+    /// the same wire may lack, with a default that keeps its old meaning (`app.compatible`).
     #[test]
     fn payloads_encode_to_their_golden_json() {
         let client_hello = Hello {
@@ -147,19 +170,19 @@ mod tests {
         let cases: [(Vec<u8>, &str); 9] = [
             (
                 to_payload(&client_hello).unwrap(),
-                r#"{"corridor":3,"app":{"name":"notes","version":3},"endpoint":{"unix":"~/notes.sock"}}"#,
+                r#"{"corridor":3,"app":{"name":"notes","version":3,"compatible":2},"endpoint":{"unix":"~/notes.sock"}}"#,
             ),
             (
                 to_payload(&endpoint_hello()).unwrap(),
-                r#"{"corridor":3,"app":{"name":"notes","version":3}}"#,
+                r#"{"corridor":3,"app":{"name":"notes","version":3,"compatible":2}}"#,
             ),
             (
                 to_payload(&host_hello()).unwrap(),
-                r#"{"corridor":3,"app":{"name":"notes","version":3},"host":{"version":"0.1.0","os":"linux","cpu":"aarch64","hostname":"build-box","user":"me","home":"/home/me"}}"#,
+                r#"{"corridor":3,"app":{"name":"notes","version":3,"compatible":2},"host":{"version":"0.1.0","os":"linux","cpu":"aarch64","hostname":"build-box","user":"me","home":"/home/me"}}"#,
             ),
             (
                 to_payload(&refusal).unwrap(),
-                r#"{"corridor":3,"app":{"name":"notes","version":3},"host":{"version":"0.1.0","os":"linux","cpu":"aarch64","hostname":"build-box","user":"me","home":"/home/me"},"error":{"code":"endpoint_unavailable","message":"nothing listens","retryable":true}}"#,
+                r#"{"corridor":3,"app":{"name":"notes","version":3,"compatible":2},"host":{"version":"0.1.0","os":"linux","cpu":"aarch64","hostname":"build-box","user":"me","home":"/home/me"},"error":{"code":"endpoint_unavailable","message":"nothing listens","retryable":true}}"#,
             ),
             (
                 to_payload(&Open {
@@ -226,6 +249,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hello.corridor, 4);
+    }
+
+    #[test]
+    fn a_hello_without_compatible_is_read_as_its_exact_version() {
+        let hello: Hello =
+            from_payload(br#"{"corridor":3,"app":{"name":"notes","version":3}}"#).unwrap();
+        assert_eq!((hello.app.version, hello.app.compatible), (3, 3));
+        let hello: Hello =
+            from_payload(br#"{"corridor":3,"app":{"name":"notes","version":3,"compatible":1}}"#)
+                .unwrap();
+        assert_eq!((hello.app.version, hello.app.compatible), (3, 1));
+        assert!(
+            from_payload::<Hello>(
+                br#"{"corridor":3,"app":{"name":"notes","version":3,"compatible":-1}}"#
+            )
+            .is_err()
+        );
     }
 
     #[test]

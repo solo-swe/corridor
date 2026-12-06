@@ -15,6 +15,7 @@ fn app(name: &str, version: u32) -> App {
     App {
         name: AppName::new(name).unwrap(),
         version,
+        compatible: version,
     }
 }
 

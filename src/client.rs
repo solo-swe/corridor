@@ -38,14 +38,14 @@ use self::supervisor::{Command, Request, StartConfig, StreamEvent, Supervisor, T
 use self::target::Reach;
 use crate::Protocol;
 use crate::bridge::VERSION as BRIDGE_VERSION;
-use crate::names::{AppName, Version};
+use crate::names::Version;
 use crate::transport::Transport;
 use crate::transport::local::Local;
 use crate::transport::memory::InMemory;
 use crate::transport::ssh::SystemSsh;
 use crate::transport::ssh::open_ssh::{self, OpenSsh};
 use crate::wire::frame::MAX_MSG;
-use crate::wire::messages::{App, Hello, Open, StreamKind, WIRE_VERSION, from_payload, to_payload};
+use crate::wire::messages::{Hello, Open, StreamKind, WIRE_VERSION, from_payload, to_payload};
 
 /// The app's link to one remote machine.
 ///
@@ -381,8 +381,7 @@ impl<P: Protocol> Builder<P> {
         self,
         transport: T,
     ) -> Result<Client<P>, Error> {
-        let name = AppName::new(P::NAME)
-            .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
+        let app = crate::protocol::app::<P>().map_err(Error::mismatch)?;
         let endpoint = P::ENDPOINT
             .spec()
             .map_err(|error| Error::mismatch(format!("the protocol's {error}")))?;
@@ -397,10 +396,7 @@ impl<P: Protocol> Builder<P> {
         let (state_tx, state) = watch::channel(State::Connecting);
         let hello = Hello {
             corridor: WIRE_VERSION,
-            app: App {
-                name,
-                version: P::VERSION,
-            },
+            app,
             endpoint: Some(endpoint),
             host: None,
             error: None,

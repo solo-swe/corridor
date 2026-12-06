@@ -153,7 +153,9 @@ async fn read_hello<R: AsyncRead + Unpin>(
         return Err(Failure::NoHello(first.kind()));
     }
     let hello: Hello = from_payload(first.payload()).map_err(Failure::BadHello)?;
-    if hello.corridor != WIRE_VERSION || hello.app != *app {
+    if hello.corridor != WIRE_VERSION
+        || (&hello.app.name, hello.app.version) != (&app.name, app.version)
+    {
         return Err(Failure::Mismatch {
             wire: hello.corridor,
             name: hello.app.name.to_string(),

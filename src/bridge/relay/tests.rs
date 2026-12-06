@@ -27,6 +27,7 @@ fn app(version: u32) -> App {
     App {
         name: AppName::new("notes").unwrap(),
         version,
+        compatible: version,
     }
 }
 

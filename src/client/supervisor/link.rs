@@ -475,7 +475,7 @@ impl<T: Transport> Supervisor<T> {
             });
         }
         let app = &self.hello.app;
-        if hello.app != *app {
+        if (&hello.app.name, hello.app.version) != (&app.name, app.version) {
             return Some(StopReason::Failed(Error::mismatch(format!(
                 "the endpoint speaks {} {}; this client speaks {} {}",
                 hello.app.name, hello.app.version, app.name, app.version

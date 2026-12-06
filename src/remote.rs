@@ -18,7 +18,6 @@ use std::sync::Arc;
 
 pub use sinks::{ByteSink, Ctx, EventSink, SendError};
 
-use crate::names::AppName;
 use crate::wire::messages::App;
 use crate::{Protocol, RemoteError};
 
@@ -390,16 +389,8 @@ mod listener {
 
 /// The protocol's app, as the HELLO names it.
 fn app<P: Protocol>() -> io::Result<App> {
-    let name = AppName::new(P::NAME).map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("the protocol's {error}"),
-        )
-    })?;
-    Ok(App {
-        name,
-        version: P::VERSION,
-    })
+    crate::protocol::app::<P>()
+        .map_err(|reason| io::Error::new(io::ErrorKind::InvalidInput, reason))
 }
 
 /// Serves one connection, logging why it failed if it did.
