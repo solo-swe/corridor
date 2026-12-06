@@ -3,6 +3,8 @@ members = [".", "bridge", "bridges", "bridge/test-library", "examples/chat-libra
 # So plain `cargo build`, `test`, `clippy` and `doc` cover the bridge, its embedded builds, its tests' library and the
 # chat example's library too.
 default-members = [".", "bridge", "bridges", "bridge/test-library", "examples/chat-library"]
+# The Android chat example's Rust half, a workspace of its own: its Gradle build builds it for Android.
+exclude = ["examples/chat-android"]
 
 [package]
 name = "corridor"

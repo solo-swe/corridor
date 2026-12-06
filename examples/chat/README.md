@@ -13,7 +13,8 @@ running. The same chat comes with each other endpoint kind, sharing this folder'
 
 And one with another route: **`chat-direct`** reaches this chat's `chat serve` with corridor's own SSH client
 (`Target::direct`, the `direct-ssh` feature) instead of the system's `ssh`, as an app on a phone does. See
-[With corridor's own SSH client](#with-corridors-own-ssh-client) below.
+[With corridor's own SSH client](#with-corridors-own-ssh-client) below. [chat-android](../chat-android/) is the same
+client as an Android app.
 
 One binary plays both parts:
 

@@ -683,7 +683,7 @@
       "description": "From [the design](docs/design.md) §10. A CI change, so a task of its own.\n\n## Change\nAn OpenSSH server in a container, its image pinned by digest, on the Linux job only, and the real-SSH tests against it (`tests/ssh.rs`, run only when the job sets an environment variable): an unknown key gives a fingerprint, a confirmed key connects, a changed key stops, a password-only account fails with `AuthFailed`, the install over real `ssh`, stopping the container gives `Reconnecting` and starting it again reconnects. macOS and Windows run everything but these.\n\n## The scenario suite's SSH fixture\nA `SystemSsh` fixture for the scenario suite (COR-12) against the same container, enabled by the same environment variable, so every client-host scenario also runs over real SSH.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9d7df338bf",
         "01a23587-2d96-73e1-9956-ae9f8282d4bc",
@@ -695,7 +695,7 @@
         "tests/scenarios/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-06T04:56:28Z",
+      "updated_at": "2026-12-06T05:18:41Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -723,10 +723,45 @@
           "kind": "note",
           "text": "From COR-6: not checked against a real sshd yet, so the SSH job should confirm (1) reading an unknown key with `PreferredAuthentications=none` + `accept-new` into a scratch file records the key and fails the login; (2) `UpdateHostKeys=no` and the quoted `UserKnownHostsFile` list work on the container’s OpenSSH; (3) the stderr texts in `src/transport/ssh/open_ssh/tests.rs` match real ones.",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T05:12:50Z",
+          "kind": "review",
+          "text": "CR-37: The SSH test job: sshd in a container, tests/ssh.rs, the scenarios over SystemSsh",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T05:18:14Z",
+          "kind": "note",
+          "text": "Approved: in CR-37 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T05:18:41Z",
+          "kind": "outcome",
+          "text": "The real-SSH job: sshd in a pinned container, tests/ssh.rs (5 cases), the scenarios over SystemSsh; checked in a stand-in Linux runner. Approved in CR-37.",
+          "by": "claude:3d78b292"
         }
       ],
       "started_at": "2026-12-06T04:56:28Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "df0b8be7a10f7644aaae0670ffac2be9feccddb0",
+      "code_reviews": [
+        {
+          "id": "01a249c4-e4a7-761d-b648-a11144ff00e2",
+          "ref": "CR-37"
+        }
+      ],
+      "review_requested_at": "2026-12-06T05:12:50Z",
+      "reviews": [
+        {
+          "from": "2026-12-06T05:12:50Z",
+          "to": "2026-12-06T05:18:14Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T05:18:41Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23587-2d96-73e1-9956-aea1eb38fd16",
@@ -3257,7 +3292,7 @@
       "description": "The chat example's client as a small Android app, for the check on a phone (COR-47). No Tauri. It reaches the chat example's host side over a direct target ([§4.5](docs/design.md#45-direct-ssh-corridors-own-ssh-client-for-a-phone)).\n\n## What it does\n- A screen to enter a host, a user name and a port (22 by default).\n- On its first run it generates an `SshKey` and keeps it in the app's private storage. This is the example's stand-in for the Keystore. It shows the command that adds the key on the host, so the user can copy it.\n- It asks for a password when the host offers only `password`.\n- It shows the host key's fingerprint for the user to confirm (`HostKeyUnknown`, then `trust_host_key`).\n- It shows `AwaitingApproval { url }` as a button that opens the URL in the system browser.\n- Then it chats with the desktop chat example. It reuses the example's protocol (`examples/chat/link.rs`), so the desktop side doesn't change.\n\n## Build\n- In `examples/chat-android/`, kept out of the published crate and of the default workspace build.\n- A Rust `cdylib` with `direct-ssh`, built for `aarch64-linux-android` with the NDK's `clang`, plus a thin Android UI.\n- **Propose the toolchain and any new dependency to Hakan before adding them**: for example Kotlin with JNI (the `jni` crate) or a Rust-only UI. corridor stays free of Android code. Only the example depends on these.\n- Its README says how to build it, install it on a phone (`adb install`) and run it against a Mac's Remote Login.\n\n## Tests\nThe Rust half builds for `aarch64-linux-android` (`cargo check`). Running it on a phone is COR-47.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a2409d-e049-702e-90bc-1340384f88d5",
         "01a2409d-e049-702e-90bc-13439a8dc09e"
@@ -3269,7 +3304,7 @@
         "Cargo.toml"
       ],
       "created_at": "2026-12-04T23:56:14Z",
-      "updated_at": "2026-12-06T05:00:20Z",
+      "updated_at": "2026-12-06T05:15:51Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3293,8 +3328,16 @@
           "kind": "answer",
           "text": "Toolchain? (A, proposed) a Kotlin app with Gradle and plain Android Views, calling a Rust `cdylib` through the `jni` crate (MIT/Apache-2.0), built with this Mac’s NDK 30. (B) Rust only: `android-activity` plus `egui`, no Kotlin or Gradle but more crates. Only `examples/chat-android/` depends on them, outside the default build and the published crate. → Rust only: `android-activity` plus `egui` (Hakan).; May its README use `cargo-ndk` (a tool the reader installs), or set the NDK linker itself with no extra tool? → Use `cargo-ndk`; it is installed here (Hakan).",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T05:15:51Z",
+          "kind": "note",
+          "text": "Toolchain (Hakan, after reconsidering): Kotlin + Gradle with plain Android Views, a Rust cdylib (corridor + `jni`) built by cargo-ndk. Rust + egui dropped: NativeActivity has no InputConnection, so soft-keyboard text is unreliable, and copying needed `jni` anyway.",
+          "by": "claude:3d78b292"
         }
-      ]
+      ],
+      "started_at": "2026-12-06T05:12:51Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a24552-6abe-7065-94d1-67dbc062ff20",

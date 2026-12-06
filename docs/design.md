@@ -700,6 +700,13 @@ wants no dependency on the system's `ssh`, and where corridor's tests run it.
 example's stand-in for a keystore), and prints the command that adds it on the host; it takes a password from the
 terminal when the host asks for one; then it asks for the host key's fingerprint to be confirmed, and chats. Run on a Mac against its own Remote Login, it is the phone's path end to end.
 
+**On a phone:** `examples/chat-android/` is the same client as a small Android app, for the check by hand before the
+release: the steps above as its screens (the key's command with a button that copies it, the fingerprint and the
+password as dialogs, `AwaitingApproval`'s URL as a button that opens the browser). Its UI is Kotlin with plain
+Android Views; its Rust half, a `cdylib` with corridor and the `jni` crate, is built by `cargo ndk` from its Gradle
+build. It is a build of its own, outside corridor's workspace, so corridor has no Android code and no Android
+dependency.
+
 > [!NOTE]
 > Tailscale's docs say its SSH server takes the `none` method and that check mode gives a URL, but not which part of
 > SSH carries the URL, nor how long the server holds the login. herdr mobile's docs describe the same flow from a

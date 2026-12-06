@@ -1,0 +1,26 @@
+# The Android chat example's Rust half: corridor's client over a direct target, behind a small JNI API the app's
+# Kotlin calls. A workspace of its own, outside corridor's (its root `Cargo.toml` excludes it), so corridor's builds,
+# tests and dependency checks never see Android's: the Gradle build in `../app` builds it with `cargo ndk`.
+[package]
+name = "corridor-example-chat-android"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+corridor = { path = "../../..", features = ["direct-ssh"] }
+jni = "0.22.4"
+serde = { version = "1.0.229", features = ["derive"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+[profile.release]
+# Stripped here, so the app needs no NDK version of its own pinned for AGP to strip it.
+strip = true
+
+[workspace]

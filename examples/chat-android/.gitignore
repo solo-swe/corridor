@@ -1,0 +1,7 @@
+# Gradle's and Cargo's outputs, the Rust half's builds the app packs, and this machine's SDK location.
+.gradle/
+.kotlin/
+build/
+rust/target/
+app/src/main/jniLibs/
+local.properties
