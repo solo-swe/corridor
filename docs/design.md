@@ -954,7 +954,9 @@ stateDiagram-v2
   which calls are safe to repeat. The app retries reads, and asks the user about a change whose result it doesn't
   know.
 - **Subscriptions** are opened again by corridor after the reconnect. Each stream then yields `Resubscribed`, so the
-  app knows it missed events and reloads what it shows.
+  app knows it missed events and reloads what it shows: once, when the connection that opened it again has reached
+  the bridge (its HELLO, `Connected`), however many attempts failed before; and only for a subscription that ran on
+  the connection lost, not one whose first connection never reached the bridge.
 - **Detecting a drop:** `ServerAliveInterval` covers the TCP side. A `ping` stream (§5), opened once nothing has come
   from the bridge for 30 s, covers a bridge that hangs: if nothing comes in the 30 s after it, the link is lost.
 

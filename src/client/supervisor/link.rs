@@ -323,7 +323,17 @@ impl<T: Transport> Supervisor<T> {
             if !link.open(wanted.kind, Some(*ticket), wanted.payload.clone()) {
                 return;
             }
-            if std::mem::take(&mut wanted.resubscribe) {
+            // Before the HELLO the connection may yet fail: the app hears of it once the bridge is reached.
+            if link.hello && std::mem::take(&mut wanted.resubscribe) {
+                let _ = wanted.to_app.send(StreamEvent::Resubscribed);
+            }
+        }
+    }
+
+    /// Tells each subscription opened again on this connection, now that it reached the bridge, that it was.
+    fn tell_resubscribed(&mut self, link: &Link) {
+        for (ticket, wanted) in &mut self.wanted {
+            if link.by_ticket.contains_key(ticket) && std::mem::take(&mut wanted.resubscribe) {
                 let _ = wanted.to_app.send(StreamEvent::Resubscribed);
             }
         }
@@ -335,7 +345,10 @@ impl<T: Transport> Supervisor<T> {
         for (_, live) in link.live.drain() {
             let Some(ticket) = live.ticket else { continue };
             if live.kind == StreamKind::Subscribe {
-                if let Some(wanted) = self.wanted.get_mut(&ticket) {
+                // Only one that ran can have missed events; one whose connection never reached the bridge didn't.
+                if link.hello
+                    && let Some(wanted) = self.wanted.get_mut(&ticket)
+                {
                     wanted.resubscribe = true;
                 }
             } else if let Some(wanted) = self.wanted.remove(&ticket) {
@@ -466,6 +479,7 @@ impl<T: Transport> Supervisor<T> {
         link.hello = true;
         tracing::debug!(host = %host.hostname, "connected");
         self.state.send_replace(State::Connected(host.into()));
+        self.tell_resubscribed(link);
         None
     }
 

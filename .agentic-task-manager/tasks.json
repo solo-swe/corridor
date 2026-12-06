@@ -3507,14 +3507,14 @@
       "description": "Found on a phone (COR-47): a `.local` name resolving to the Mac's IPv4 address and an IPv6 link-local address the phone can't reach. `DirectSsh` tries the addresses one by one within one 15 s limit, so when the dead address comes first the attempt times out and the client reconnects, at random.\n\n## Change\nIn `src/transport/direct.rs`, connect as RFC 8305 says: the resolved addresses interleaved by family (IPv6 first, as the resolver orders them), a new attempt started 250 ms after the last one or as soon as it fails, the first to connect wins and the others are dropped; all within the connect limit. Design §4.5 says so.\n\n## Tests\nUnit tests of the racing with fake connectors: the first address dead (never answers) and the second live connects in ~250 ms; one refusing moves on at once; all failing gives the last error; none within the limit times out.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/transport/direct.rs",
         "docs/design.md"
       ],
       "created_at": "2026-12-06T07:05:36Z",
-      "updated_at": "2026-12-06T07:05:42Z",
+      "updated_at": "2026-12-06T07:10:51Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3526,7 +3526,44 @@
       "sprint": "Mobile Transport",
       "number": 50,
       "started_at": "2026-12-06T07:05:42Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "d82c0bc327218236f12c2c16da44ad0274a1d7e5",
+      "code_reviews": [
+        {
+          "id": "01a24a2d-bf1a-733d-aea7-2095a710aab0",
+          "ref": "CR-40"
+        }
+      ],
+      "review_requested_at": "2026-12-06T07:07:21Z",
+      "notes": [
+        {
+          "at": "2026-12-06T07:07:21Z",
+          "kind": "review",
+          "text": "CR-40: Direct SSH: race a host name’s addresses (Happy Eyeballs)",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T07:10:04Z",
+          "kind": "note",
+          "text": "Approved: in CR-40 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T07:10:51Z",
+          "kind": "outcome",
+          "text": "DirectSsh races a name’s addresses (RFC 8305: families interleaved, 250 ms stagger, a failure moving on at once); a dead IPv6 address costs 250 ms, not the attempt. Approved in CR-40.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T07:07:21Z",
+          "to": "2026-12-06T07:10:04Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T07:10:51Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a24a2c-22f7-7612-8d18-a390f38b059a",
@@ -3539,7 +3576,7 @@
       "description": "Found on a phone (COR-47): `Update::Resubscribed` is sent when the subscription's open is queued on a new link (`open_waiting` in `src/client/supervisor/link.rs`), before the connection has reached the bridge; each failed attempt gave the app another `Resubscribed`.\n\n## Change\nSend it once the link is up (the bridge's HELLO taken, the state `Connected`), once per lost-and-reopened subscription, however many attempts failed in between. Design §7 (or wherever `Resubscribed` is described) says when it comes.\n\n## Tests\nA subscription over a transport whose first attempts fail before the HELLO: no `Resubscribed` until the attempt that connects, then exactly one.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [],
       "files": [
         "src/client/supervisor/link.rs",
@@ -3547,7 +3584,7 @@
         "docs/design.md"
       ],
       "created_at": "2026-12-06T07:05:36Z",
-      "updated_at": "2026-12-06T07:05:36Z",
+      "updated_at": "2026-12-06T07:07:25Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3557,7 +3594,9 @@
         }
       ],
       "sprint": "Mobile Transport",
-      "number": 51
+      "number": 51,
+      "started_at": "2026-12-06T07:07:25Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a24a2c-22f7-7612-8d18-a39189ccc560",

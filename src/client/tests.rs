@@ -740,6 +740,50 @@ async fn a_lost_link_fails_calls_in_flight_and_opens_subscriptions_again() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_subscription_hears_resubscribed_once_and_only_when_the_bridge_is_reached_again() {
+    let (client, mut remote, mut opened) = connected().await;
+    let mut changes = client.subscribe(Watch::Forever).unwrap();
+    assert_eq!(remote.expect().await.1, 1);
+    remote.exit(None);
+    // Two attempts that end before the bridge's HELLO, each with the subscription's OPEN sent.
+    for _ in 0..2 {
+        state(&client, |s| matches!(s, State::Reconnecting { .. })).await;
+        client.retry();
+        let mut remote = opened.recv().await.unwrap();
+        remote.hello().await;
+        assert_eq!(remote.expect().await.1, 1);
+        remote.exit(None);
+    }
+    state(&client, |s| matches!(s, State::Reconnecting { .. })).await;
+    client.retry();
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    assert_eq!(remote.expect().await.1, 1);
+    remote.greet().await;
+    remote.send(Kind::Msg, 1, b"7").await;
+    assert_eq!(changes.next().await, Some(Ok(Update::Resubscribed)));
+    assert_eq!(changes.next().await, Some(Ok(Update::Event(7))));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_subscription_whose_first_connection_never_reached_the_bridge_isnt_resubscribed() {
+    let (client, mut opened) = client();
+    let mut changes = client.subscribe(Watch::Forever).unwrap();
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    assert_eq!(remote.expect().await.1, 1);
+    remote.exit(None);
+    state(&client, |s| matches!(s, State::Reconnecting { .. })).await;
+    client.retry();
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    assert_eq!(remote.expect().await.1, 1);
+    remote.greet().await;
+    remote.send(Kind::Msg, 1, b"3").await;
+    assert_eq!(changes.next().await, Some(Ok(Update::Event(3))));
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_backoff_doubles_while_the_host_stays_away_and_starts_over_once_connected() {
     let (client, mut opened) = client();
     for attempt in 1..=7 {

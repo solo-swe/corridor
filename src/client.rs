@@ -455,7 +455,8 @@ pub enum Update<E> {
     /// An event.
     Event(E),
     /// The subscription was opened again after a reconnect: events may have been missed, so the app reloads what it
-    /// shows.
+    /// shows. It comes once the new connection has reached the bridge, once per lost connection the subscription ran
+    /// on.
     Resubscribed,
 }
 
