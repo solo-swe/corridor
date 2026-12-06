@@ -126,11 +126,25 @@
       },
       {
         "id": "Tailscale Route",
-        "state": "active",
+        "state": "closed",
         "goal": "The Tailscale route over the system’s ssh, and Target::host, which picks plain SSH or Tailscale (docs/design.md §4.4)",
         "release": "0.3.0",
         "due": "2026-12-14",
-        "start": "2026-12-06T08:35:28Z"
+        "start": "2026-12-06T08:35:28Z",
+        "end": "2026-12-06T21:39:23Z",
+        "report": {
+          "done": [
+            "01a23587-2d96-73e1-9956-ae9e2961d990",
+            "01a24a79-8b02-74ee-94b0-72a8368a316e",
+            "01a24a91-aece-760e-92b6-b69f4867cda4",
+            "01a24a91-aece-760e-92b6-b6a03100e40b"
+          ],
+          "carried": [],
+          "added": [
+            "01a24a91-aece-760e-92b6-b69f4867cda4",
+            "01a24a91-aece-760e-92b6-b6a03100e40b"
+          ]
+        }
       },
       {
         "id": "Protocol Error Handling",
@@ -4243,7 +4257,7 @@
       "description": "[The design](docs/design.md) §4.4 (*Approval*), §8 (the approval URL's row), §10 (*The approval over the system's ssh*) and §12 item 19.\n\n## Change\n- `SystemSsh` answers `Transport::approval_url` as `DirectSsh` does: the first `https:` URL of the line, without trailing punctuation. Move `DirectSsh`'s parser to one function both use (it lives in `src/transport/direct.rs`, behind `direct-ssh`; the shared one must build without the feature).\n- Remove the unused `Error::TailscaleUnavailable` (never produced) and any `Target::tailscale` mention in the docs.\n- The README: the status table's *Routes* row (no Tailscale route planned; a Tailscale SSH host reached by `Target::ssh` or `Target::direct`, the approval over both), the security table's approval row with its tests, and the line on the Tailscale route's rules. `src/lib.rs`'s crate doc and `AGENTS.md`'s first paragraph where they say \"plain SSH and Tailscale routes\". The CHANGELOG's 0.3.0 entry.\n\n## Tests\n- `SystemSsh::approval_url`: an `https:` URL, its punctuation dropped, another scheme or none refused; Tailscale's banner line as `ssh` prints it.\n- A fake `ssh` (a script, as `over_ssh`'s tests use) that prints such a line to stderr, waits past the silence deadline, then runs the start command: `AwaitingApproval` with the URL, then `Connected`.\n- In the SSH test job (`tests/ssh.rs`, `tests/sshd/`): the container's `sshd` given a `Banner` file with an `https:` URL; the client passes through `AwaitingApproval` with it, then connects with its key, over `SystemSsh` and `DirectSsh`. Changing `tests/sshd/` is test setup, not `ci.yml`.\n\n## Release\n0.3.0 by AGENTS.md's release steps, once Hakan says so (the Release workflow, the sums, the tag; CI publishes).",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a24a91-aece-760e-92b6-b69f4867cda4"
       ],
@@ -4261,9 +4275,9 @@
         "Cargo.toml"
       ],
       "created_at": "2026-12-06T08:56:31Z",
-      "updated_at": "2026-12-06T19:37:23Z",
+      "updated_at": "2026-12-06T21:36:23Z",
       "created_by": "claude:3d78b292",
-      "updated_by": "Hakan Serce",
+      "updated_by": "claude:3d78b292",
       "sprint_history": [
         {
           "sprint": "Tailscale Route",
@@ -4300,11 +4314,17 @@
           "kind": "note",
           "text": "Approved: in CR-51 (round 1)",
           "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T21:36:23Z",
+          "kind": "outcome",
+          "text": "SystemSsh hands over the approval URL through the shared parser; TailscaleUnavailable removed; fake-ssh and container banner tests (green in CI). 0.3.0 published: corridor and corridor-bridges on crates.io, GitHub release v0.3.0. CR-51 approved.",
+          "by": "claude:3d78b292"
         }
       ],
       "started_at": "2026-12-06T18:55:43Z",
       "started_by": "claude:3d78b292",
-      "commit": "3e56af5550de9b4623ea0678900db3bf52c44d6a",
+      "commit": "b58e038d4c47fd69c92835e451b4d5e0db70d5e2",
       "code_reviews": [
         {
           "id": "01a24cb7-c87d-7104-b7fa-6a2f28c249c2",
@@ -4312,8 +4332,15 @@
         }
       ],
       "review_requested_at": "2026-12-06T18:57:22Z",
-      "review_state": "approved",
-      "reviewed_at": "2026-12-06T19:37:23Z"
+      "reviews": [
+        {
+          "from": "2026-12-06T18:57:22Z",
+          "to": "2026-12-06T19:37:23Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T21:36:23Z",
+      "completed_by": "claude:3d78b292"
     }
   ]
 }
