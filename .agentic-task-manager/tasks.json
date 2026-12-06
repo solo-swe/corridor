@@ -2743,7 +2743,7 @@
       "description": "The client's errors for [§3.1's three cases](docs/design.md#:~:text=Three%20ways%20to%20reach%20the%20wrong%20thing) and [§3.2](docs/design.md#32-the-client).\n\n## Change\n- `Error::VersionMismatch { versions, fix }`, `WrongApp { endpoint, expected, found }`, `NotCorridor { endpoint, reason }`, and `ProtocolViolation { reason }`, which replaces `ProtocolMismatch` everywhere (a protocol outside its patterns, a value that doesn't fit its types, a bridge exit 70).\n- `endpoint` is the protocol's `Endpoint`, which gains a `Display` (\"the Unix socket ~/…\", \"the loopback TCP port …\", \"the command …\", \"the library …\").\n- Each message says the fix in plain words (\"the remote side is version 2, and this app needs at least 3: update the app on the remote\"; \"… is the app notes, not chat: check the endpoint\").\n- Rustdoc and the README updated; the examples and tests that match `ProtocolMismatch` move to the new names.\n\n## Tests\nEach error's message and `is_retryable` (all four final); `Endpoint`'s display for each kind.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a23d97-9b26-74ec-9500-99dd975d525c"
       ],
@@ -2756,7 +2756,7 @@
         "README.md"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-06T22:26:46Z",
+      "updated_at": "2026-12-06T22:31:56Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2777,15 +2777,35 @@
         }
       ],
       "review_requested_at": "2026-12-06T22:26:46Z",
-      "review_state": "waiting",
       "notes": [
         {
           "at": "2026-12-06T22:26:46Z",
           "kind": "review",
           "text": "CR-53: The error set: VersionMismatch, WrongApp, NotCorridor, ProtocolViolation",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T22:31:50Z",
+          "kind": "note",
+          "text": "Approved: in CR-53 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T22:31:56Z",
+          "kind": "outcome",
+          "text": "ProtocolMismatch renamed ProtocolViolation; VersionMismatch, WrongApp, NotCorridor added with plain-word messages; Endpoint: Display. CR-53 approved.",
+          "by": "claude:3d78b292"
         }
-      ]
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T22:26:46Z",
+          "to": "2026-12-06T22:31:50Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T22:31:56Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23d97-9b26-74ec-9500-99dfcdecd56b",
@@ -2798,7 +2818,7 @@
       "description": "The client's side of [§5](docs/design.md#:~:text=The%20client%27s%20side) (*The client's side*: §3.1's three cases).\n\n## Change\nIn `client/supervisor/link.rs`'s HELLO check, in order:\n- the bridge's `error`: `endpoint_unavailable` → `EndpointUnavailable`; `not_corridor` → `NotCorridor`; `other_corridor` → `VersionMismatch` with `Versions::Corridor` (the bridge's and the library's ABI), `fix` the lower side;\n- another `corridor` wire → `VersionMismatch` with `Versions::Corridor`;\n- another `app.name` → `WrongApp`;\n- versions outside the range → `VersionMismatch` with `Versions::App`.\n\n`HostInfo::app_version` carries the endpoint's `VERSION` once connected. All are final (`Failed`); `retry()` tries again.\n\n## Tests\nUnit tests over a fake bridge for each case and each `Fix`; equal versions, an older client in range, an older remote in range, each side too old; `app_version` in `Connected`.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23d97-9b26-74ec-9500-99de2b4b84b4"
       ],
@@ -2808,7 +2828,7 @@
         "src/client/tests.rs"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-03T20:27:55Z",
+      "updated_at": "2026-12-06T22:31:56Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2818,7 +2838,9 @@
         }
       ],
       "sprint": "Protocol Error Handling",
-      "number": 36
+      "number": 36,
+      "started_at": "2026-12-06T22:31:56Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23d97-9b26-74ec-9500-99e0179827f8",
@@ -2831,7 +2853,7 @@
       "description": "The endpoint's side of [§3.3](docs/design.md#33-the-remote-side) and [§5](docs/design.md#:~:text=Streams%2C%20at%20the%20endpoint).\n\n## Change\n- `remote::serve` sends its HELLO first (with `compatible`), applies the range rule to the client's, and closes a client of another wire, another `NAME` or outside the range, logging which side is too old.\n- `Ctx::client_version()`: the client's `VERSION`, within the range.\n- `export!`'s `corridor_app` names `compatible`; the bridge passes it on for the client to check.\n- A command endpoint keeps answering with the client's own app (its version is the command's to check).\n\n## Tests\n`serve` with a client in range on each side, each side too old (the client still gets the endpoint's HELLO), another wire and another `NAME`; `client_version` in a handler; an exported library naming `compatible`.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a23d97-9b26-74ec-9500-99dd975d525c"
       ],
@@ -2842,7 +2864,7 @@
         "src/remote.rs"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-06T22:26:46Z",
+      "updated_at": "2026-12-06T22:33:32Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2854,7 +2876,44 @@
       "sprint": "Protocol Error Handling",
       "number": 37,
       "started_at": "2026-12-06T22:26:46Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "47c0855ac265beebd5f1b9fdf90b8df41efd257f",
+      "code_reviews": [
+        {
+          "id": "01a24d7a-96b3-702c-bb68-7302f67b81be",
+          "ref": "CR-54"
+        }
+      ],
+      "review_requested_at": "2026-12-06T22:30:09Z",
+      "notes": [
+        {
+          "at": "2026-12-06T22:30:09Z",
+          "kind": "review",
+          "text": "CR-54: The remote side: the range in serve, and Ctx::client_version",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T22:33:18Z",
+          "kind": "note",
+          "text": "Approved: in CR-54 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T22:33:32Z",
+          "kind": "outcome",
+          "text": "serve applies the range (OtherWire, OtherApp, OutOfRange naming the side too old); Ctx::client_version() is Option<u32>, None in a library or command endpoint. CR-54 approved.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T22:30:09Z",
+          "to": "2026-12-06T22:33:18Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T22:33:32Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23d97-9b26-74ec-9500-99e1dc061b2c",
@@ -2879,7 +2938,7 @@
         "bridge/src/library/tests.rs"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-03T20:27:55Z",
+      "updated_at": "2026-12-06T22:38:49Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2889,7 +2948,15 @@
         }
       ],
       "sprint": "Protocol Error Handling",
-      "number": 38
+      "number": 38,
+      "notes": [
+        {
+          "at": "2026-12-06T22:38:49Z",
+          "kind": "note",
+          "text": "COR-36 added `NOT_CORRIDOR`, `OTHER_CORRIDOR` and `EndError`’s optional `bridge`/`endpoint` to `src/wire/messages.rs`, and the client already maps them (and `bad_endpoint`, until this task removes it, to `NotCorridor`). Left here: the bridge sending them, removing `BAD_ENDPOINT`, and the ABI tests (now asserting `NotCorridor`) becoming `VersionMismatch` with their README names.",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a23d97-9b26-74ec-9500-99e2ef0e054e",

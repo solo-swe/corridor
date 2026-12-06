@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use corridor::{Error, RemoteError, State, Update};
+use corridor::{Endpoint, Error, Fix, RemoteError, State, Update, Versions};
 use tokio::time::timeout;
 
 use crate::fixture::{Fixture, Remote, Transport, wait_for};
@@ -44,25 +44,31 @@ pub async fn a_bridge_killed_mid_call_and_mid_subscription(transport: Transport)
 
 pub async fn a_version_mismatch(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Installed);
+    // This app (2) works only with version 2 and up; the remote side is version 1.
     let client = fixture.client::<NotesV2>();
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
-    assert!(
-        matches!(&failed, State::Failed(Error::ProtocolViolation { reason }) if reason.contains("notes 2")),
-        "{failed:?}"
-    );
-    assert!(matches!(
-        client.call(Call::Echo("hi".into())).await,
-        Err(Error::ProtocolViolation { .. })
-    ));
+    let mismatch = Error::VersionMismatch {
+        versions: Versions::App {
+            client: 2,
+            remote: 1,
+        },
+        fix: Fix::UpdateRemote,
+    };
+    assert_eq!(failed, State::Failed(mismatch.clone()));
+    assert_eq!(client.call(Call::Echo("hi".into())).await, Err(mismatch));
 }
 
 pub async fn a_name_mismatch(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Installed);
     let client = fixture.client::<Jots>();
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
-    assert!(
-        matches!(&failed, State::Failed(Error::ProtocolViolation { reason }) if reason.contains("notes")),
-        "{failed:?}"
+    assert_eq!(
+        failed,
+        State::Failed(Error::WrongApp {
+            endpoint: Endpoint::unix("~/notes.sock"),
+            expected: "jots".into(),
+            found: "notes".into(),
+        })
     );
 }
 

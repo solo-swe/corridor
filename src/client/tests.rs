@@ -8,7 +8,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 use tokio::time::{Instant, timeout};
 
 use super::*;
-use crate::RemoteError;
 use crate::remote::testing::{Call, Notes, Watch};
 use crate::transport::Channel;
 use crate::wire::flow::WINDOW;
@@ -17,6 +16,7 @@ use crate::wire::io::FrameReader;
 use crate::wire::messages::Hello;
 use crate::wire::preamble::{MAX_NOISE, PREAMBLE};
 use crate::wire::streams::{MAX_OPEN, StreamId};
+use crate::{Fix, RemoteError, Versions};
 
 #[cfg(all(unix, feature = "direct-ssh"))]
 mod over_direct;
@@ -567,31 +567,151 @@ async fn a_host_that_opens_a_stream_or_says_hello_twice_loses_the_link() {
     }
 }
 
+/// The endpoint's HELLO, as the bridge passes it on: `corridor` and the app's name, version and compatible.
+fn hello_of(corridor: u32, name: &str, version: u32, compatible: u32) -> Value {
+    json!({
+        "corridor": corridor,
+        "app": {"name": name, "version": version, "compatible": compatible},
+        "host": host_hello()["host"],
+    })
+}
+
+/// Greets a new client with `hello` and gives the state it settles in, `Connected` or `Failed`.
+async fn greeted_with(hello: &Value) -> State {
+    let (client, mut opened) = client();
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    remote.greet_with(hello).await;
+    state(&client, |s| {
+        matches!(s, State::Connected(_) | State::Failed(_))
+    })
+    .await
+}
+
+fn app_mismatch(client: u32, remote: u32, fix: Fix) -> Error {
+    Error::VersionMismatch {
+        versions: Versions::App { client, remote },
+        fix,
+    }
+}
+
+fn corridor_mismatch(client: u32, remote: u32, fix: Fix) -> Error {
+    Error::VersionMismatch {
+        versions: Versions::Corridor { client, remote },
+        fix,
+    }
+}
+
 #[tokio::test(start_paused = true)]
-async fn a_host_of_another_protocol_fails_the_connection_until_the_app_retries() {
-    let mismatched = [
-        json!({"corridor": 4, "app": {"name": "notes", "version": 3}, "host": host_hello()["host"]}),
-        json!({"corridor": 3, "app": {"name": "todos", "version": 3}, "host": host_hello()["host"]}),
-        json!({"corridor": 3, "app": {"name": "notes", "version": 4}, "host": host_hello()["host"]}),
-        json!({"corridor": 3, "app": {"name": "notes", "version": 3}}),
-        json!({"corridor": 3}),
+async fn a_host_the_app_cant_use_fails_the_connection_until_the_app_retries() {
+    // This client is `notes` 3, working with 3 and up.
+    let wrong_app = Error::WrongApp {
+        endpoint: Notes::ENDPOINT,
+        expected: "notes".into(),
+        found: "todos".into(),
+    };
+    let refused = [
+        (
+            hello_of(4, "notes", 3, 3),
+            corridor_mismatch(3, 4, Fix::UpdateClient),
+        ),
+        (
+            hello_of(2, "notes", 3, 3),
+            corridor_mismatch(3, 2, Fix::UpdateRemote),
+        ),
+        (hello_of(3, "todos", 3, 3), wrong_app),
+        (
+            hello_of(3, "notes", 2, 2),
+            app_mismatch(3, 2, Fix::UpdateRemote),
+        ),
+        (
+            hello_of(3, "notes", 5, 4),
+            app_mismatch(3, 5, Fix::UpdateClient),
+        ),
+        (
+            json!({"corridor": 3, "app": {"name": "notes", "version": 3}}),
+            Error::violation("the bridge's HELLO doesn't describe its machine"),
+        ),
     ];
-    for hello in mismatched {
+    for (hello, expected) in refused {
         let (client, mut opened) = client();
         let call = spawn_call(&client, Call::Echo("hi".into()));
         let mut remote = opened.recv().await.unwrap();
         remote.hello().await;
         remote.greet_with(&hello).await;
         let failed = state(&client, |s| matches!(s, State::Failed(_))).await;
-        let State::Failed(error @ Error::ProtocolViolation { .. }) = failed else {
-            panic!("{failed:?} for {hello}")
-        };
-        assert_eq!(call.await.unwrap(), Err(error.clone()));
-        assert_eq!(client.call(Call::Echo("hi".into())).await, Err(error));
+        assert_eq!(failed, State::Failed(expected.clone()), "{hello}");
+        assert!(!expected.is_retryable());
+        assert_eq!(call.await.unwrap(), Err(expected.clone()));
+        assert_eq!(client.call(Call::Echo("hi".into())).await, Err(expected));
         tokio::time::sleep(Duration::from_secs(3600)).await;
         assert!(opened.try_recv().is_err(), "it retried on its own");
         client.retry();
         assert!(opened.recv().await.is_some());
+    }
+    let undecodable = greeted_with(&json!({"corridor": 3})).await;
+    assert!(
+        matches!(undecodable, State::Failed(Error::ProtocolViolation { .. })),
+        "{undecodable:?}"
+    );
+}
+
+/// `notes` 3, which still works with a remote side of version 2.
+struct NotesFrom2;
+
+impl Protocol for NotesFrom2 {
+    const NAME: &'static str = "notes";
+    const VERSION: u32 = 3;
+    const COMPATIBLE: u32 = 2;
+    const ENDPOINT: crate::Endpoint = Notes::ENDPOINT;
+    type Call = Call;
+    type Reply = String;
+    type Subscribe = Watch;
+    type Event = u32;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_host_within_the_range_connects_and_its_version_is_known() {
+    // Equal versions, and a newer remote side that still works with this client (3).
+    for (hello, version) in [
+        (hello_of(3, "notes", 3, 3), 3),
+        (hello_of(3, "notes", 4, 3), 4),
+    ] {
+        let connected = greeted_with(&hello).await;
+        let State::Connected(info) = connected else {
+            panic!("{connected:?} for {hello}")
+        };
+        assert_eq!(info.app_version, version);
+        assert_eq!(info.hostname, "build-box");
+    }
+
+    // An older remote side (2) that this client (3, from 2) still works with; and one older than that.
+    for (remote_version, expected) in [(2, None), (1, Some(app_mismatch(3, 1, Fix::UpdateRemote)))]
+    {
+        let (remotes, mut opened) = mpsc::unbounded_channel();
+        let client = Builder::<NotesFrom2>::new(Target::local("/unused"))
+            .builds(install::Builds::new(Vec::new(), install::Sums::default()))
+            .connect_with(Fake { remotes })
+            .unwrap();
+        let mut remote = opened.recv().await.unwrap();
+        let ours = remote.hello().await;
+        assert_eq!((ours.app.version, ours.app.compatible), (3, 2));
+        remote
+            .greet_with(&hello_of(3, "notes", remote_version, remote_version))
+            .await;
+        let settled = client
+            .state()
+            .wait_for(|s| matches!(s, State::Connected(_) | State::Failed(_)))
+            .await
+            .unwrap()
+            .clone();
+        match expected {
+            None => assert!(
+                matches!(&settled, State::Connected(info) if info.app_version == 2),
+                "{settled:?}"
+            ),
+            Some(error) => assert_eq!(settled, State::Failed(error)),
+        }
     }
 }
 
@@ -1065,21 +1185,56 @@ async fn an_endpoint_the_bridge_cant_reach_fails_calls_as_retryable_and_is_tried
     state(&client, |s| matches!(s, State::Connected(_))).await;
 }
 
+/// The bridge's HELLO refusing the endpoint with `error`.
+fn refusal(error: &Value) -> Value {
+    let mut hello = host_hello();
+    hello["error"] = error.clone();
+    hello
+}
+
 #[tokio::test(start_paused = true)]
-async fn an_endpoint_that_doesnt_speak_the_wire_fails_the_connection() {
-    let (client, mut opened) = client();
-    let mut remote = opened.recv().await.unwrap();
-    remote.hello().await;
-    let mut refusal = host_hello();
-    refusal["error"] =
-        json!({"code": "bad_endpoint", "message": "began with a Msg", "retryable": false});
-    remote.greet_with(&refusal).await;
-    assert_eq!(
-        state(&client, |s| matches!(s, State::Failed(_))).await,
-        State::Failed(Error::violation(
-            "the bridge couldn't use the endpoint: began with a Msg"
-        ))
-    );
+async fn a_bridge_refusing_the_endpoint_fails_the_connection_with_what_it_said() {
+    let not_corridor = Error::NotCorridor {
+        endpoint: Notes::ENDPOINT,
+        reason: "began with a Msg".into(),
+    };
+    let refused = [
+        (
+            json!({"code": "not_corridor", "message": "began with a Msg", "retryable": false}),
+            not_corridor.clone(),
+        ),
+        // An older bridge's name for it.
+        (
+            json!({"code": "bad_endpoint", "message": "began with a Msg", "retryable": false}),
+            not_corridor,
+        ),
+        (
+            json!({"code": "other_corridor", "message": "ABI 2", "retryable": false, "bridge": 1, "endpoint": 2}),
+            corridor_mismatch(1, 2, Fix::UpdateClient),
+        ),
+        (
+            json!({"code": "other_corridor", "message": "ABI 1", "retryable": false, "bridge": 2, "endpoint": 1}),
+            corridor_mismatch(2, 1, Fix::UpdateRemote),
+        ),
+    ];
+    for (error, expected) in refused {
+        assert_eq!(
+            greeted_with(&refusal(&error)).await,
+            State::Failed(expected),
+            "{error}"
+        );
+    }
+    for error in [
+        json!({"code": "other_corridor", "message": "?", "retryable": false}),
+        json!({"code": "other_corridor", "message": "?", "retryable": false, "bridge": 1, "endpoint": 1}),
+        json!({"code": "no_such_code", "message": "?", "retryable": false}),
+    ] {
+        let failed = greeted_with(&refusal(&error)).await;
+        assert!(
+            matches!(failed, State::Failed(Error::ProtocolViolation { .. })),
+            "{error}: {failed:?}"
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

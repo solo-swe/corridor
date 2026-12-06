@@ -204,13 +204,13 @@ async fn a_library_of_another_abi_version_is_a_protocol_mismatch() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&error, Error::ProtocolViolation { reason } if reason.contains("ABI 99")),
+        matches!(&error, Error::NotCorridor { reason, .. } if reason.contains("ABI 99")),
         "{error:?}"
     );
 }
 
 #[tokio::test]
-async fn a_file_that_isnt_a_library_is_a_protocol_mismatch() {
+async fn a_file_that_isnt_a_library_is_not_corridor() {
     let home = Home::with(None);
     std::fs::write(home.0.join("lib/libtest.so"), b"not a library").unwrap();
     let error = home
@@ -219,7 +219,7 @@ async fn a_file_that_isnt_a_library_is_a_protocol_mismatch() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&error, Error::ProtocolViolation { reason } if reason.contains("doesn't load")),
+        matches!(&error, Error::NotCorridor { reason, .. } if reason.contains("doesn't load")),
         "{error:?}"
     );
 }

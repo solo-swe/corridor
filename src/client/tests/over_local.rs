@@ -287,16 +287,20 @@ impl Protocol for NotesV4 {
 }
 
 #[tokio::test]
-async fn an_endpoint_of_another_version_is_a_protocol_mismatch() {
+async fn an_endpoint_outside_the_range_is_a_version_mismatch() {
     let home = home_with_bridge();
     serve_endpoint(home.path());
     let client = connect::<NotesV4>(&home);
     let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
     assert_eq!(
         failed,
-        State::Failed(Error::violation(
-            "the endpoint speaks notes 3; this client speaks notes 4"
-        ))
+        State::Failed(Error::VersionMismatch {
+            versions: crate::Versions::App {
+                client: 4,
+                remote: 3
+            },
+            fix: crate::Fix::UpdateRemote,
+        })
     );
 }
 

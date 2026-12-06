@@ -101,6 +101,7 @@ where
             code: code.to_owned(),
             message,
             retryable: code == ENDPOINT_UNAVAILABLE,
+            ..EndError::default()
         }),
     };
 

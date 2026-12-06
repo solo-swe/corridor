@@ -396,6 +396,7 @@ pub(crate) fn end(id: StreamId, error: Option<RemoteError>) -> Frame {
             code: error.code().to_owned(),
             message: error.message().to_owned(),
             retryable: error.is_retryable(),
+            ..EndError::default()
         }),
     };
     let payload = to_payload(&end).expect("an END always serializes");
@@ -403,8 +404,7 @@ pub(crate) fn end(id: StreamId, error: Option<RemoteError>) -> Frame {
         let short = End {
             error: Some(EndError {
                 code: "too_large".into(),
-                message: String::new(),
-                retryable: false,
+                ..EndError::default()
             }),
         };
         Frame::new(

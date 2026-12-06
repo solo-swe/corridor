@@ -83,10 +83,13 @@ pub struct HostInfo {
     pub user: String,
     /// That user's home folder.
     pub home: String,
+    /// The remote side's [`VERSION`](crate::Protocol::VERSION), within the range this app works with: for an app
+    /// that adapts what it asks to an older remote side.
+    pub app_version: u32,
 }
 
-impl From<Host> for HostInfo {
-    fn from(host: Host) -> Self {
+impl HostInfo {
+    pub(crate) fn new(host: Host, app_version: u32) -> Self {
         Self {
             release: host.version.into(),
             os: host.os,
@@ -94,6 +97,7 @@ impl From<Host> for HostInfo {
             hostname: host.hostname,
             user: host.user,
             home: host.home,
+            app_version,
         }
     }
 }

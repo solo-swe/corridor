@@ -271,6 +271,7 @@ async fn an_endpoint_that_closes_before_its_hello_is_unavailable() {
             code: ENDPOINT_UNAVAILABLE.into(),
             message: "the Unix socket ~/notes.sock closed before its HELLO".into(),
             retryable: true,
+            ..EndError::default()
         }
     );
 }

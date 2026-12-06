@@ -392,6 +392,7 @@ impl<P: Protocol> Builder<P> {
             command: start::command(&version),
             builds: self.builds,
             version,
+            endpoint: P::ENDPOINT,
         };
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let (state_tx, state) = watch::channel(State::Connecting);

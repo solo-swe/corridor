@@ -31,6 +31,10 @@ pub(crate) struct Hello {
 pub(crate) const ENDPOINT_UNAVAILABLE: &str = "endpoint_unavailable";
 /// The code of a bridge's HELLO `error` when what answers at the endpoint doesn't speak corridor's wire.
 pub(crate) const BAD_ENDPOINT: &str = "bad_endpoint";
+/// The code of a bridge's HELLO `error` when what is at the endpoint isn't corridor at all (the design's §3.1).
+pub(crate) const NOT_CORRIDOR: &str = "not_corridor";
+/// The code of a bridge's HELLO `error` for a library of another ABI version, with the two versions.
+pub(crate) const OTHER_CORRIDOR: &str = "other_corridor";
 
 /// The app's protocol: its `NAME`, `VERSION` and `COMPATIBLE`. `compatible` is always sent; one a peer leaves out is
 /// its `version` (an exact match, as a peer without it checks), so the field needs no new wire (the design's §5).
@@ -97,12 +101,18 @@ pub(crate) struct End {
     pub(crate) error: Option<EndError>,
 }
 
-/// The handler's error, carried to the client.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The handler's error, carried to the client; or, in the bridge's HELLO, why it couldn't use the endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub(crate) struct EndError {
     pub(crate) code: String,
     pub(crate) message: String,
     pub(crate) retryable: bool,
+    /// `other_corridor` only: the bridge's ABI version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) bridge: Option<u32>,
+    /// `other_corridor` only: the library's ABI version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) endpoint: Option<u32>,
 }
 
 /// A value as a payload.
@@ -164,6 +174,7 @@ mod tests {
                 code: ENDPOINT_UNAVAILABLE.into(),
                 message: "nothing listens".into(),
                 retryable: true,
+                ..EndError::default()
             }),
             ..host_hello()
         };
@@ -215,6 +226,7 @@ mod tests {
                         code: "not_found".into(),
                         message: "no such note".into(),
                         retryable: false,
+                        ..EndError::default()
                     }),
                 })
                 .unwrap(),
@@ -265,6 +277,27 @@ mod tests {
                 br#"{"corridor":3,"app":{"name":"notes","version":3,"compatible":-1}}"#
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn an_other_corridor_error_carries_the_two_abi_versions_and_others_leave_them_out() {
+        let error: EndError = from_payload(
+            br#"{"code":"other_corridor","message":"m","retryable":false,"bridge":1,"endpoint":2}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (error.code.as_str(), error.bridge, error.endpoint),
+            (OTHER_CORRIDOR, Some(1), Some(2))
+        );
+        let plain = EndError {
+            code: NOT_CORRIDOR.into(),
+            message: "m".into(),
+            ..EndError::default()
+        };
+        assert_eq!(
+            to_payload(&plain).unwrap(),
+            br#"{"code":"not_corridor","message":"m","retryable":false}"#
         );
     }
 

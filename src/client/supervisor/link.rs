@@ -11,15 +11,17 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 
 use super::{Command, Error, Outcome, State, StreamEvent, Supervisor, Ticket};
-use crate::RemoteError;
+use crate::client::HostInfo;
+use crate::protocol::{Range, agree};
 use crate::transport::{Channel, Transport};
 use crate::wire::flow::RecvWindow;
 use crate::wire::frame::{Frame, Kind};
 use crate::wire::io::{FrameReader, FrameWriter, PreambleError};
 use crate::wire::messages::{
-    ENDPOINT_UNAVAILABLE, End, EndError, Hello, Open, StreamKind, WIRE_VERSION, from_payload,
-    to_payload,
+    BAD_ENDPOINT, ENDPOINT_UNAVAILABLE, End, EndError, Hello, NOT_CORRIDOR, OTHER_CORRIDOR, Open,
+    StreamKind, WIRE_VERSION, from_payload, to_payload,
 };
+use crate::{Fix, RemoteError, Versions};
 
 /// The bridge's exit code for a protocol failure, before or after its HELLO.
 const PROTOCOL_EXIT: i32 = 70;
@@ -456,30 +458,42 @@ impl<T: Transport> Supervisor<T> {
                 ))));
             }
         };
-        if hello.corridor != WIRE_VERSION {
-            return Some(StopReason::Failed(Error::violation(format!(
-                "the bridge speaks wire {}; this client speaks wire {WIRE_VERSION}",
-                hello.corridor
-            ))));
-        }
         if let Some(error) = hello.error {
-            return Some(if error.code == ENDPOINT_UNAVAILABLE {
-                StopReason::Unavailable(Error::EndpointUnavailable {
-                    reason: error.message,
-                })
-            } else {
-                StopReason::Failed(Error::violation(format!(
-                    "the bridge couldn't use the endpoint: {}",
-                    error.message
-                )))
-            });
+            return Some(self.refused(error));
         }
-        let app = &self.hello.app;
-        if (&hello.app.name, hello.app.version) != (&app.name, app.version) {
-            return Some(StopReason::Failed(Error::violation(format!(
-                "the endpoint speaks {} {}; this client speaks {} {}",
-                hello.app.name, hello.app.version, app.name, app.version
-            ))));
+        if hello.corridor != WIRE_VERSION {
+            return Some(StopReason::Failed(Error::VersionMismatch {
+                versions: Versions::Corridor {
+                    client: WIRE_VERSION,
+                    remote: hello.corridor,
+                },
+                fix: lower(WIRE_VERSION, hello.corridor),
+            }));
+        }
+        let ours = &self.hello.app;
+        if hello.app.name != ours.name {
+            return Some(StopReason::Failed(Error::WrongApp {
+                endpoint: self.start.endpoint,
+                expected: ours.name.to_string(),
+                found: hello.app.name.to_string(),
+            }));
+        }
+        let client = Range {
+            version: ours.version,
+            compatible: ours.compatible,
+        };
+        let remote = Range {
+            version: hello.app.version,
+            compatible: hello.app.compatible,
+        };
+        if let Err(fix) = agree(client, remote) {
+            return Some(StopReason::Failed(Error::VersionMismatch {
+                versions: Versions::App {
+                    client: ours.version,
+                    remote: hello.app.version,
+                },
+                fix,
+            }));
         }
         let Some(host) = hello.host else {
             return Some(StopReason::Failed(Error::violation(
@@ -488,9 +502,42 @@ impl<T: Transport> Supervisor<T> {
         };
         link.hello = true;
         tracing::debug!(host = %host.hostname, "connected");
-        self.state.send_replace(State::Connected(host.into()));
+        self.state
+            .send_replace(State::Connected(HostInfo::new(host, hello.app.version)));
         self.tell_resubscribed(link);
         None
+    }
+
+    /// What the bridge's HELLO `error` says of the endpoint (the design's §3.4).
+    fn refused(&self, error: EndError) -> StopReason {
+        let endpoint = self.start.endpoint;
+        match error.code.as_str() {
+            ENDPOINT_UNAVAILABLE => StopReason::Unavailable(Error::EndpointUnavailable {
+                reason: error.message,
+            }),
+            // `bad_endpoint` is the code's name before 0.4.0's bridge (COR-38).
+            NOT_CORRIDOR | BAD_ENDPOINT => StopReason::Failed(Error::NotCorridor {
+                endpoint,
+                reason: error.message,
+            }),
+            OTHER_CORRIDOR => StopReason::Failed(match (error.bridge, error.endpoint) {
+                (Some(bridge), Some(library)) if bridge != library => Error::VersionMismatch {
+                    versions: Versions::Corridor {
+                        client: bridge,
+                        remote: library,
+                    },
+                    fix: lower(bridge, library),
+                },
+                _ => Error::violation(format!(
+                    "the bridge said {endpoint} is of another corridor without two different versions: {}",
+                    error.message
+                )),
+            }),
+            code => StopReason::Failed(Error::violation(format!(
+                "the bridge refused {endpoint} with the unknown code {code}: {}",
+                error.message
+            ))),
+        }
     }
 
     fn on_msg(&mut self, link: &mut Link, id: StreamId, payload: Bytes) {
@@ -691,6 +738,15 @@ fn ended_why(exited: Option<&io::Result<Option<i32>>>, stderr: &[u8], ended: &st
         Some(Ok(Some(code))) => format!("{ended} (exit status {code})"),
         Some(Ok(None)) => format!("{ended} (killed by a signal)"),
         _ => ended.to_owned(),
+    }
+}
+
+/// Which side to update when corridor's versions differ (exactly, for the wire and the ABI): the lower one.
+fn lower(client: u32, remote: u32) -> Fix {
+    if client < remote {
+        Fix::UpdateClient
+    } else {
+        Fix::UpdateRemote
     }
 }
 

@@ -206,14 +206,14 @@ async fn a_library_of_another_abi_or_naming_no_app_is_a_mismatch() {
         let client = connect(&home, Some(opener));
         let error = client.call(Call::Echo("hi".into())).await.unwrap_err();
         assert!(
-            matches!(&error, Error::ProtocolViolation { reason } if reason.contains("~/lib/libnotes.so")),
+            matches!(&error, Error::NotCorridor { reason, .. } if reason.contains("~/lib/libnotes.so")),
             "{error:?}"
         );
     }
 }
 
 #[tokio::test]
-async fn a_library_of_another_app_is_the_clients_mismatch() {
+async fn a_library_of_another_app_is_the_wrong_app() {
     struct Other;
 
     impl Protocol for Other {
@@ -231,9 +231,13 @@ async fn a_library_of_another_app_is_the_clients_mismatch() {
         Client::<Other>::connect(in_memory_target(home.path().to_owned(), Some(open_notes)))
             .unwrap();
     let error = client.call(Call::Echo("hi".into())).await.unwrap_err();
-    assert!(
-        matches!(error, Error::ProtocolViolation { .. }),
-        "{error:?}"
+    assert_eq!(
+        error,
+        Error::WrongApp {
+            endpoint: crate::Endpoint::library("~/lib/libnotes.so"),
+            expected: "other".into(),
+            found: "notes".into(),
+        }
     );
 }
 

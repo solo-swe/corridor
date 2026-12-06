@@ -49,7 +49,8 @@ fn a_handler_error_a_bad_request_and_an_unknown_kind_end_with_an_error() {
         EndError {
             code: "nope".into(),
             message: "it failed".into(),
-            retryable: true
+            retryable: true,
+            ..EndError::default()
         }
     );
     for (kind, request) in [(abi::CALL, &b"not json"[..]), (9, br#""Fail""#)] {

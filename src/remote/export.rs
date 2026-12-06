@@ -240,7 +240,7 @@ impl Stream {
             let error = EndError {
                 code: "library_failed".into(),
                 message: "the library's handler panicked".into(),
-                retryable: false,
+                ..EndError::default()
             };
             (abi::ERROR, error_json(&error))
         } else {

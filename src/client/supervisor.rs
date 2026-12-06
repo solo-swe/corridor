@@ -13,6 +13,7 @@ use tokio::time::Instant;
 
 use super::install::{self, Builds, InstallResult};
 use super::{Error, State, backoff};
+use crate::Endpoint;
 use crate::names::Version;
 use crate::transport::{Transport, no_key_waiting};
 use crate::wire::messages::{Hello, StreamKind};
@@ -120,6 +121,8 @@ pub(crate) struct StartConfig {
     pub(crate) builds: Builds,
     /// corridor's version, which the install names and checks.
     pub(crate) version: Version,
+    /// The protocol's endpoint, which an error about it names.
+    pub(crate) endpoint: Endpoint,
 }
 
 /// How an install between connections ended.
