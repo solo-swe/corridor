@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.0
+
+Clients on Android and iOS: corridor's own SSH client, in the app's process.
+
+- **Direct SSH** (the `direct-ssh` feature, off by default): `Target::direct(host, user, folder)` connects with an
+  SSH client inside the app's process (`russh`), for a phone, which has no `ssh` command, or a desktop app that wants
+  no dependency on the system's. It logs in with `none` (a Tailscale SSH host, a check-mode approval included), the
+  app's key, or the app's password, each only when the server offers it; pins host keys in corridor's own
+  known-hosts file in the app's folder (`trust_host_key`, or `host_key(fingerprint)` in advance); and races a name's
+  addresses (Happy Eyeballs, RFC 8305), so an address the network can't route costs 250 ms. `SshKey` generates an
+  Ed25519 key, reads Ed25519 and ECDSA keys, and gives the line and the command that add it on the host. The bridge
+  and its install, the wire, the states and the API above the transport are unchanged.
+- **A Tailscale SSH host needs no `sshd`:** a desktop with Tailscale SSH (and Remote Login off, on a Mac) is reached
+  over the tailnet, the tailnet's policy deciding who logs in.
+- **`State::Reconnecting { attempt, at, why }`:** `why` says, in words to show, why the link was lost or the last
+  attempt failed. A match on `Reconnecting` that names its fields without `..` needs `why` added.
+- **`Update::Resubscribed`** comes once the subscription is open again on a connection that reached the bridge, not
+  when the reopen is merely queued, and not after attempts that never reached it.
+- **Examples:** `chat-direct` (the chat's client over a direct target, in a terminal) and `chat-android` (the same as
+  a small Android app, checked on a phone over the LAN and over Tailscale).
+- **CI:** builds `direct-ssh` for Android (`aarch64-linux-android`) and iOS (`aarch64-apple-ios`), and runs the
+  client against a real `sshd` in a container, over the system's `ssh` and over `Target::direct`.
+
+Not yet: the Tailscale route for desktop clients (through the `tailscale` CLI), Windows remotes.
+
 ## 0.1.0
 
 The first release of the library.

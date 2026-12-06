@@ -3289,7 +3289,7 @@
       "description": "§12 item 17, done with Hakan.\n\n- The Android chat example (COR-48) reaches a Mac over the LAN and over Tailscale. This settles the design's open note: which channel carries Tailscale's approval URL, and how long the server holds the login. Update §4.5 with what is found.\n- The README's status and security tables, and a `CHANGELOG.md` entry for 0.2.0.\n- Release 0.2.0 by the steps in AGENTS.md: the Release workflow, the sums committed, the tag. CI publishes; the maintainer approves the deployment.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a2409d-e049-702e-90bc-13410cf261cd",
         "01a2409d-e049-702e-90bc-1342daa7cd54",
@@ -3311,7 +3311,7 @@
         "src/client/install/SHA256SUMS"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-06T07:28:01Z",
+      "updated_at": "2026-12-06T07:31:34Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3348,7 +3348,9 @@
           "text": "Clean LAN run smooth: host key, password, install, chat, key login (sshd: Accepted publickey). Lock/wake and Wi-Fi drop found COR-54 (wrong reason for a dropped connection) and COR-55 (the app waits out the backoff). Next: repeat those two, then Tailscale and the release.",
           "by": "claude:3d78b292"
         }
-      ]
+      ],
+      "started_at": "2026-12-06T07:31:34Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a2437c-ae0d-738b-a095-f996a2937290",
@@ -3872,7 +3874,7 @@
       "description": "Found on a phone (COR-47): after unlocking, or Wi-Fi coming back, the app waited out corridor's backoff (5–13 s, up to 60 s after a long sleep).\n\n## Change\n- `MainActivity`: `Native.retry()` in `onStart`, and on `ConnectivityManager`'s default-network `onAvailable`.\n- The README: the app retries on both; events from while the screen was off reach the log when it comes back on, with that time.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a24a40-961d-7574-8a7b-df2c5ae5c733"
       ],
@@ -3881,7 +3883,7 @@
         "examples/chat-android/README.md"
       ],
       "created_at": "2026-12-06T07:27:56Z",
-      "updated_at": "2026-12-06T07:31:13Z",
+      "updated_at": "2026-12-06T07:31:34Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3893,7 +3895,44 @@
       "sprint": "Mobile Transport",
       "number": 55,
       "started_at": "2026-12-06T07:31:13Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "b24404f803d065887fa42c71836d89125639435b",
+      "code_reviews": [
+        {
+          "id": "01a24a43-c1e3-74e2-bcd6-41ee3ec81f3e",
+          "ref": "CR-45"
+        }
+      ],
+      "review_requested_at": "2026-12-06T07:31:24Z",
+      "notes": [
+        {
+          "at": "2026-12-06T07:31:24Z",
+          "kind": "review",
+          "text": "CR-45: chat-android: reconnect at once on screen and network return",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T07:31:29Z",
+          "kind": "note",
+          "text": "Approved: in CR-45 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T07:31:34Z",
+          "kind": "outcome",
+          "text": "The Android example calls retry() on coming back on screen and when Android reports a network, only while Reconnecting. Approved in CR-45.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T07:31:24Z",
+          "to": "2026-12-06T07:31:29Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T07:31:34Z",
+      "completed_by": "claude:3d78b292"
     }
   ]
 }

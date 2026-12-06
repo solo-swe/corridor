@@ -661,6 +661,11 @@ and a key that doesn't match is `HostKeyChanged`.
 
 - **A Mac** with Remote Login on (System Settings, General, Sharing), or **Linux** with `sshd`. The bridge's start
   and install commands are the same fixed strings, run by the remote's `sh -c`, so nothing about the remote changes.
+- **Or a Tailscale SSH host, with no `sshd` at all:** `tailscaled` answers port 22 on its tailnet address with its own
+  SSH server, inside the tunnel, so a Mac with Remote Login off (and nothing listening on port 22 on any network) is
+  reached over the tailnet, the tailnet's SSH policy deciding who logs in. It runs the start and install commands as
+  the user, as `sshd` does, and shows the machine's own host keys. For a phone reaching a desktop this is the setup
+  to recommend: no open port, no password, no key to copy, access granted and revoked in one place.
 - **Installing the bridge from a phone:** the embedded builds are Linux's, so a Linux remote is installed from them,
   uploaded over the session (§6.1, source 1). A Mac downloads its build from the release itself (source 2: macOS has
   `curl` and `shasum`). The client's own download (source 3) runs the system's `curl`, which a phone doesn't have, so
@@ -675,9 +680,9 @@ desktop's port 22:
   its tailnet address. Without the `tailscale` CLI there is no machine list and no tailnet host keys (§4.4): keys are
   pinned on first use as above. When the desktop runs **Tailscale SSH**, the `none` method is what logs in. A
   check-mode rule ("The SSH initialization provides a URL for signing in", in Tailscale's words) holds the login until
-  the user approves in a browser. Tailscale's docs don't say which part of SSH carries the URL, so corridor looks
-  wherever it can come: the SSH auth banner, which `russh` hands over, and the session's stderr before the bridge's
-  HELLO, as the `Tailscale` route reads `ssh`'s (§4.4). The transport writes the banner to the start command's
+  the user approves in a browser. The URL comes in the SSH auth banner, while the login is held (seen from a phone,
+  below); corridor also reads the session's stderr before the bridge's HELLO, as the `Tailscale` route reads `ssh`'s
+  (§4.4), since Tailscale's docs promise neither. The transport writes the banner to the start command's
   stderr, ahead of the command's own, as `ssh` prints one; the client reads each line of that stderr before the HELLO
   and asks the transport whether it asks for an approval. Only a transport whose logins can wait for one says yes
   (the direct one here), so over `OpenSsh` a URL on stderr stays text. Either way the client enters
@@ -710,11 +715,24 @@ Android Views; its Rust half, a `cdylib` with corridor and the `jni` crate, is b
 build. It is a build of its own, outside corridor's workspace, so corridor has no Android code and no Android
 dependency.
 
-> [!NOTE]
-> Tailscale's docs say its SSH server takes the `none` method and that check mode gives a URL, but not which part of
-> SSH carries the URL, nor how long the server holds the login. herdr mobile's docs describe the same flow from a
-> phone ("Approve this sign-in" with a link, then "the test carries on by itself") without saying either. The
-> real-tailnet check (§10) settles both for the direct transport before it relies on them.
+**What a phone does to a connection** (seen on Android 17, a Galaxy Z Fold5, against a Mac, before 0.2.0):
+
+- **Android cuts the network of an app that leaves the screen** (`blocked=APP_BACKGROUND` in its network policy):
+  locking the phone, or switching to another app, ends the session at once, and every attempt while the app is away
+  fails to resolve the host. The link is lost (`Reconnecting`, "the connection to … was lost") and the backoff grows
+  meanwhile. corridor doesn't watch the screen or the network; the app calls `retry()` when it comes back on screen
+  and when the platform reports a network again (`ConnectivityManager`'s callback on Android), as the example does,
+  and reconnects within a second rather than at the next attempt.
+- **A Tailscale approval in the phone's browser** puts the app in the background, so the held login is cut too. Once
+  the user approves and comes back, `retry()` logs in again, and the tailnet remembers the approval for its check
+  period, so that login goes through without a second URL. An app that wants the first login itself to carry on can
+  keep its network with a short foreground service while the approval waits; the example doesn't.
+- **The approval URL comes in the auth banner**, while the login is held: the drop above reached the client as the
+  server closing the connection while logging in, before any channel, where only a banner can carry text.
+- **How long Tailscale holds an unapproved login** wasn't measured (the approval was still remembered on the tries
+  meant to time it). corridor doesn't depend on it: a login isn't held to a time, and one the server drops is retried.
+- **A `.local` name** gives an IPv6 link-local address the phone can't route as well as the IPv4 one; racing the
+  addresses (above) makes that cost nothing.
 
 ## 5. The wire
 
@@ -1088,7 +1106,9 @@ and the `release` environment can hold it for the maintainer's approval.
   refused, and the memory of keys and passwords wiped on drop. The address check, as `Target::ssh`'s.
 - **Mobile builds:** CI checks that `corridor` with `direct-ssh` builds for `aarch64-linux-android` (the NDK's
   `clang`) and `aarch64-apple-ios` (on macOS). Running on a phone is checked by hand before the release, with a
-  small Android app against a Mac (§12).
+  small Android app against a Mac (§12): done for 0.2.0 over the LAN (by name and by address, password and key,
+  locking the phone, Wi-Fi off and on) and over Tailscale SSH (an approval, and with Remote Login off); what it found
+  is in §4.5.
 - **Real SSH:** an OpenSSH server in a container (a pinned image, by digest), on Linux CI only. Covered: an unknown
   key gives a fingerprint, a confirmed key connects, a changed key stops, a password-only account fails with
   `AuthFailed`, the install over real `ssh`, a dropped connection (stopping the container) reconnects
