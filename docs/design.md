@@ -250,7 +250,7 @@ remote.close().await;
 - **Nothing to configure about the bridge.** corridor installs, versions and starts it (§6); the app names only its
   target and, in its protocol, its endpoint.
 - **Errors** form a closed set: `LinkLost` (retryable), `HostKeyUnknown { fingerprint }`, `HostKeyChanged`,
-  `AuthFailed { reason }`, `TailscaleUnavailable`, `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
+  `AuthFailed { reason }`, `TailscaleUnavailable { reason }`, `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
   `VersionMismatch { versions, fix }` (versions outside each other's range, or another corridor wire at the
   endpoint, with the side to update), `WrongApp { endpoint, expected, found }` (another app's `NAME` at the
   endpoint), `NotCorridor { endpoint, reason }` (what is at the endpoint doesn't speak corridor),
@@ -527,40 +527,104 @@ is four things, and a `Route` trait supplies them:
 | **Logging in** | keys and the agent (`BatchMode=yes`) | the tailnet's identity: no key, no prompt |
 | **What `ssh` prints on stderr** | errors, mapped to `AuthFailed`, `HostKeyUnknown`, … | the same, plus the **approval** banner of a check-mode rule (below) |
 
-How the `Tailscale` route builds its command:
+**The target.** `Target::tailscale("build-box")` names a machine of the user's tailnet, by its MagicDNS name, short
+(`build-box`) or full (`build-box.tail1234.ts.net`), or by one of its tailnet addresses (`100.x`, `fd7a:…`).
+`.user("ana")` names the login, which the tailnet's policy maps; without it, `ssh`'s own default (the local user
+name), as `tailscale ssh` does. The machine's OS host name isn't accepted: it often differs from its MagicDNS name
+(seen: a Mac named `hakans-air-2` whose MagicDNS name is `mbair`), and the MagicDNS name is the one the tailnet's
+admin page and `tailscale status` show.
+
+**What the route reads, at each connect.** Each dial runs `tailscale status --json` again (held to 5 s), so a key or
+an address the tailnet changed, or a mode switched, is picked up by the next reconnect. From it the route takes:
+
+- the machine: the `Peer` whose `DNSName` (its first label, or all of it) or one of whose `TailscaleIPs` is the
+  target; this machine itself (`Self`) isn't one, since `status` reports no host keys for it;
+- whether it is `Online`;
+- its SSH host keys (`sshHostKeys`, present only for a machine with Tailscale SSH on): their presence is what marks a
+  machine as a Tailscale SSH host;
+- its first tailnet address, IPv4 if it has one, which is what `ssh` connects to: an address works whether or not
+  MagicDNS resolves on this machine;
+- whether this machine's `tailscaled` has a tunnel interface (`TUN`); `false` is userspace networking;
+- whether Tailscale is running at all (`BackendState`).
+
+How the `Tailscale` route builds its command, after `SystemSsh`'s common options (§4):
 
 ```text
-ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=<the tailnet's keys for this machine> \
-    [-o ProxyCommand='tailscale nc %h %p'] <user>@<machine's MagicDNS name> '<the fixed start command>'
+ssh -F none -T -o BatchMode=yes … -o StrictHostKeyChecking=yes \
+    -o UserKnownHostsFile='"<a file of this connection's>"' -o GlobalKnownHostsFile=none \
+    [-o ProxyCommand='<the tailscale CLI> nc %h %p'] [-l <user>] -- <the machine's tailnet address> '<the start command>'
 ```
 
-This is what `tailscale ssh` itself does, so corridor doesn't depend on that command's own options. The
-`ProxyCommand` is used only when `tailscaled` runs in userspace networking (no tunnel interface, so the machine's
-tailnet address isn't reachable directly). `tailscale status` reports that mode. The `tailscale` CLI is found on
-`PATH`, or in the macOS app's bundle (`/Applications/Tailscale.app/Contents/MacOS/Tailscale`). Without it, the route
-reports `TailscaleUnavailable`, and plain SSH still works.
+- **`-F none`:** no `~/.ssh/config` and no system configuration. The tailnet decides everything a route needs, and a
+  user's `Host *` (an `IdentityFile`, a `ProxyJump`, a `User`) has no say in it.
+- **The known-hosts file** holds one line per key the tailnet reports, for the address `ssh` connects to. It is
+  written with mode 0600 in a folder of corridor's for each connection (dialing again rewrites it) and deleted when the
+  client ends. A key goes in only if it reads as an OpenSSH public key (a known algorithm, then base64), so nothing
+  else from `status` reaches a file `ssh` reads. The user's own known-hosts files aren't read or written.
+- **Only the address and the user go into the command**, the address as `status` gave it once it parses as an IP
+  address, the user through the same check as a destination (§4): no name from the tailnet is ever an argument.
+- **`ProxyCommand` only in userspace networking** (`TUN` false), where the machine's tailnet address can't be reached
+  directly: `tailscale nc` carries the connection through `tailscaled`, as `tailscale ssh` does. `ssh` runs a
+  `ProxyCommand` through the user's shell, so the CLI's path goes in only when it is absolute and has nothing but
+  letters, digits and `/`, `.`, `_`, `-`; any other path is `TailscaleUnavailable` in that mode. Userspace networking
+  is Linux's and macOS's open-source `tailscaled` without a tunnel; on Windows the route always has the tunnel.
+- **Finding the CLI:** `tailscale` on `PATH`, else the macOS app's bundle
+  (`/Applications/Tailscale.app/Contents/MacOS/Tailscale`), else, on Windows, `tailscale.exe` in the Tailscale
+  install folder. It runs as an argument list, never through a shell, and its output is data (§8).
 
-**Approval (check mode).** When a rule asks for a fresh sign-in, the server holds the login and prints a banner with
-a URL. `ssh` waits, and `BatchMode` doesn't stop it, because nothing is prompted. The route reads the URL from
-stderr, and the client enters a new state, **`AwaitingApproval { url }`** (§7.1), for the app to show with a button
-that opens it. Once the user approves, the login goes on by itself, and for the policy's period later connections and
-reconnects need nothing. If the user doesn't approve, it ends when the server gives up, as `AuthFailed` with the
-reason.
+**When the route can't be used.**
 
-- **Without the `tailscale` CLI** (a phone, where the Tailscale app gives the network but no CLI): the route has no
-  machine list and no tailnet host keys. Machines are typed by their MagicDNS name, host keys are pinned on first use
-  as with `OpenSsh`, and login and approval work the same, over the in-process transport (`DirectSsh`, §4.5).
+| What `status` says | What the client does |
+|---|---|
+| no `tailscale` CLI, or it fails or doesn't answer in 5 s | `Failed(TailscaleUnavailable { reason })`: the app can offer plain SSH |
+| Tailscale stopped, or logged out (`BackendState` not `Running`) | `Reconnecting`, its `why` saying so: the user turns Tailscale on, which the OS reports as a network change, so the client retries at once (§7.1) |
+| no machine of that name or address | `Failed(TailscaleUnavailable { reason })` naming it |
+| the machine without Tailscale SSH (no host keys) | `Failed(TailscaleUnavailable { reason })`: it runs its own `sshd`, so `Target::ssh` at its MagicDNS name reaches it, keys, pinning and all |
+| the machine offline | `Reconnecting`, its `why` saying the machine is offline |
+
+`TailscaleUnavailable` gains its `reason`, as `AuthFailed` has one, so the app can say which of these it is.
+
+**Approval (check mode).** When a rule asks for a fresh sign-in, the server holds the login and sends the URL in the
+SSH auth banner (seen from a phone over Direct SSH, §4.5). `ssh` prints a banner to stderr at its default log level,
+and `BatchMode` doesn't stop the login, since nothing is prompted. The `Tailscale` route says yes to the client's
+question about each stderr line before the HELLO (`approval_url`, as `DirectSsh` does; the `OpenSsh` route says no,
+so a URL there stays text), and the client enters **`AwaitingApproval { url }`** (§7.1), an `https:` URL only, for
+the app to show with a button that opens it. Once the user approves, the login goes on by itself, and for the
+policy's period (12 hours by default) later connections and reconnects need nothing. If the user doesn't approve, it
+ends when the server gives up, which the client sees as `ssh` failing: `AuthFailed` with `ssh`'s reason when it says
+`Permission denied`, else a network error, retried.
+
+**A held login isn't silence.** Before the HELLO the client gives a silent link up after 60 s (a ping at 30 s,
+§7.2), which would cut a login waiting for the user. So while the client is in `AwaitingApproval` the link's
+silence deadline doesn't run; it starts again with the next frame (the HELLO). How long Tailscale holds an
+unapproved login isn't known (§4.5) and doesn't matter: corridor holds it as long as the server does, and `ssh`'s
+keep-alives, once logged in, cover a dead network as before. The same holds for `DirectSsh`, whose login isn't held
+to a time either (§4.5).
+
+- **A phone** has no `tailscale` CLI and no `ssh`: it reaches a tailnet machine with `Target::direct` at its MagicDNS
+  name or tailnet address (§4.5), the `none` method logging in on a Tailscale SSH host. `Target::tailscale` is this
+  route only, over the system's `ssh`; without the CLI it is `TailscaleUnavailable`.
 - **A machine on the tailnet that runs its own `sshd`** (Tailscale SSH off) is reached by the `OpenSsh` route at its
   MagicDNS name: keys, pinning and all. The tailnet's list still offers it, marked that way.
+- **Which machines are Tailscale SSH hosts:** Linux, and macOS with the open-source `tailscaled`; the macOS Tailscale
+  apps can't serve it (§4.5). Any desktop with the `tailscale` CLI, the macOS apps included, can be the client.
 - **Other networks later** (a ZeroTier, a cloud provider's own SSH such as `gcloud compute ssh`) would be more
   `Route`s: each finds machines, vouches for keys or not, and builds an `ssh` command. Neither the wire nor the app's
   code changes.
 - **What corridor doesn't do:** it runs no Tailscale library inside the app (`tsnet` is Go), edits no tailnet policy,
   and asks for no Tailscale credentials. It uses the `tailscale` CLI and the daemon the user already runs.
 
-> [!NOTE]
-> The approval banner's text and the holding behavior are read from Tailscale's docs and from how headscale
-> implements check mode. The Tailscale task (§12) checks them on a real tailnet before relying on them (§10).
+**The machine list, for the app.** `corridor::tailscale::machines().await` gives the tailnet's machines for an app to
+offer: each `Machine`'s MagicDNS name (short and full), its tailnet addresses, its OS, whether it is online and
+whether it runs Tailscale SSH (the ones `Target::tailscale` reaches), this machine excluded. It is the same `status`
+call, held to the same 5 s, and fails with `TailscaleUnavailable { reason }`. Everything in it is data from
+`tailscaled`, for the app to show.
+
+**`Target::host(host)`**, for an app that asks only for a host (COR-14): at each connect, when the `tailscale` CLI
+answers and `host` is a Tailscale SSH machine of the tailnet (by the names and addresses above), the client takes
+the `Tailscale` route; otherwise `OpenSsh`, with `host` as the destination, `~/.ssh/config` aliases and all. A
+tailnet machine without Tailscale SSH is `OpenSsh` at its MagicDNS name. `Client::route()` says which route the last
+connection took and the name it used, so an app can keep it and name that target next time.
 
 ### 4.5 Direct SSH: corridor's own SSH client, for a phone
 
@@ -954,7 +1018,7 @@ stateDiagram-v2
 - `Installing` carries the source of the build being installed and an upload's progress (bytes uploaded), so the app
   can show them.
 - `AwaitingApproval` carries the URL to open (§4.4). It never times out on corridor's side: the server decides how
-  long it holds the login.
+  long it holds the login, and the link's silence deadline doesn't run while it waits (§4.4).
 - `Connected` carries the bridge's HELLO (OS, CPU, user, host name, versions).
 - `Reconnecting` carries the attempt number, when the next one is, and why the link was lost or the last attempt
   failed, in words to show (`why`): the transport's error ("the server didn't answer in time"), else the last line
@@ -992,8 +1056,8 @@ further. Its answers are data.
 | No credentials stored | keys and passphrases stay with `ssh` and the agent (§4.1). With `DirectSsh`, the key and the password are the app's, kept in its platform's secure storage: corridor holds them in memory only while a client that uses them lives, wiped when dropped (`zeroize`), and never writes or logs them; it generates keys as Ed25519, and reads Ed25519 and ECDSA keys, with their passphrase (§4.5) |
 | Host keys pinned on first use; a changed key is a hard stop | §4.2 (the `OpenSsh` route); `DirectSsh` the same, in corridor's file in the folder the app gives, with the host key read in the key exchange before any credential is offered, and a fingerprint the app pins in advance accepted only when it matches (§4.5) |
 | Direct SSH asks for nothing but its exec channels | no pty, no agent, X11 or port forwarding; `none`, the app's key and the app's password as the only login methods, each only when the server offers it, never keyboard-interactive; the approval URL handed over only when it is `https:`; keep-alives ending a dead session; Ed25519 and ECDSA host keys, no RSA (ADR 0003) (§4.5) |
-| Over Tailscale, the tailnet is the trust anchor | the host keys and the login come from the user's own `tailscaled`, which the tailnet's control server authenticates; corridor writes those keys only to a per-connection known-hosts file and never into the user's files (§4.4) |
-| Output of `tailscale status` is data | a machine name goes into the `ssh` command only if it matches a host-name pattern (letters, digits, `-`, `.`), as one argument and never through a shell; the rest is handed to the app as data |
+| Over Tailscale, the tailnet is the trust anchor | the host keys and the login come from the user's own `tailscaled`, which the tailnet's control server authenticates; corridor writes those keys only to a per-connection known-hosts file (mode 0600, deleted with the client), never into the user's files, and reads none of the user's SSH configuration for the route (`-F none`) (§4.4) |
+| Output of `tailscale status` is data | no name from it goes into a command: `ssh` is given the machine's address only once it parses as an IP address, and a host key goes into the known-hosts file only once it reads as an OpenSSH public key; the CLI runs as an argument list, held to 5 s; its path goes into a `ProxyCommand` (userspace networking only) only when it is absolute and plain (letters, digits, `/`, `.`, `_`, `-`); the rest is handed to the app as data (§4.4) |
 | The approval URL is only handed over | `https:` only; corridor never fetches it, and the app opens it on the user's click |
 | No command built from untrusted strings | the install and start commands are fixed; only corridor's version, which matches a strict pattern, goes in (§6.2). The endpoint travels in the HELLO, as data; a command endpoint is run as an argument list, never through a shell, its program and arguments checked against their pattern |
 | What's installed is what was released | every build, whatever its source, is checked against the SHA-256 sums the client carries: before it is uploaded and again on the remote, and a download on the remote before it is run: the release's against the compiled-in `SHA256SUMS`, and a repository build's own bridge, compiled into the same client, against its own sum; a build without a sum is never installed; `--version` run before the rename; a `.part` file until then (§6.1, §6.2) |
@@ -1118,14 +1182,26 @@ and the `release` environment can hold it for the maintainer's approval.
   `CORRIDOR_TEST_SSH` names that folder. The same over `DirectSsh`, against OpenSSH's `sshd` (the cases in
   `tests/ssh.rs`, and the scenarios as a transport of their own), so the two SSH implementations are checked against
   each other. macOS and Windows CI run everything but this, with and without `direct-ssh`.
-- **The Tailscale route**, without a tailnet: a fake `tailscale` CLI that prints recorded `status --json` outputs
-  (machines online and offline, with and without Tailscale SSH, userspace networking, no CLI at all), checking the
-  machine list, the known-hosts file and the `ssh` command built for each. The approval banner is parsed from recorded
-  stderr, including a URL that isn't `https:`, which is refused. The container's sshd, given the fake tailnet's host
-  key, stands in for a Tailscale SSH server for the connection itself.
-- **On a real tailnet, by hand, before the first release that has the route:** connect with an accept rule, then
-  with a check rule (approve once, then reconnect with no prompt), and through userspace networking. A headscale
-  container could automate this later.
+- **A held login:** over a test transport and over `DirectSsh`'s test server, a login held for approval longer than
+  the silence deadline (the test's short timing) stays `AwaitingApproval` and connects once let go, rather than being
+  given up; and a link silent before its HELLO without an approval is still given up.
+- **The Tailscale route**, without a tailnet: a fake `tailscale` CLI (a script on `PATH`, as the install's fake
+  `curl` is) that prints recorded `status --json` outputs, shaped as a real one (`Self`, `Peer`, `TUN`,
+  `BackendState`): machines online and offline, with and without Tailscale SSH, found by short and full MagicDNS name
+  and by each address, an OS host name not accepted, userspace networking, Tailscale stopped, a CLI that fails or
+  hangs past 5 s, and no CLI at all; each case's state or error (the table in §4.4), the machine list, the
+  known-hosts file (its lines, its mode, gone with the client) and the `ssh` arguments (`-F none`, the address, `-l`,
+  the `ProxyCommand` only in userspace). Hostile output refused: a key that isn't an OpenSSH public key, an address
+  that isn't one, a name with shell characters (never in the command anyway), a CLI path that isn't plain in
+  userspace. The approval from recorded `ssh` stderr (Tailscale's banner), and a URL that isn't `https:` refused; the
+  `OpenSsh` route never asking for one. In the SSH test job, the container's `sshd` as a tailnet machine: the fake
+  CLI lists it at `127.0.0.1` with the container's host key, and the route connects with no question, while a fake
+  tailnet key that doesn't match it fails as a changed key would.
+- **On a real tailnet, by hand, before the first release that has the route:** from a desktop with the `tailscale`
+  CLI to another machine running Tailscale SSH (a Linux machine, or a Mac with the open-source `tailscaled`): connect
+  with an accept rule, then with a check rule (approve once, then reconnect with no prompt, and an approval held
+  past a minute), through userspace networking, and with Tailscale turned off and on. A headscale container could
+  automate this later.
 
 ## 11. Decisions
 
@@ -1137,8 +1213,10 @@ and the `release` environment can hold it for the maintainer's approval.
 4. **Password and 2FA hosts:** out of the first version: keys and the agent only (§4.1).
 5. **Windows remotes:** out of the first version (§3.4). Windows as the local machine works.
 6. **The test sshd:** a container in Linux CI (§10).
-7. **Tailscale:** a second route in the first version, through the `tailscale` CLI and system `ssh`, with check mode
-   handed to the app as `AwaitingApproval` (§4.4).
+7. **Tailscale:** a second route, through the `tailscale` CLI and system `ssh`, with check mode handed to the app as
+   `AwaitingApproval` (§4.4). The tailnet's host keys are trusted with no question, in a known-hosts file of the
+   connection's, and the route reads none of the user's SSH configuration; `ssh` is given only the machine's
+   address. A phone reaches a tailnet machine with `Target::direct` instead (§4.5).
 8. **Direct SSH's dependency:** `russh` with `ring` and without RSA, behind the feature `direct-ssh`, off by default;
    `cargo deny` checks the targets corridor builds for (ADR 0003).
 9. **Direct SSH's login:** the user gives a host, a user and a port; corridor tries `none` (Tailscale SSH), then the
@@ -1181,3 +1259,17 @@ Direct SSH (§4.5), for 0.2.0, in the sprint Mobile Transport:
     check on a phone.
 17. **On a phone, by hand:** the Android example reaching a Mac over the LAN and over Tailscale, before 0.2.0; and
     the README's status and security tables, the CHANGELOG, and 0.2.0 released.
+
+The Tailscale route (§4.4), for 0.3.0, in the sprint Tailscale Route (item 6, in detail):
+
+18. **A held login isn't silence:** the link's silence deadline paused in `AwaitingApproval`, over every transport,
+    with its tests.
+19. **The `tailscale` CLI and the machine list:** finding the CLI, running `status --json` held to 5 s, reading it
+    (machines, keys, addresses, `TUN`, `BackendState`) with every check of §8, `corridor::tailscale::machines()`, and
+    `TailscaleUnavailable { reason }`; the fake CLI and its recorded outputs.
+20. **The `Tailscale` route and `Target::tailscale`:** the route over `SystemSsh` (the command, the known-hosts file,
+    the `ProxyCommand` in userspace, the table of §4.4, `explain`, `approval_url`), with the fake CLI's tests.
+21. **The route in the SSH test job:** the container's `sshd` as a tailnet machine of the fake CLI.
+22. **`Target::host`** (COR-14): the route chosen at each connect, and `Client::route()`.
+23. **On a real tailnet, by hand,** before 0.3.0 (§10); the README's security table and the CHANGELOG, and 0.3.0
+    released.
