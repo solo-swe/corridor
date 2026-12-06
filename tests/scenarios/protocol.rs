@@ -29,13 +29,54 @@ impl Protocol for Notes {
     type Event = u32;
 }
 
-/// The same app at a later protocol version.
+/// The same app at a later protocol version, which works only with version 2 and up.
 pub struct NotesV2;
 
 impl Protocol for NotesV2 {
     const NAME: &'static str = "notes";
     const VERSION: u32 = 2;
     const ENDPOINT: Endpoint = ENDPOINT;
+    type Call = Call;
+    type Reply = String;
+    type Subscribe = Watch;
+    type Event = u32;
+}
+
+/// The same app at version 2, which still works with version 1.
+pub struct NotesV2From1;
+
+impl Protocol for NotesV2From1 {
+    const NAME: &'static str = "notes";
+    const VERSION: u32 = 2;
+    const COMPATIBLE: u32 = 1;
+    const ENDPOINT: Endpoint = ENDPOINT;
+    type Call = Call;
+    type Reply = String;
+    type Subscribe = Watch;
+    type Event = u32;
+}
+
+/// The same app, but expecting events of another type than its remote side sends: a client that breaks the protocol.
+pub struct NotesTextEvents;
+
+impl Protocol for NotesTextEvents {
+    const NAME: &'static str = "notes";
+    const VERSION: u32 = 1;
+    const ENDPOINT: Endpoint = ENDPOINT;
+    type Call = Call;
+    type Reply = String;
+    type Subscribe = Watch;
+    type Event = String;
+}
+
+/// The same app, its endpoint a library in the remote's home: what the scenarios' bridge loads there is decided by
+/// the file's contents (`fixture::open_library`).
+pub struct NotesLibrary;
+
+impl Protocol for NotesLibrary {
+    const NAME: &'static str = "notes";
+    const VERSION: u32 = 1;
+    const ENDPOINT: Endpoint = Endpoint::library("~/libnotes.so");
     type Call = Call;
     type Reply = String;
     type Subscribe = Watch;
@@ -136,6 +177,32 @@ impl Protocol for Jots {
     type Event = u32;
 }
 
+/// Another app, whose endpoint is the TCP port `notes` listens on.
+pub struct JotsTcp;
+
+impl Protocol for JotsTcp {
+    const NAME: &'static str = "jots";
+    const VERSION: u32 = 1;
+    const ENDPOINT: Endpoint = Endpoint::tcp(TCP_PORT);
+    type Call = Call;
+    type Reply = String;
+    type Subscribe = Watch;
+    type Event = u32;
+}
+
+/// Another app, whose endpoint is the library `notes` loads.
+pub struct JotsLibrary;
+
+impl Protocol for JotsLibrary {
+    const NAME: &'static str = "jots";
+    const VERSION: u32 = 1;
+    const ENDPOINT: Endpoint = NotesLibrary::ENDPOINT;
+    type Call = Call;
+    type Reply = String;
+    type Subscribe = Watch;
+    type Event = u32;
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Call {
     Echo(String),
@@ -148,6 +215,8 @@ pub enum Call {
     /// How many bytes the bytes streams have written so far.
     Written,
     Bytes(usize),
+    /// The client's version, as the remote side's handler sees it (`Ctx::client_version`), in `Debug` form.
+    ClientVersion,
     /// A bytes stream of this many bytes, one 128 KiB piece (a whole `DATA` frame) repeated: costs the endpoint nothing
     /// to make, for the benchmarks.
     Fill(usize),
@@ -182,9 +251,10 @@ impl<P> Handle<P> for Handler
 where
     P: Protocol<Call = Call, Reply = String, Subscribe = Watch, Event = u32>,
 {
-    async fn call(&self, call: Call, _ctx: &Ctx) -> Result<String, RemoteError> {
+    async fn call(&self, call: Call, ctx: &Ctx) -> Result<String, RemoteError> {
         match call {
             Call::Echo(text) => Ok(text),
+            Call::ClientVersion => Ok(format!("{:?}", ctx.client_version())),
             Call::Fail => Err(RemoteError::new("nope", "it failed").retryable()),
             Call::Big(len) => Ok("x".repeat(len)),
             Call::Sleep(ms) => {

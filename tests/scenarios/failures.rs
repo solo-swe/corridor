@@ -1,12 +1,13 @@
-//! Failures: the handler's, the bridge's, the endpoint's, the protocol's, and the app's own cancels.
+//! Failures: the handler's, the bridge's, the endpoint's, the protocol's, and the app's own cancels. Versions and the
+//! wrong endpoints are in `versions.rs` and `wrong_endpoint.rs`.
 
 use std::time::Duration;
 
-use corridor::{Endpoint, Error, Fix, RemoteError, State, Update, Versions};
+use corridor::{Error, RemoteError, State, Update};
 use tokio::time::timeout;
 
 use crate::fixture::{Fixture, Remote, Transport, wait_for};
-use crate::protocol::{Call, Jots, Notes, NotesV2, Watch};
+use crate::protocol::{Call, Notes, Watch};
 
 pub async fn a_handler_error(transport: Transport) {
     let fixture = Fixture::new(transport, Remote::Installed);
@@ -39,36 +40,6 @@ pub async fn a_bridge_killed_mid_call_and_mid_subscription(transport: Transport)
     assert_eq!(
         client.call(Call::Echo("back".into())).await,
         Ok("back".into())
-    );
-}
-
-pub async fn a_version_mismatch(transport: Transport) {
-    let fixture = Fixture::new(transport, Remote::Installed);
-    // This app (2) works only with version 2 and up; the remote side is version 1.
-    let client = fixture.client::<NotesV2>();
-    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
-    let mismatch = Error::VersionMismatch {
-        versions: Versions::App {
-            client: 2,
-            remote: 1,
-        },
-        fix: Fix::UpdateRemote,
-    };
-    assert_eq!(failed, State::Failed(mismatch.clone()));
-    assert_eq!(client.call(Call::Echo("hi".into())).await, Err(mismatch));
-}
-
-pub async fn a_name_mismatch(transport: Transport) {
-    let fixture = Fixture::new(transport, Remote::Installed);
-    let client = fixture.client::<Jots>();
-    let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
-    assert_eq!(
-        failed,
-        State::Failed(Error::WrongApp {
-            endpoint: Endpoint::unix("~/notes.sock"),
-            expected: "jots".into(),
-            found: "notes".into(),
-        })
     );
 }
 

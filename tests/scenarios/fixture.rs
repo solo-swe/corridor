@@ -14,7 +14,7 @@ use std::time::Duration;
 use corridor::{Client, Protocol, State, Target};
 use tokio::time::timeout;
 
-use crate::protocol::{Handler, Notes, NotesTcp, TCP_PORT};
+use crate::protocol::{Handler, Notes, NotesTcp, NotesV2, NotesV2From1, TCP_PORT};
 
 #[cfg(feature = "direct-ssh")]
 #[path = "direct_server.rs"]
@@ -28,8 +28,16 @@ mod direct_server;
 pub fn as_remote() -> Option<ExitCode> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
-        Some("corridor" | "--version") => Some(corridor::__private::bridge_main()),
-        Some("endpoint") => Some(endpoint_main(&args.next().expect("the socket's path"))),
+        Some("corridor" | "--version") => Some(corridor::__private::bridge_main_with(open_library)),
+        Some("endpoint") => {
+            let socket = args.next().expect("the socket's path");
+            let app = args.next().unwrap_or_else(|| "notes".into());
+            Some(endpoint_main(&socket, &app))
+        }
+        Some("fake-endpoint") => Some(fake_endpoint_main(
+            &args.next().expect("where it listens"),
+            &args.next().expect("how it behaves"),
+        )),
         Some("endpoint-tcp") => Some(endpoint_tcp_main()),
         Some("raw-source") => Some(raw_source_main(&args.next().expect("the socket's path"))),
         Some("raw-relay") => Some(raw_relay_main(&args.next().expect("the socket's path"))),
@@ -108,19 +116,161 @@ fn raw_relay_main(socket: &str) -> ExitCode {
     }
 }
 
-/// Serves the suite's protocol at `socket` until killed.
-fn endpoint_main(socket: &str) -> ExitCode {
+/// Serves the suite's protocol at `socket` until killed, as `app`: `notes` (version 1), `notes-2` (2, working with 2
+/// and up) or `notes-2-from-1` (2, working with 1 and up).
+fn endpoint_main(socket: &str, app: &str) -> ExitCode {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
     runtime.block_on(async {
         let listener = tokio::net::UnixListener::bind(socket).unwrap();
-        corridor::remote::serve::<Notes, _>(listener, Handler::default())
-            .await
-            .unwrap();
+        let served = match app {
+            "notes" => corridor::remote::serve::<Notes, _>(listener, Handler::default()).await,
+            "notes-2" => corridor::remote::serve::<NotesV2, _>(listener, Handler::default()).await,
+            "notes-2-from-1" => {
+                corridor::remote::serve::<NotesV2From1, _>(listener, Handler::default()).await
+            }
+            other => panic!("no app {other}"),
+        };
+        served.unwrap();
     });
     ExitCode::SUCCESS
+}
+
+/// What isn't corridor, or speaks another wire, listening at `at` (a Unix socket's path, or `tcp` for the loopback
+/// port [`TCP_PORT`]) until killed. On each connection, as `behavior` says:
+///
+/// - `writes-first`: an SSH server's banner, at once, then reads until the other side ends;
+/// - `waits`: reads what comes first, then answers as an HTTP server does to what it can't read, and closes;
+/// - `noise`: a line of text, then reads until the other side ends;
+/// - `other-wire`: a HELLO of corridor's wire 99, as an endpoint would greet, then reads until the other side ends.
+fn fake_endpoint_main(at: &str, behavior: &str) -> ExitCode {
+    use std::io::{Read, Write};
+
+    fn serve(mut connection: impl Read + Write, behavior: &str) {
+        let mut buffer = [0; 4096];
+        let first: Vec<u8> = match behavior {
+            "writes-first" => b"SSH-2.0-OpenSSH_9.6\r\n".to_vec(),
+            "waits" => {
+                let _ = connection.read(&mut buffer);
+                let _ = connection.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+                return;
+            }
+            "noise" => b"hello, this is not corridor\n".to_vec(),
+            "other-wire" => {
+                let payload = br#"{"corridor":99,"app":{"name":"notes","version":1}}"#;
+                let len = u32::try_from(1 + 4 + payload.len()).unwrap();
+                [&len.to_le_bytes()[..], &[1], &0_u32.to_le_bytes(), payload].concat()
+            }
+            other => panic!("no behavior {other}"),
+        };
+        if connection.write_all(&first).is_err() {
+            return;
+        }
+        while matches!(connection.read(&mut buffer), Ok(n) if n > 0) {}
+    }
+
+    let behavior = behavior.to_owned();
+    if at == "tcp" {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", TCP_PORT)).unwrap();
+        for connection in listener.incoming().flatten() {
+            let behavior = behavior.clone();
+            std::thread::spawn(move || serve(connection, &behavior));
+        }
+    } else {
+        let listener = std::os::unix::net::UnixListener::bind(at).unwrap();
+        for connection in listener.incoming().flatten() {
+            let behavior = behavior.clone();
+            std::thread::spawn(move || serve(connection, &behavior));
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// The scenarios' library loader, for the bridge: what is "loaded" is decided by the file's contents, so each of the
+/// loader's answers can be had without building libraries. `notes` and `jots` are those apps' handlers, exported as
+/// `corridor::remote::export!` does and called as a loaded library is; `other-abi` is a library of another ABI version;
+/// `no-functions` one without the ABI's functions; `no-app` one naming no app; anything else no library at all. The
+/// bridge program's own loader, over real libraries, is tested in `bridge/`.
+fn open_library(path: &Path) -> std::io::Result<Box<dyn corridor::__private::Library>> {
+    use std::io::{Error, ErrorKind};
+
+    use corridor::__private::export::exported;
+    use corridor::__private::{OtherAbi, abi};
+
+    use crate::protocol::Jots;
+
+    let contents =
+        fs::read(path).map_err(|_| Error::new(ErrorKind::NotFound, "no file is there"))?;
+    match contents.as_slice() {
+        b"notes" => Ok(Box::new(InProcess(
+            exported::<Notes, _>(Handler::default()),
+        ))),
+        b"jots" => Ok(Box::new(InProcess(exported::<Jots, _>(Handler::default())))),
+        b"other-abi" => Err(Error::new(
+            ErrorKind::InvalidData,
+            OtherAbi {
+                library: abi::VERSION + 1,
+            },
+        )),
+        b"no-functions" => Err(Error::new(
+            ErrorKind::InvalidData,
+            "it has no corridor_app: symbol not found",
+        )),
+        b"no-app" => Ok(Box::new(Nameless)),
+        _ => Err(Error::new(
+            ErrorKind::InvalidData,
+            "it doesn't load as a shared library: invalid ELF header",
+        )),
+    }
+}
+
+/// An exported handler, called as a loaded library.
+struct InProcess(Box<dyn corridor::__private::export::Serve>);
+
+impl corridor::__private::Library for InProcess {
+    fn app(&self) -> Vec<u8> {
+        self.0.app().to_vec()
+    }
+
+    fn open(
+        &self,
+        kind: corridor::__private::StreamKind,
+        request: &[u8],
+    ) -> std::io::Result<Box<dyn corridor::__private::LibraryStream>> {
+        Ok(Box::new(InProcessStream(self.0.open(kind.code(), request))))
+    }
+}
+
+struct InProcessStream(Box<corridor::__private::export::Stream>);
+
+impl corridor::__private::LibraryStream for InProcessStream {
+    fn next(&self) -> corridor::__private::Item {
+        let (code, bytes) = self.0.next();
+        corridor::__private::Item::from_abi(code, bytes)
+    }
+
+    fn cancel(&self) {
+        self.0.cancel();
+    }
+}
+
+/// A library that names no app.
+struct Nameless;
+
+impl corridor::__private::Library for Nameless {
+    fn app(&self) -> Vec<u8> {
+        b"{}".to_vec()
+    }
+
+    fn open(
+        &self,
+        _kind: corridor::__private::StreamKind,
+        _request: &[u8],
+    ) -> std::io::Result<Box<dyn corridor::__private::LibraryStream>> {
+        Err(std::io::Error::other("never opened"))
+    }
 }
 
 /// Serves the suite's protocol on the loopback TCP port [`TCP_PORT`] until killed.
@@ -443,10 +593,56 @@ impl Fixture {
     /// Starts the endpoint, serving the suite's protocol, and returns once it listens. It runs until the fixture is
     /// dropped.
     pub fn serve(&self) {
+        self.serve_as("notes");
+    }
+
+    /// Starts the endpoint at the suite's `~/notes.sock` as `app` (`notes`, `notes-2` or `notes-2-from-1`), and
+    /// returns once it listens. It runs until the fixture is dropped.
+    pub fn serve_as(&self, app: &str) {
+        self.start_at_socket(&["endpoint", "{socket}", app]);
+    }
+
+    /// Starts something that isn't the app's endpoint at the suite's `~/notes.sock`, behaving as `behavior` says
+    /// (`fake_endpoint_main`), and returns once it listens.
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
+    pub fn serve_fake(&self, behavior: &str) {
+        self.start_at_socket(&["fake-endpoint", "{socket}", behavior]);
+    }
+
+    /// Starts something that isn't corridor on the loopback TCP port [`TCP_PORT`], behaving as `behavior` says
+    /// (`fake_endpoint_main`), and returns once it listens.
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
+    pub fn serve_fake_tcp(&self, behavior: &str) {
+        self.start_on_tcp(&["fake-endpoint", "tcp", behavior]);
+    }
+
+    /// Writes the file the scenarios' library loader reads at `~/libnotes.so`: what it holds says what is loaded
+    /// (`open_library`).
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
+    pub fn put_library(&self, contents: &str) {
+        fs::write(self.home.path().join("libnotes.so"), contents).unwrap();
+    }
+
+    /// Starts this binary with `args` (`{socket}` standing for `~/notes.sock`), and returns once the socket is there.
+    fn start_at_socket(&self, args: &[&str]) {
         let socket = self.home.path().join("notes.sock");
         let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("endpoint")
-            .arg(&socket)
+            .args(args.iter().map(|arg| {
+                if *arg == "{socket}" {
+                    socket.as_os_str().to_owned()
+                } else {
+                    (*arg).into()
+                }
+            }))
             .spawn()
             .unwrap();
         self.endpoints.lock().unwrap().push(child);
@@ -459,15 +655,10 @@ impl Fixture {
         panic!("the endpoint didn't start listening");
     }
 
-    /// Starts an endpoint serving the suite's protocol on the loopback TCP port [`TCP_PORT`], and returns once it
-    /// listens. It runs until the fixture is dropped.
-    #[allow(
-        dead_code,
-        reason = "used by the scenarios, not the benchmarks, which share this fixture"
-    )]
-    pub fn serve_tcp(&self) {
+    /// Starts this binary with `args`, and returns once the loopback TCP port [`TCP_PORT`] takes connections.
+    fn start_on_tcp(&self, args: &[&str]) {
         let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("endpoint-tcp")
+            .args(args)
             .spawn()
             .unwrap();
         self.endpoints.lock().unwrap().push(child);
@@ -479,6 +670,16 @@ impl Fixture {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the TCP endpoint didn't start listening");
+    }
+
+    /// Starts an endpoint serving the suite's protocol on the loopback TCP port [`TCP_PORT`], and returns once it
+    /// listens. It runs until the fixture is dropped.
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
+    pub fn serve_tcp(&self) {
+        self.start_on_tcp(&["endpoint-tcp"]);
     }
 
     /// Writes an executable `script` at `name` in the remote's home.

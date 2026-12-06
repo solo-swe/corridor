@@ -2963,7 +2963,7 @@
       "description": "The bridge's rows of [§3.4's table](docs/design.md#:~:text=What%20goes%20wrong%20%7C%20What%20the%20bridge%20does) and the HELLO's `error` codes in [§5](docs/design.md#5-the-wire).\n\n## Change\n- `bad_endpoint` becomes `not_corridor`: no HELLO as the endpoint's first frame, a file that isn't a library, a library without the ABI's functions or naming no app.\n- A new `other_corridor`, with `bridge` and `endpoint` (the two ABI versions), for a library of another ABI version: the loader in `bridge/src/library.rs` reports it as a typed error the relay recognizes, not a sentence.\n- A client and its bridge are one corridor version, so no wire bump; the golden vectors for the refusals change.\n\n## Tests\nThe relay's refusals with each code; the bridge program's loader on a library of another ABI (`bridge/test-library`'s `wrong-abi`), a file that isn't a library, and one naming no app.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a23d97-9b26-74ec-9500-99de2b4b84b4"
       ],
@@ -2975,7 +2975,7 @@
         "bridge/src/library/tests.rs"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-06T22:39:08Z",
+      "updated_at": "2026-12-06T22:57:58Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2992,10 +2992,45 @@
           "kind": "note",
           "text": "COR-36 added `NOT_CORRIDOR`, `OTHER_CORRIDOR` and `EndError`’s optional `bridge`/`endpoint` to `src/wire/messages.rs`, and the client already maps them (and `bad_endpoint`, until this task removes it, to `NotCorridor`). Left here: the bridge sending them, removing `BAD_ENDPOINT`, and the ABI tests (now asserting `NotCorridor`) becoming `VersionMismatch` with their README names.",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T22:44:49Z",
+          "kind": "review",
+          "text": "CR-56: The bridge: not_corridor, and other_corridor for a library of another ABI",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T22:57:53Z",
+          "kind": "note",
+          "text": "Approved: in CR-56 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T22:57:58Z",
+          "kind": "outcome",
+          "text": "not_corridor replaces bad_endpoint; other_corridor with both ABI versions from a typed OtherAbi; CR-56 approved.",
+          "by": "claude:3d78b292"
         }
       ],
       "started_at": "2026-12-06T22:39:08Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "f73e79103a47e5637db6c00aa69016a9042b8418",
+      "code_reviews": [
+        {
+          "id": "01a24d88-0385-75a8-879d-301628d7aa9d",
+          "ref": "CR-56"
+        }
+      ],
+      "review_requested_at": "2026-12-06T22:44:49Z",
+      "reviews": [
+        {
+          "from": "2026-12-06T22:44:49Z",
+          "to": "2026-12-06T22:57:53Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T22:57:58Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23d97-9b26-74ec-9500-99e2ef0e054e",
@@ -3008,7 +3043,7 @@
       "description": "The end-to-end tests of [§10](docs/design.md#10-tests) (*Versions* and *The three wrong-endpoint cases*), in `tests/scenarios/`.\n\n## Scenarios\n- **Versions:** equal versions; an older client in the remote side's range and an older remote side in the client's (each side seeing the other's version); each side too old (`VersionMismatch` naming that side; `serve` closing that connection); another wire at the endpoint (`Versions::Corridor`).\n- **Another app** (`WrongApp`, naming the endpoint and both names) at a Unix socket, a TCP port and a library.\n- **Not corridor** (`NotCorridor`, naming the endpoint): a plain server on the TCP port that writes first and one that waits, noise on a Unix socket, a file that isn't a library, a library without the ABI's functions and one naming no app.\n- **A library of another ABI** (`VersionMismatch`, `Versions::Corridor`).\n- **A right app breaking the protocol:** an event that doesn't fit its type (`ProtocolViolation`).\n\nEach checks that the error's message names its fix. The scenarios' module docs list them.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23d97-9b26-74ec-9500-99dfcdecd56b",
         "01a23d97-9b26-74ec-9500-99e0179827f8",
@@ -3022,7 +3057,7 @@
         "tests/scenarios/fixture.rs"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-03T20:27:55Z",
+      "updated_at": "2026-12-06T22:57:58Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3032,7 +3067,9 @@
         }
       ],
       "sprint": "Protocol Error Handling",
-      "number": 39
+      "number": 39,
+      "started_at": "2026-12-06T22:57:58Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23d9a-da07-73b3-94c7-9bd526866909",
