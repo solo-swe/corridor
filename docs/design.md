@@ -600,7 +600,10 @@ the user go through the same check as an `ssh` destination (§4).
 installing, the install's commands on the same session, so an install costs no second login. Keep-alives every 15 s,
 3 missed ending the session (as `ServerAliveInterval=15`, `ServerAliveCountMax=3`). corridor requests no pty, no
 agent forwarding, no X11 and no port forwarding, and opens no channel but its exec channels. A session that ends is a
-lost link (§7), and the next connect opens a new one. Reaching the server (the TCP connection and the key exchange)
+lost link (§7), and the next connect opens a new one. A name's addresses are raced as RFC 8305 ("Happy Eyeballs")
+says: in the resolver's order with their families alternating, the next started 250 ms after the last or as soon as
+it fails, the first to connect winning; so an address the network can't route (often an IPv6 one a LAN name also
+gives) costs 250 ms, not the attempt. Reaching the server (the TCP connection and the key exchange)
 and opening a channel are each held to 15 s, and a session that doesn't open a channel in time is given up; a login
 isn't held to a time, since it may wait for the user's approval. A command's channel goes to the client at once, and
 the session's connect and login run behind it, so a client whose login waits still closes or goes offline when the
@@ -1071,7 +1074,8 @@ and the `release` environment can hold it for the maintainer's approval.
   tried; an approval URL in the auth banner and one on stderr before the HELLO (`AwaitingApproval`, then connected
   once the stand-in lets the login go on), and one with another scheme, refused; the install's
   commands on the same session; a server that stops answering (the keep-alives ending it, then a reconnect); no pty,
-  forwarding or agent asked for. `SshKey`: a generated key read back, its `authorized_keys` line and command, ECDSA keys
+  forwarding or agent asked for; a name's addresses raced (one that never answers costing 250 ms, a refusal moving on
+  at once, the first to connect winning, the last failure given when none does). `SshKey`: a generated key read back, its `authorized_keys` line and command, ECDSA keys
   read, an encrypted key read with its passphrase and refused with a wrong one or none, an RSA or malformed key
   refused, and the memory of keys and passwords wiped on drop. The address check, as `Target::ssh`'s.
 - **Mobile builds:** CI checks that `corridor` with `direct-ssh` builds for `aarch64-linux-android` (the NDK's

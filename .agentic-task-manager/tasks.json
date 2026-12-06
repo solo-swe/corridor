@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 50,
+    "next_number": 54,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -3122,7 +3122,7 @@
       "description": "§12 item 14, as [§10](docs/design.md#10-tests) describes it.\n\n- A job checking that `corridor` with `direct-ssh` builds for `aarch64-linux-android` (with the runner's NDK `clang`) and `aarch64-apple-ios`.\n- The real-SSH container job also runs its tests over `DirectSsh` against OpenSSH.\n- The jobs that test and lint run with `--features direct-ssh` too.\n- CI's pinning rules (AGENTS.md) still hold: actions by SHA, images by digest, runners by version, read-only token.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a2409d-e049-702e-90bc-1340384f88d5",
         "01a2409d-e049-702e-90bc-13410cf261cd",
@@ -3132,7 +3132,7 @@
         ".github/workflows/ci.yml"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-06T05:49:51Z",
+      "updated_at": "2026-12-06T06:41:53Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3163,10 +3163,45 @@
           "kind": "answer",
           "text": "May I change `.github/workflows/ci.yml` for this task? The plan: run `cargo test` and `cargo clippy --all-targets` with `--features direct-ssh` as well in the three-OS job; and add a job that builds `corridor --features direct-ssh` for `aarch64-linux-android` (ubuntu-24.04, the runner’s NDK `clang` as the linker) and `aarch64-apple-ios` (macos-15), the targets added with `rustup target add`. Same pinning: actions by SHA, runners by version, read-only token. → Yes: change ci.yml as needed (Hakan).; The real-SSH container job this task extends doesn’t exist yet: it is COR-9 (to do, not in this sprint). Should COR-45 do the other two parts now and move real SSH over `DirectSsh` into COR-9, or should COR-9 come into Mobile Transport first? → COR-9 comes into Mobile Transport first; COR-45 then adds DirectSsh to its job (Hakan).",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T05:56:22Z",
+          "kind": "review",
+          "text": "CR-39: CI: direct-ssh on three OSes, Android and iOS builds, real SSH over DirectSsh",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T06:41:48Z",
+          "kind": "note",
+          "text": "Approved: in CR-39 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T06:41:53Z",
+          "kind": "outcome",
+          "text": "CI: test and clippy with direct-ssh on three OSes; a mobile job building corridor for aarch64-linux-android (runner NDK) and aarch64-apple-ios, plus the Android example’s Rust half; real SSH over DirectSsh (tests/ssh.rs and the direct-sshd scenarios). Windows and the job’s NDK paths are first checked by CI on push. Approved in CR-39.",
+          "by": "claude:3d78b292"
         }
       ],
       "started_at": "2026-12-06T05:49:51Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "dc101622ceb6e9ba0983c2f4e5406766709165b8",
+      "code_reviews": [
+        {
+          "id": "01a249ec-c2f2-700a-b765-1e6c026f3fc7",
+          "ref": "CR-39"
+        }
+      ],
+      "review_requested_at": "2026-12-06T05:56:22Z",
+      "reviews": [
+        {
+          "from": "2026-12-06T05:56:22Z",
+          "to": "2026-12-06T06:41:48Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T06:41:53Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a2409d-e049-702e-90bc-13439a8dc09e",
@@ -3259,7 +3294,11 @@
         "01a2409d-e049-702e-90bc-13410cf261cd",
         "01a2409d-e049-702e-90bc-1342daa7cd54",
         "01a2409d-e049-702e-90bc-13439a8dc09e",
-        "01a2437c-ae0d-738b-a095-f996a2937290"
+        "01a2437c-ae0d-738b-a095-f996a2937290",
+        "01a24a2c-22f7-7612-8d18-a38f4ce7d69c",
+        "01a24a2c-22f7-7612-8d18-a390f38b059a",
+        "01a24a2c-22f7-7612-8d18-a39189ccc560",
+        "01a24a2c-22f7-7612-8d18-a3926c022b94"
       ],
       "files": [
         "README.md",
@@ -3270,7 +3309,7 @@
         "src/client/install/SHA256SUMS"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-04T23:56:25Z",
+      "updated_at": "2026-12-06T07:05:42Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3281,7 +3320,22 @@
       ],
       "sprint": "Mobile Transport",
       "with": "user",
-      "number": 47
+      "number": 47,
+      "attempts": [
+        {
+          "from": "2026-12-06T06:46:21Z",
+          "to": "2026-12-06T07:05:42Z",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "notes": [
+        {
+          "at": "2026-12-06T07:05:42Z",
+          "kind": "handoff",
+          "text": "Phone run, LAN: connected and chatted, but not smoothly. Found: a .local name resolving to an unreachable IPv6 link-local address first (COR-50), Resubscribed before the link is up (COR-51), Reconnecting without a cause (COR-52), example fixes (COR-53). Next: a clean run from scratch once they are in; then Tailscale and the release.",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a2437c-ae0d-738b-a095-f996a2937290",
@@ -3294,7 +3348,7 @@
       "description": "The chat example's client as a small Android app, for the check on a phone (COR-47). No Tauri. It reaches the chat example's host side over a direct target ([§4.5](docs/design.md#45-direct-ssh-corridors-own-ssh-client-for-a-phone)).\n\n## What it does\n- A screen to enter a host, a user name and a port (22 by default).\n- On its first run it generates an `SshKey` and keeps it in the app's private storage. This is the example's stand-in for the Keystore. It shows the command that adds the key on the host, so the user can copy it.\n- It asks for a password when the host offers only `password`.\n- It shows the host key's fingerprint for the user to confirm (`HostKeyUnknown`, then `trust_host_key`).\n- It shows `AwaitingApproval { url }` as a button that opens the URL in the system browser.\n- Then it chats with the desktop chat example. It reuses the example's protocol (`examples/chat/link.rs`), so the desktop side doesn't change.\n\n## Build\n- In `examples/chat-android/`, kept out of the published crate and of the default workspace build.\n- A Rust `cdylib` with `direct-ssh`, built for `aarch64-linux-android` with the NDK's `clang`, plus a thin Android UI.\n- **Propose the toolchain and any new dependency to Hakan before adding them**: for example Kotlin with JNI (the `jni` crate) or a Rust-only UI. corridor stays free of Android code. Only the example depends on these.\n- Its README says how to build it, install it on a phone (`adb install`) and run it against a Mac's Remote Login.\n\n## Tests\nThe Rust half builds for `aarch64-linux-android` (`cargo check`). Running it on a phone is COR-47.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a2409d-e049-702e-90bc-1340384f88d5",
         "01a2409d-e049-702e-90bc-13439a8dc09e"
@@ -3306,7 +3360,7 @@
         "Cargo.toml"
       ],
       "created_at": "2026-12-04T23:56:14Z",
-      "updated_at": "2026-12-06T05:49:48Z",
+      "updated_at": "2026-12-06T06:41:39Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3342,6 +3396,18 @@
           "kind": "review",
           "text": "CR-38: chat-android: the chat client as an Android app (Kotlin + a Rust cdylib through JNI)",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T06:41:32Z",
+          "kind": "note",
+          "text": "Approved: in CR-38 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T06:41:39Z",
+          "kind": "outcome",
+          "text": "chat-android: the chat client as an Android app (Kotlin Views + a Rust cdylib through JNI, built by cargo ndk from Gradle); checked on the API 36.1 emulator; a real Mac is COR-47’s hand check. Approved in CR-38.",
+          "by": "claude:3d78b292"
         }
       ],
       "started_at": "2026-12-06T05:12:51Z",
@@ -3354,7 +3420,15 @@
         }
       ],
       "review_requested_at": "2026-12-06T05:49:48Z",
-      "review_state": "waiting"
+      "reviews": [
+        {
+          "from": "2026-12-06T05:49:48Z",
+          "to": "2026-12-06T06:41:32Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T06:41:39Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a24552-6abe-7065-94d1-67dbc062ff20",
@@ -3421,6 +3495,135 @@
       ],
       "completed_at": "2026-12-05T08:58:10Z",
       "completed_by": "claude:3d78b292"
+    },
+    {
+      "id": "01a24a2c-22f7-7612-8d18-a38f4ce7d69c",
+      "name": "Direct SSH: connect to a host's addresses with Happy Eyeballs",
+      "type": "bugfix",
+      "priority": "P1",
+      "labels": [
+        "mobile"
+      ],
+      "description": "Found on a phone (COR-47): a `.local` name resolving to the Mac's IPv4 address and an IPv6 link-local address the phone can't reach. `DirectSsh` tries the addresses one by one within one 15 s limit, so when the dead address comes first the attempt times out and the client reconnects, at random.\n\n## Change\nIn `src/transport/direct.rs`, connect as RFC 8305 says: the resolved addresses interleaved by family (IPv6 first, as the resolver orders them), a new attempt started 250 ms after the last one or as soon as it fails, the first to connect wins and the others are dropped; all within the connect limit. Design §4.5 says so.\n\n## Tests\nUnit tests of the racing with fake connectors: the first address dead (never answers) and the second live connects in ~250 ms; one refusing moves on at once; all failing gives the last error; none within the limit times out.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "in_progress",
+      "dependencies": [],
+      "files": [
+        "src/transport/direct.rs",
+        "docs/design.md"
+      ],
+      "created_at": "2026-12-06T07:05:36Z",
+      "updated_at": "2026-12-06T07:05:42Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Mobile Transport",
+          "from": "2026-12-06T07:05:36Z"
+        }
+      ],
+      "sprint": "Mobile Transport",
+      "number": 50,
+      "started_at": "2026-12-06T07:05:42Z",
+      "started_by": "claude:3d78b292"
+    },
+    {
+      "id": "01a24a2c-22f7-7612-8d18-a390f38b059a",
+      "name": "Resubscribed only once the subscription is open again on a connection that reached the bridge",
+      "type": "bugfix",
+      "priority": "P1",
+      "labels": [
+        "mobile"
+      ],
+      "description": "Found on a phone (COR-47): `Update::Resubscribed` is sent when the subscription's open is queued on a new link (`open_waiting` in `src/client/supervisor/link.rs`), before the connection has reached the bridge; each failed attempt gave the app another `Resubscribed`.\n\n## Change\nSend it once the link is up (the bridge's HELLO taken, the state `Connected`), once per lost-and-reopened subscription, however many attempts failed in between. Design §7 (or wherever `Resubscribed` is described) says when it comes.\n\n## Tests\nA subscription over a transport whose first attempts fail before the HELLO: no `Resubscribed` until the attempt that connects, then exactly one.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "src/client/supervisor/link.rs",
+        "src/client/tests.rs",
+        "docs/design.md"
+      ],
+      "created_at": "2026-12-06T07:05:36Z",
+      "updated_at": "2026-12-06T07:05:36Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Mobile Transport",
+          "from": "2026-12-06T07:05:36Z"
+        }
+      ],
+      "sprint": "Mobile Transport",
+      "number": 51
+    },
+    {
+      "id": "01a24a2c-22f7-7612-8d18-a39189ccc560",
+      "name": "State::Reconnecting says why the connection was lost",
+      "type": "feature",
+      "priority": "P1",
+      "labels": [
+        "mobile"
+      ],
+      "description": "Found on a phone (COR-47): `Reconnecting { attempt, at }` doesn't say why, so an app can show only \"reconnecting (attempt n)\" when the cause (\"the server didn't answer in time\") would point at the problem. Decided by Hakan: in 0.2.0, though it changes the public API.\n\n## Change\n`State::Reconnecting` gains the cause of the last loss or failed attempt (an `Error`, e.g. `LinkLost` or one carrying the transport's message). Design §7 and the README's examples follow; the CHANGELOG for 0.2.0 names the change.\n\n## Tests\nThe states' tests check the cause: a lost link, a connect that times out, a transport that refuses.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "src/client/state.rs",
+        "src/client/supervisor.rs",
+        "docs/design.md",
+        "README.md"
+      ],
+      "created_at": "2026-12-06T07:05:36Z",
+      "updated_at": "2026-12-06T07:05:36Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Mobile Transport",
+          "from": "2026-12-06T07:05:36Z"
+        }
+      ],
+      "sprint": "Mobile Transport",
+      "number": 52
+    },
+    {
+      "id": "01a24a2c-22f7-7612-8d18-a3926c022b94",
+      "name": "chat examples: what a phone run turned up",
+      "type": "bugfix",
+      "priority": "P1",
+      "labels": [
+        "mobile"
+      ],
+      "description": "Found on a phone (COR-47), in `examples/chat-android` (and the desktop `chat-direct` where the same applies):\n\n- The host-key hint names `/etc/ssh/ssh_host_ed25519_key.pub`, which recent macOS doesn't have: say `ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -` (run on the host) instead, in the app and the READMEs.\n- Each state line is shown once, not again when it reads the same.\n- The status shows `Reconnecting`'s cause (with new-3).\n- A password asked for by a background retry is still a surprise: the status line says the host wants a password before the dialog opens.\n- The app logs its events to logcat (`corridorchat`), for following a run from a computer; the README says how.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a24a2c-22f7-7612-8d18-a39189ccc560"
+      ],
+      "files": [
+        "examples/chat-android/rust/src/lib.rs",
+        "examples/chat-android/app/src/main/kotlin/com/example/corridorchat/MainActivity.kt",
+        "examples/chat-android/README.md",
+        "examples/chat/README.md"
+      ],
+      "created_at": "2026-12-06T07:05:36Z",
+      "updated_at": "2026-12-06T07:05:36Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Mobile Transport",
+          "from": "2026-12-06T07:05:36Z"
+        }
+      ],
+      "sprint": "Mobile Transport",
+      "number": 53
     }
   ]
 }

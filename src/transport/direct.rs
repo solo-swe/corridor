@@ -7,6 +7,7 @@
 //! user has to act on (refused, an unknown or changed host key) ends the channel, and [`Transport::explain`] says
 //! why.
 
+mod eyeballs;
 mod key;
 
 use std::future::Future;
@@ -320,7 +321,7 @@ impl SessionState {
             ..Default::default()
         });
         let reached = timeout(self.timing.connect, async {
-            let stream = tokio::net::TcpStream::connect((login.host.as_str(), login.port)).await?;
+            let stream = eyeballs::connect(&login.host, login.port).await?;
             stream.set_nodelay(true)?;
             Ok::<_, io::Error>(client::connect_stream(config, stream, handler).await)
         })
