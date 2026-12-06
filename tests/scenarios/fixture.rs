@@ -149,20 +149,32 @@ pub enum Transport {
     /// which runs commands in the remote's home as `Local` does.
     #[cfg(feature = "direct-ssh")]
     Direct,
+    /// The system's `ssh`, against OpenSSH's `sshd` in the SSH test job's container (`tests/sshd/start.sh`), whose
+    /// user's home is a folder this machine shares with it.
+    Ssh,
+}
+
+/// The test sshd's folder, when it runs: `CORRIDOR_TEST_SSH`, as `tests/sshd/start.sh` was given it.
+fn sshd_folder() -> Option<PathBuf> {
+    std::env::var_os("CORRIDOR_TEST_SSH").map(PathBuf::from)
 }
 
 impl Transport {
-    /// Those this machine can run.
+    /// Those this machine can run: [`Transport::Ssh`] only where the test sshd runs.
     #[allow(
         dead_code,
         reason = "used by the scenarios, not the benchmarks, which share this fixture"
     )]
     pub fn available() -> Vec<Self> {
-        vec![
+        let mut transports = vec![
             Self::Local,
             #[cfg(feature = "direct-ssh")]
             Self::Direct,
-        ]
+        ];
+        if sshd_folder().is_some() {
+            transports.push(Self::Ssh);
+        }
+        transports
     }
 
     /// Those the benchmarks measure: the ones with a baseline ([`Fixture::cat`], [`Fixture::raw_route`]) over the same
@@ -177,6 +189,7 @@ impl Transport {
             Self::Local => "local",
             #[cfg(feature = "direct-ssh")]
             Self::Direct => "direct",
+            Self::Ssh => "ssh",
         }
     }
 }
@@ -273,7 +286,17 @@ pub struct Fixture {
 impl Fixture {
     /// Sets the remote up.
     pub fn new(transport: Transport, remote: Remote) -> Self {
-        let home = TempDir::new();
+        // The test sshd's user has one home, made afresh for each scenario: the scenarios run one at a time.
+        let home = match transport {
+            Transport::Ssh => TempDir::fresh(
+                sshd_folder()
+                    .expect("the SSH transport runs with the test sshd")
+                    .join("home"),
+            ),
+            Transport::Local => TempDir::new(),
+            #[cfg(feature = "direct-ssh")]
+            Transport::Direct => TempDir::new(),
+        };
         let fixture = Self {
             transport,
             #[cfg(feature = "direct-ssh")]
@@ -453,6 +476,8 @@ impl Fixture {
                 .as_ref()
                 .expect("a direct fixture has its server")
                 .target(),
+            // A host in ~/.ssh/config, its key in ~/.ssh/known_hosts (`tests/sshd/start.sh`).
+            Transport::Ssh => Target::ssh("corridor-test"),
         }
     }
 
@@ -500,6 +525,7 @@ impl Fixture {
             Transport::Direct => {
                 unreachable!("the benchmarks measure only Transport::benchmarked()")
             }
+            Transport::Ssh => unreachable!("the benchmarks measure only Transport::benchmarked()"),
         }
     }
 
@@ -521,6 +547,7 @@ impl Fixture {
             Transport::Direct => {
                 unreachable!("the benchmarks measure only Transport::benchmarked()")
             }
+            Transport::Ssh => unreachable!("the benchmarks measure only Transport::benchmarked()"),
         }
     }
 }
@@ -563,6 +590,13 @@ impl TempDir {
             std::process::id(),
             COUNT.fetch_add(1, Ordering::SeqCst)
         ));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    /// The folder at `path`, emptied: what an earlier one left there is removed first.
+    fn fresh(path: PathBuf) -> Self {
+        let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }

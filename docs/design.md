@@ -1072,9 +1072,12 @@ and the `release` environment can hold it for the maintainer's approval.
   small Android app against a Mac (§12).
 - **Real SSH:** an OpenSSH server in a container (a pinned image, by digest), on Linux CI only. Covered: an unknown
   key gives a fingerprint, a confirmed key connects, a changed key stops, a password-only account fails with
-  `AuthFailed`, the install over real `ssh`, a dropped connection (stopping the container) reconnects. The same over
-  `DirectSsh`, against OpenSSH's `sshd`, so the two SSH implementations are checked against each other. macOS and
-  Windows CI run everything but this.
+  `AuthFailed`, the install over real `ssh`, a dropped connection (stopping the container) reconnects
+  (`tests/ssh.rs`). The container (`tests/sshd/`: Ubuntu 24.04 by digest, its packages from a dated archive snapshot)
+  shares the runner's network and process IDs, and a folder holding its user's home, whose name and ID are the
+  runner user's: so the scenario suite runs over `SystemSsh` as well, unchanged. Both run only where
+  `CORRIDOR_TEST_SSH` names that folder. The same over `DirectSsh`, against OpenSSH's `sshd`, so the two SSH
+  implementations are checked against each other. macOS and Windows CI run everything but this.
 - **The Tailscale route**, without a tailnet: a fake `tailscale` CLI that prints recorded `status --json` outputs
   (machines online and offline, with and without Tailscale SSH, userspace networking, no CLI at all), checking the
   machine list, the known-hosts file and the `ssh` command built for each. The approval banner is parsed from recorded

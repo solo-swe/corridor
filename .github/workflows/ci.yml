@@ -1,5 +1,5 @@
-# CI (AGENTS.md): build, test, clippy, fmt and doc on Linux, macOS and Windows; the KPIs and cargo-deny on Linux.
-# Actions are pinned by commit SHA, runners by version, and the token is read-only.
+# CI (AGENTS.md): build, test, clippy, fmt and doc on Linux, macOS and Windows; the KPIs, real SSH and cargo-deny on
+# Linux. Actions are pinned by commit SHA, container images by digest, runners by version, and the token is read-only.
 name: CI
 
 on:
@@ -55,6 +55,25 @@ jobs:
           name: kpis
           path: target/kpis.json
           if-no-files-found: ignore
+
+  # The design's §10: real SSH, OpenSSH's sshd in a container (tests/sshd, its image pinned by digest), on Linux only.
+  # tests/ssh.rs, and the scenarios over SystemSsh as well as their other transports.
+  ssh:
+    name: real SSH
+    runs-on: ubuntu-24.04
+    env:
+      CORRIDOR_TEST_SSH: /tmp/corridor-sshd
+      XDG_CONFIG_HOME: /tmp/corridor-sshd/config
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo build --tests --locked
+      - run: tests/sshd/start.sh "$CORRIDOR_TEST_SSH" "$GITHUB_WORKSPACE/target"
+      - run: cargo test --locked --test ssh --test scenarios
+      - if: failure()
+        run: docker logs corridor-sshd
 
   deny:
     name: cargo deny

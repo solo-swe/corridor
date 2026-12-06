@@ -683,7 +683,7 @@
       "description": "From [the design](docs/design.md) §10. A CI change, so a task of its own.\n\n## Change\nAn OpenSSH server in a container, its image pinned by digest, on the Linux job only, and the real-SSH tests against it (`tests/ssh.rs`, run only when the job sets an environment variable): an unknown key gives a fingerprint, a confirmed key connects, a changed key stops, a password-only account fails with `AuthFailed`, the install over real `ssh`, stopping the container gives `Reconnecting` and starting it again reconnects. macOS and Windows run everything but these.\n\n## The scenario suite's SSH fixture\nA `SystemSsh` fixture for the scenario suite (COR-12) against the same container, enabled by the same environment variable, so every client-host scenario also runs over real SSH.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23587-2d96-73e1-9956-ae9d7df338bf",
         "01a23587-2d96-73e1-9956-ae9f8282d4bc",
@@ -695,7 +695,7 @@
         "tests/scenarios/"
       ],
       "created_at": "2026-12-02T06:53:01Z",
-      "updated_at": "2026-12-03T02:34:55Z",
+      "updated_at": "2026-12-06T04:56:28Z",
       "created_by": "claude:c8e6a7cf",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -706,10 +706,15 @@
         },
         {
           "sprint": "Tailscale Route",
-          "from": "2026-12-02T07:05:46Z"
+          "from": "2026-12-02T07:05:46Z",
+          "to": "2026-12-06T04:56:23Z"
+        },
+        {
+          "sprint": "Mobile Transport",
+          "from": "2026-12-06T04:56:23Z"
         }
       ],
-      "sprint": "Tailscale Route",
+      "sprint": "Mobile Transport",
       "review": "async",
       "number": 9,
       "notes": [
@@ -719,7 +724,9 @@
           "text": "From COR-6: not checked against a real sshd yet, so the SSH job should confirm (1) reading an unknown key with `PreferredAuthentications=none` + `accept-new` into a scratch file records the key and fails the login; (2) `UpdateHostKeys=no` and the quoted `UserKnownHostsFile` list work on the container’s OpenSSH; (3) the stderr texts in `src/transport/ssh/open_ssh/tests.rs` match real ones.",
           "by": "claude:3d78b292"
         }
-      ]
+      ],
+      "started_at": "2026-12-06T04:56:28Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23587-2d96-73e1-9956-aea1eb38fd16",
@@ -3008,7 +3015,7 @@
       "description": "§12 item 13. A third fixture in `tests/scenarios/fixture.rs` that runs the whole scenario suite over `DirectSsh` against the test server, with the install (the embedded bridge uploaded). The suite runs unchanged; each scenario that can't apply to this transport says why.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [
         "01a2409d-e049-702e-90bc-1340384f88d5"
       ],
@@ -3017,7 +3024,7 @@
         "tests/scenarios/fixture.rs"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-05T09:22:17Z",
+      "updated_at": "2026-12-06T04:46:18Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3038,15 +3045,35 @@
         }
       ],
       "review_requested_at": "2026-12-05T09:22:17Z",
-      "review_state": "waiting",
       "notes": [
         {
           "at": "2026-12-05T09:22:17Z",
           "kind": "review",
           "text": "CR-35: Direct SSH: the scenario suite over DirectSsh",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T04:46:11Z",
+          "kind": "note",
+          "text": "Approved: in CR-35 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T04:46:18Z",
+          "kind": "outcome",
+          "text": "The scenario suite runs over DirectSsh too (68/68 with direct-ssh); approved in CR-35.",
+          "by": "claude:3d78b292"
         }
-      ]
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-05T09:22:17Z",
+          "to": "2026-12-06T04:46:11Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T04:46:18Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a2409d-e049-702e-90bc-1342daa7cd54",
@@ -3063,13 +3090,14 @@
       "status": "todo",
       "dependencies": [
         "01a2409d-e049-702e-90bc-1340384f88d5",
-        "01a2409d-e049-702e-90bc-13410cf261cd"
+        "01a2409d-e049-702e-90bc-13410cf261cd",
+        "01a23587-2d96-73e1-9956-aea071ed3c27"
       ],
       "files": [
         ".github/workflows/ci.yml"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-04T10:33:38Z",
+      "updated_at": "2026-12-06T04:56:26Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3079,7 +3107,29 @@
         }
       ],
       "sprint": "Mobile Transport",
-      "number": 45
+      "number": 45,
+      "blocks": [
+        {
+          "from": "2026-12-06T04:46:45Z",
+          "to": "2026-12-06T04:56:25Z",
+          "on": "user"
+        }
+      ],
+      "attempts": [
+        {
+          "from": "2026-12-06T04:46:20Z",
+          "to": "2026-12-06T04:46:45Z",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "notes": [
+        {
+          "at": "2026-12-06T04:56:25Z",
+          "kind": "answer",
+          "text": "May I change `.github/workflows/ci.yml` for this task? The plan: run `cargo test` and `cargo clippy --all-targets` with `--features direct-ssh` as well in the three-OS job; and add a job that builds `corridor --features direct-ssh` for `aarch64-linux-android` (ubuntu-24.04, the runner’s NDK `clang` as the linker) and `aarch64-apple-ios` (macos-15), the targets added with `rustup target add`. Same pinning: actions by SHA, runners by version, read-only token. → Yes: change ci.yml as needed (Hakan).; The real-SSH container job this task extends doesn’t exist yet: it is COR-9 (to do, not in this sprint). Should COR-45 do the other two parts now and move real SSH over `DirectSsh` into COR-9, or should COR-9 come into Mobile Transport first? → COR-9 comes into Mobile Transport first; COR-45 then adds DirectSsh to its job (Hakan).",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a2409d-e049-702e-90bc-13439a8dc09e",
@@ -3092,7 +3142,7 @@
       "description": "§12 item 15. The chat example's client takes a direct target (`chat-direct <host> <user>`), as [§4.5](docs/design.md#45-direct-ssh-corridors-own-ssh-client-for-a-phone) describes it:\n- on its first run it generates a key and keeps it in its own folder with mode 0600;\n- it prints the command that adds the key on the host;\n- it reads a password from the terminal when the host asks for one;\n- it asks for the host key's fingerprint to be confirmed, then chats.\n\nThe example's README says how to run it on a Mac against its own Remote Login. `tests/examples.rs` covers it where it can without a network.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a2409d-e049-702e-90bc-1340384f88d5"
       ],
@@ -3104,7 +3154,7 @@
         "tests/examples.rs"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-05T09:22:20Z",
+      "updated_at": "2026-12-06T04:54:55Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3116,7 +3166,44 @@
       "sprint": "Mobile Transport",
       "number": 46,
       "started_at": "2026-12-05T09:22:20Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "b5817f2f24c6318f1d6c275e9c1cf562e37bb068",
+      "code_reviews": [
+        {
+          "id": "01a24586-1a2e-775b-bae9-e6e09cc62030",
+          "ref": "CR-36"
+        }
+      ],
+      "review_requested_at": "2026-12-05T09:25:46Z",
+      "notes": [
+        {
+          "at": "2026-12-05T09:25:46Z",
+          "kind": "review",
+          "text": "CR-36: Direct SSH: the chat example’s direct target",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T04:54:49Z",
+          "kind": "note",
+          "text": "Approved: in CR-36 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T04:54:55Z",
+          "kind": "outcome",
+          "text": "chat-direct: key kept 0600, host key confirmed, password fallback, then chat; tested against the in-process server. Approved in CR-36.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-05T09:25:46Z",
+          "to": "2026-12-06T04:54:49Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T04:54:55Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a2409d-e049-702e-90bc-1344a4a21efa",
@@ -3182,7 +3269,7 @@
         "Cargo.toml"
       ],
       "created_at": "2026-12-04T23:56:14Z",
-      "updated_at": "2026-12-04T23:56:14Z",
+      "updated_at": "2026-12-06T05:00:20Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3192,7 +3279,22 @@
         }
       ],
       "sprint": "Mobile Transport",
-      "number": 48
+      "number": 48,
+      "blocks": [
+        {
+          "from": "2026-12-06T04:56:12Z",
+          "to": "2026-12-06T05:00:20Z",
+          "on": "user"
+        }
+      ],
+      "notes": [
+        {
+          "at": "2026-12-06T05:00:20Z",
+          "kind": "answer",
+          "text": "Toolchain? (A, proposed) a Kotlin app with Gradle and plain Android Views, calling a Rust `cdylib` through the `jni` crate (MIT/Apache-2.0), built with this Mac’s NDK 30. (B) Rust only: `android-activity` plus `egui`, no Kotlin or Gradle but more crates. Only `examples/chat-android/` depends on them, outside the default build and the published crate. → Rust only: `android-activity` plus `egui` (Hakan).; May its README use `cargo-ndk` (a tool the reader installs), or set the NDK linker itself with no extra tool? → Use `cargo-ndk`; it is installed here (Hakan).",
+          "by": "claude:3d78b292"
+        }
+      ]
     },
     {
       "id": "01a24552-6abe-7065-94d1-67dbc062ff20",
