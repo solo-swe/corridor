@@ -78,10 +78,51 @@
       },
       {
         "id": "Mobile Transport",
-        "state": "active",
+        "state": "closed",
         "goal": "A client on Android and iOS (a Tauri mobile app, say) reaching a desktop or server: an in-process SSH transport, since phones have no ssh command (design §4, §11)",
         "release": "0.2.0",
-        "start": "2026-12-04T07:00:14Z"
+        "start": "2026-12-04T07:00:14Z",
+        "end": "2026-12-06T08:32:29Z",
+        "report": {
+          "done": [
+            "01a23587-2d96-73e1-9956-aea071ed3c27",
+            "01a23d9a-da07-73b3-94c7-9bd526866909",
+            "01a2409d-e049-702e-90bc-133e267bc890",
+            "01a2409d-e049-702e-90bc-133f99ffc71a",
+            "01a2409d-e049-702e-90bc-1340384f88d5",
+            "01a2409d-e049-702e-90bc-13410cf261cd",
+            "01a2409d-e049-702e-90bc-1342daa7cd54",
+            "01a2409d-e049-702e-90bc-13439a8dc09e",
+            "01a2409d-e049-702e-90bc-1344a4a21efa",
+            "01a2437c-ae0d-738b-a095-f996a2937290",
+            "01a24552-6abe-7065-94d1-67dbc062ff20",
+            "01a24a2c-22f7-7612-8d18-a38f4ce7d69c",
+            "01a24a2c-22f7-7612-8d18-a390f38b059a",
+            "01a24a2c-22f7-7612-8d18-a39189ccc560",
+            "01a24a2c-22f7-7612-8d18-a3926c022b94",
+            "01a24a40-961d-7574-8a7b-df2c5ae5c733",
+            "01a24a40-961d-7574-8a7b-df2d19655b1c"
+          ],
+          "carried": [],
+          "added": [
+            "01a23587-2d96-73e1-9956-aea071ed3c27",
+            "01a2409d-e049-702e-90bc-133e267bc890",
+            "01a2409d-e049-702e-90bc-133f99ffc71a",
+            "01a2409d-e049-702e-90bc-1340384f88d5",
+            "01a2409d-e049-702e-90bc-13410cf261cd",
+            "01a2409d-e049-702e-90bc-1342daa7cd54",
+            "01a2409d-e049-702e-90bc-13439a8dc09e",
+            "01a2409d-e049-702e-90bc-1344a4a21efa",
+            "01a2437c-ae0d-738b-a095-f996a2937290",
+            "01a24552-6abe-7065-94d1-67dbc062ff20",
+            "01a24a2c-22f7-7612-8d18-a38f4ce7d69c",
+            "01a24a2c-22f7-7612-8d18-a390f38b059a",
+            "01a24a2c-22f7-7612-8d18-a39189ccc560",
+            "01a24a2c-22f7-7612-8d18-a3926c022b94",
+            "01a24a40-961d-7574-8a7b-df2c5ae5c733",
+            "01a24a40-961d-7574-8a7b-df2d19655b1c"
+          ]
+        }
       },
       {
         "id": "Tailscale Route",
