@@ -3311,7 +3311,7 @@
         "src/client/install/SHA256SUMS"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-06T07:31:34Z",
+      "updated_at": "2026-12-06T08:00:39Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3347,10 +3347,36 @@
           "kind": "handoff",
           "text": "Clean LAN run smooth: host key, password, install, chat, key login (sshd: Accepted publickey). Lock/wake and Wi-Fi drop found COR-54 (wrong reason for a dropped connection) and COR-55 (the app waits out the backoff). Next: repeat those two, then Tailscale and the release.",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T08:00:12Z",
+          "kind": "review",
+          "text": "CR-46: 0.2.0: the phone check in the design, README, CHANGELOG, version",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T08:00:34Z",
+          "kind": "note",
+          "text": "Approved: in CR-46 (round 1)",
+          "by": "Hakan Serce"
         }
       ],
-      "started_at": "2026-12-06T07:31:34Z",
-      "started_by": "claude:3d78b292"
+      "started_at": "2026-12-06T08:00:39Z",
+      "started_by": "claude:3d78b292",
+      "commit": "9951ea16558f225101ff965b84cd1c94a36c6cf6",
+      "code_reviews": [
+        {
+          "id": "01a24a5e-2070-776e-85d6-d19928d3a517",
+          "ref": "CR-46"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T08:00:12Z",
+          "to": "2026-12-06T08:00:34Z",
+          "outcome": "approved"
+        }
+      ]
     },
     {
       "id": "01a2437c-ae0d-738b-a095-f996a2937290",
