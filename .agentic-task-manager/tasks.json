@@ -3122,7 +3122,7 @@
       "description": "§12 item 14, as [§10](docs/design.md#10-tests) describes it.\n\n- A job checking that `corridor` with `direct-ssh` builds for `aarch64-linux-android` (with the runner's NDK `clang`) and `aarch64-apple-ios`.\n- The real-SSH container job also runs its tests over `DirectSsh` against OpenSSH.\n- The jobs that test and lint run with `--features direct-ssh` too.\n- CI's pinning rules (AGENTS.md) still hold: actions by SHA, images by digest, runners by version, read-only token.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a2409d-e049-702e-90bc-1340384f88d5",
         "01a2409d-e049-702e-90bc-13410cf261cd",
@@ -3132,7 +3132,7 @@
         ".github/workflows/ci.yml"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-06T04:56:26Z",
+      "updated_at": "2026-12-06T05:49:51Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3164,7 +3164,9 @@
           "text": "May I change `.github/workflows/ci.yml` for this task? The plan: run `cargo test` and `cargo clippy --all-targets` with `--features direct-ssh` as well in the three-OS job; and add a job that builds `corridor --features direct-ssh` for `aarch64-linux-android` (ubuntu-24.04, the runner’s NDK `clang` as the linker) and `aarch64-apple-ios` (macos-15), the targets added with `rustup target add`. Same pinning: actions by SHA, runners by version, read-only token. → Yes: change ci.yml as needed (Hakan).; The real-SSH container job this task extends doesn’t exist yet: it is COR-9 (to do, not in this sprint). Should COR-45 do the other two parts now and move real SSH over `DirectSsh` into COR-9, or should COR-9 come into Mobile Transport first? → COR-9 comes into Mobile Transport first; COR-45 then adds DirectSsh to its job (Hakan).",
           "by": "claude:3d78b292"
         }
-      ]
+      ],
+      "started_at": "2026-12-06T05:49:51Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a2409d-e049-702e-90bc-13439a8dc09e",
@@ -3292,7 +3294,7 @@
       "description": "The chat example's client as a small Android app, for the check on a phone (COR-47). No Tauri. It reaches the chat example's host side over a direct target ([§4.5](docs/design.md#45-direct-ssh-corridors-own-ssh-client-for-a-phone)).\n\n## What it does\n- A screen to enter a host, a user name and a port (22 by default).\n- On its first run it generates an `SshKey` and keeps it in the app's private storage. This is the example's stand-in for the Keystore. It shows the command that adds the key on the host, so the user can copy it.\n- It asks for a password when the host offers only `password`.\n- It shows the host key's fingerprint for the user to confirm (`HostKeyUnknown`, then `trust_host_key`).\n- It shows `AwaitingApproval { url }` as a button that opens the URL in the system browser.\n- Then it chats with the desktop chat example. It reuses the example's protocol (`examples/chat/link.rs`), so the desktop side doesn't change.\n\n## Build\n- In `examples/chat-android/`, kept out of the published crate and of the default workspace build.\n- A Rust `cdylib` with `direct-ssh`, built for `aarch64-linux-android` with the NDK's `clang`, plus a thin Android UI.\n- **Propose the toolchain and any new dependency to Hakan before adding them**: for example Kotlin with JNI (the `jni` crate) or a Rust-only UI. corridor stays free of Android code. Only the example depends on these.\n- Its README says how to build it, install it on a phone (`adb install`) and run it against a Mac's Remote Login.\n\n## Tests\nThe Rust half builds for `aarch64-linux-android` (`cargo check`). Running it on a phone is COR-47.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a2409d-e049-702e-90bc-1340384f88d5",
         "01a2409d-e049-702e-90bc-13439a8dc09e"
@@ -3304,7 +3306,7 @@
         "Cargo.toml"
       ],
       "created_at": "2026-12-04T23:56:14Z",
-      "updated_at": "2026-12-06T05:15:51Z",
+      "updated_at": "2026-12-06T05:49:48Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3334,10 +3336,25 @@
           "kind": "note",
           "text": "Toolchain (Hakan, after reconsidering): Kotlin + Gradle with plain Android Views, a Rust cdylib (corridor + `jni`) built by cargo-ndk. Rust + egui dropped: NativeActivity has no InputConnection, so soft-keyboard text is unreliable, and copying needed `jni` anyway.",
           "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T05:49:48Z",
+          "kind": "review",
+          "text": "CR-38: chat-android: the chat client as an Android app (Kotlin + a Rust cdylib through JNI)",
+          "by": "claude:3d78b292"
         }
       ],
       "started_at": "2026-12-06T05:12:51Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "29858dc9dde45f012ba38a1881d8378f78b3d08f",
+      "code_reviews": [
+        {
+          "id": "01a249e6-be67-729f-9873-9470915703df",
+          "ref": "CR-38"
+        }
+      ],
+      "review_requested_at": "2026-12-06T05:49:48Z",
+      "review_state": "waiting"
     },
     {
       "id": "01a24552-6abe-7065-94d1-67dbc062ff20",

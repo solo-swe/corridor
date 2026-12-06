@@ -1,5 +1,5 @@
 //! Real SSH (the design's §10): `SystemSsh` against OpenSSH's `sshd` in the SSH test job's container, which
-//! `tests/sshd/start.sh` starts. They run only where `CORRIDOR_TEST_SSH` names that script's folder (CI's SSH job on
+//! `tests/sshd/start.sh` starts, and with `direct-ssh` the same cases over `DirectSsh` (the module `direct`). They run only where `CORRIDOR_TEST_SSH` names that script's folder (CI's SSH job on
 //! Linux); elsewhere each test returns at once.
 //!
 //! The container's user is this one, with its home in that folder: each test empties it, so the bridge is installed
@@ -82,9 +82,14 @@ fn known_hosts(app: &str) -> PathBuf {
 
 /// The sshd's host key's fingerprint, as `ssh-keygen -l` prints it.
 fn host_fingerprint(folder: &Path) -> String {
+    fingerprint(&folder.join("keys/host_ed25519.pub"))
+}
+
+/// The fingerprint of the public key in `file`, as `ssh-keygen -l` prints it.
+fn fingerprint(file: &Path) -> String {
     let listed = std::process::Command::new("ssh-keygen")
         .arg("-lf")
-        .arg(folder.join("keys/host_ed25519.pub"))
+        .arg(file)
         .output()
         .unwrap();
     String::from_utf8(listed.stdout)
@@ -210,4 +215,134 @@ async fn a_stopped_server_reconnects_once_it_is_back() {
     docker(&["start", "corridor-sshd"]);
     wait_for(&client, |s| matches!(s, State::Connected(_))).await;
     assert_eq!(client.call("back".into()).await, Ok("back".into()));
+}
+
+/// The same cases over `DirectSsh`, corridor's own SSH client, against the same `sshd`: the two SSH implementations
+/// checked against each other. It logs in with the key `start.sh` made for the `corridor-test` hosts, and keeps each
+/// app's known-hosts file in a folder of the app's own, made afresh.
+#[cfg(feature = "direct-ssh")]
+mod direct {
+    use std::path::Path;
+
+    use corridor::{Client, DirectTarget, Endpoint, Error, Protocol, SshKey, State, Target};
+
+    use super::{SSHD, docker, fingerprint, fresh_home, host_fingerprint, sshd, wait_for};
+
+    /// The test sshd as `user`, with the app `app`'s folder emptied.
+    fn target(folder: &Path, app: &str, user: &str) -> DirectTarget {
+        let app_folder = folder.join("apps").join(app);
+        let _ = std::fs::remove_dir_all(&app_folder);
+        Target::direct("127.0.0.1", user, app_folder).port(2222)
+    }
+
+    /// The key `start.sh` made, whose public half the sshd's user takes.
+    fn key(folder: &Path) -> SshKey {
+        let text = std::fs::read_to_string(folder.join("keys/client_ed25519")).unwrap();
+        SshKey::from_openssh(&text, None).unwrap()
+    }
+
+    /// The sshd's user: this one.
+    fn me() -> String {
+        std::env::var("USER").expect("the sshd's user is this one, named in USER")
+    }
+
+    #[tokio::test]
+    async fn an_unknown_key_gives_its_fingerprint_and_a_confirmed_one_connects() {
+        app!(Unknown, "direct-unknown");
+        let Some(folder) = sshd() else { return };
+        let _sshd = SSHD.lock().await;
+        fresh_home::<Unknown>(&folder);
+
+        let client =
+            Client::<Unknown>::connect(target(&folder, Unknown::NAME, &me()).key(key(&folder)))
+                .unwrap();
+        let State::Failed(Error::HostKeyUnknown { fingerprint }) =
+            wait_for(&client, |s| matches!(s, State::Failed(_))).await
+        else {
+            panic!("{:?}", *client.state().borrow());
+        };
+        assert_eq!(fingerprint, host_fingerprint(&folder));
+
+        client.trust_host_key(&fingerprint).await.unwrap();
+        wait_for(&client, |s| matches!(s, State::Connected(_))).await;
+        assert_eq!(client.call("hi".into()).await, Ok("hi".into()));
+    }
+
+    #[tokio::test]
+    async fn the_bridge_is_installed() {
+        app!(Install, "direct-install");
+        let Some(folder) = sshd() else { return };
+        let _sshd = SSHD.lock().await;
+        let home = fresh_home::<Install>(&folder);
+
+        let target = target(&folder, Install::NAME, &me())
+            .key(key(&folder))
+            .host_key(host_fingerprint(&folder));
+        let client = Client::<Install>::connect(target).unwrap();
+        assert_eq!(client.call("hi".into()).await, Ok("hi".into()));
+        let installed = home
+            .join(".local/share/corridor")
+            .join(format!("bridge-{}", corridor::__private::BRIDGE_VERSION));
+        assert!(installed.exists(), "no bridge at {}", installed.display());
+    }
+
+    #[tokio::test]
+    async fn a_changed_key_stops() {
+        app!(Changed, "direct-changed");
+        let Some(folder) = sshd() else { return };
+        let _sshd = SSHD.lock().await;
+        fresh_home::<Changed>(&folder);
+
+        // Another key's fingerprint pinned: the client key's, a real one but not the server's.
+        let target = target(&folder, Changed::NAME, &me())
+            .key(key(&folder))
+            .host_key(fingerprint(&folder.join("keys/client_ed25519.pub")));
+        let client = Client::<Changed>::connect(target).unwrap();
+        let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
+        assert_eq!(failed, State::Failed(Error::HostKeyChanged));
+    }
+
+    #[tokio::test]
+    async fn a_password_only_account_fails_with_auth_failed() {
+        app!(Password, "direct-password");
+        let Some(folder) = sshd() else { return };
+        let _sshd = SSHD.lock().await;
+        fresh_home::<Password>(&folder);
+
+        // The key, which the account doesn't take, then a password that isn't its own.
+        for password in [None, Some("not the password")] {
+            let mut target = target(&folder, Password::NAME, "pat")
+                .key(key(&folder))
+                .host_key(host_fingerprint(&folder));
+            if let Some(password) = password {
+                target = target.password(password);
+            }
+            let client = Client::<Password>::connect(target).unwrap();
+            let failed = wait_for(&client, |s| matches!(s, State::Failed(_))).await;
+            assert!(
+                matches!(&failed, State::Failed(Error::AuthFailed { .. })),
+                "{password:?}: {failed:?}"
+            );
+            client.close().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_server_reconnects_once_it_is_back() {
+        app!(Stopped, "direct-stopped");
+        let Some(folder) = sshd() else { return };
+        let _sshd = SSHD.lock().await;
+        fresh_home::<Stopped>(&folder);
+
+        let target = target(&folder, Stopped::NAME, &me())
+            .key(key(&folder))
+            .host_key(host_fingerprint(&folder));
+        let client = Client::<Stopped>::connect(target).unwrap();
+        assert_eq!(client.call("hi".into()).await, Ok("hi".into()));
+        docker(&["stop", "--time", "1", "corridor-sshd"]);
+        wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await;
+        docker(&["start", "corridor-sshd"]);
+        wait_for(&client, |s| matches!(s, State::Connected(_))).await;
+        assert_eq!(client.call("back".into()).await, Ok("back".into()));
+    }
 }

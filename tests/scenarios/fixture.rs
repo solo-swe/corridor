@@ -152,6 +152,9 @@ pub enum Transport {
     /// The system's `ssh`, against OpenSSH's `sshd` in the SSH test job's container (`tests/sshd/start.sh`), whose
     /// user's home is a folder this machine shares with it.
     Ssh,
+    /// corridor's own SSH client against the same `sshd`: the two SSH implementations checked against each other.
+    #[cfg(feature = "direct-ssh")]
+    DirectSshd,
 }
 
 /// The test sshd's folder, when it runs: `CORRIDOR_TEST_SSH`, as `tests/sshd/start.sh` was given it.
@@ -160,7 +163,7 @@ fn sshd_folder() -> Option<PathBuf> {
 }
 
 impl Transport {
-    /// Those this machine can run: [`Transport::Ssh`] only where the test sshd runs.
+    /// Those this machine can run: those against the test sshd only where it runs.
     #[allow(
         dead_code,
         reason = "used by the scenarios, not the benchmarks, which share this fixture"
@@ -173,8 +176,22 @@ impl Transport {
         ];
         if sshd_folder().is_some() {
             transports.push(Self::Ssh);
+            #[cfg(feature = "direct-ssh")]
+            transports.push(Self::DirectSshd);
         }
         transports
+    }
+
+    /// Whether it reaches the test sshd, whose user's home is one folder.
+    fn reaches_sshd(self) -> bool {
+        match self {
+            Self::Ssh => true,
+            #[cfg(feature = "direct-ssh")]
+            Self::DirectSshd => true,
+            #[cfg(feature = "direct-ssh")]
+            Self::Direct => false,
+            Self::Local => false,
+        }
     }
 
     /// Those the benchmarks measure: the ones with a baseline ([`Fixture::cat`], [`Fixture::raw_route`]) over the same
@@ -190,7 +207,50 @@ impl Transport {
             #[cfg(feature = "direct-ssh")]
             Self::Direct => "direct",
             Self::Ssh => "ssh",
+            #[cfg(feature = "direct-ssh")]
+            Self::DirectSshd => "direct-sshd",
         }
+    }
+}
+
+/// How [`Transport::DirectSshd`] reaches the test sshd: as its user, with the key `tests/sshd/start.sh` made for it, the
+/// server's key pinned.
+#[cfg(feature = "direct-ssh")]
+struct SshdLogin {
+    /// The app's folder, where corridor keeps its known-hosts file.
+    folder: TempDir,
+    /// The key, in OpenSSH's format.
+    key: String,
+    fingerprint: String,
+}
+
+#[cfg(feature = "direct-ssh")]
+impl SshdLogin {
+    fn new(sshd: &Path) -> Self {
+        let listed = std::process::Command::new("ssh-keygen")
+            .arg("-lf")
+            .arg(sshd.join("keys/host_ed25519.pub"))
+            .output()
+            .unwrap();
+        Self {
+            folder: TempDir::new(),
+            key: fs::read_to_string(sshd.join("keys/client_ed25519")).unwrap(),
+            fingerprint: String::from_utf8(listed.stdout)
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .to_owned(),
+        }
+    }
+
+    fn target(&self) -> Target {
+        let user = std::env::var("USER").expect("the sshd's user is this one, named in USER");
+        Target::direct("127.0.0.1", user, self.folder.path())
+            .port(2222)
+            .key(corridor::SshKey::from_openssh(&self.key, None).unwrap())
+            .host_key(&self.fingerprint)
+            .into()
     }
 }
 
@@ -279,6 +339,9 @@ pub struct Fixture {
     /// The test server, for [`Transport::Direct`]; ended before the home it runs commands in is deleted.
     #[cfg(feature = "direct-ssh")]
     direct: Option<DirectRemote>,
+    /// The login to the test sshd, for [`Transport::DirectSshd`].
+    #[cfg(feature = "direct-ssh")]
+    sshd_login: Option<SshdLogin>,
     home: TempDir,
     endpoints: Mutex<Vec<Child>>,
 }
@@ -287,20 +350,19 @@ impl Fixture {
     /// Sets the remote up.
     pub fn new(transport: Transport, remote: Remote) -> Self {
         // The test sshd's user has one home, made afresh for each scenario: the scenarios run one at a time.
-        let home = match transport {
-            Transport::Ssh => TempDir::fresh(
-                sshd_folder()
-                    .expect("the SSH transport runs with the test sshd")
-                    .join("home"),
-            ),
-            Transport::Local => TempDir::new(),
-            #[cfg(feature = "direct-ssh")]
-            Transport::Direct => TempDir::new(),
-        };
+        let sshd = transport
+            .reaches_sshd()
+            .then(|| sshd_folder().expect("this transport runs with the test sshd"));
+        let home = sshd
+            .as_ref()
+            .map_or_else(TempDir::new, |sshd| TempDir::fresh(sshd.join("home")));
         let fixture = Self {
             transport,
             #[cfg(feature = "direct-ssh")]
             direct: (transport == Transport::Direct).then(|| DirectRemote::start(home.path())),
+            #[cfg(feature = "direct-ssh")]
+            sshd_login: (transport == Transport::DirectSshd)
+                .then(|| SshdLogin::new(sshd.as_deref().expect("it reaches the sshd"))),
             home,
             endpoints: Mutex::new(Vec::new()),
         };
@@ -478,6 +540,12 @@ impl Fixture {
                 .target(),
             // A host in ~/.ssh/config, its key in ~/.ssh/known_hosts (`tests/sshd/start.sh`).
             Transport::Ssh => Target::ssh("corridor-test"),
+            #[cfg(feature = "direct-ssh")]
+            Transport::DirectSshd => self
+                .sshd_login
+                .as_ref()
+                .expect("a direct-sshd fixture has its login")
+                .target(),
         }
     }
 
@@ -526,6 +594,10 @@ impl Fixture {
                 unreachable!("the benchmarks measure only Transport::benchmarked()")
             }
             Transport::Ssh => unreachable!("the benchmarks measure only Transport::benchmarked()"),
+            #[cfg(feature = "direct-ssh")]
+            Transport::DirectSshd => {
+                unreachable!("the benchmarks measure only Transport::benchmarked()")
+            }
         }
     }
 
@@ -548,6 +620,10 @@ impl Fixture {
                 unreachable!("the benchmarks measure only Transport::benchmarked()")
             }
             Transport::Ssh => unreachable!("the benchmarks measure only Transport::benchmarked()"),
+            #[cfg(feature = "direct-ssh")]
+            Transport::DirectSshd => {
+                unreachable!("the benchmarks measure only Transport::benchmarked()")
+            }
         }
     }
 }

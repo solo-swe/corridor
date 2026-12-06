@@ -1,5 +1,6 @@
-# CI (AGENTS.md): build, test, clippy, fmt and doc on Linux, macOS and Windows; the KPIs, real SSH and cargo-deny on
-# Linux. Actions are pinned by commit SHA, container images by digest, runners by version, and the token is read-only.
+# CI (AGENTS.md): build, test, clippy, fmt and doc on Linux, macOS and Windows, with and without direct-ssh; the
+# builds for Android and iOS; the KPIs, real SSH and cargo-deny on Linux. Actions are pinned by commit SHA, container
+# images by digest, runners by version, and the token is read-only.
 name: CI
 
 on:
@@ -35,8 +36,11 @@ jobs:
       - run: cargo build --all-targets --locked
       - run: cargo test --locked
       - run: cargo clippy --all-targets --locked -- -D warnings
+      # And with corridor's own SSH client (the design's §4.5), off by default
+      - run: cargo test --locked --features direct-ssh
+      - run: cargo clippy --all-targets --locked --features direct-ssh -- -D warnings
       - run: cargo fmt --all --check
-      - run: cargo doc --no-deps --locked
+      - run: cargo doc --no-deps --locked --features direct-ssh
 
   # ADR 0001: the KPIs over Local, failing only on those the runner's speed can't move; every number kept as an
   # artifact. The benchmarks themselves are built on every OS by `cargo build --all-targets` above.
@@ -56,8 +60,39 @@ jobs:
           path: target/kpis.json
           if-no-files-found: ignore
 
+  # The design's §10: corridor with direct-ssh builds for phones, Android with the runner's NDK and iOS with Xcode. On
+  # Android, the chat example's Rust half too (examples/chat-android/rust), a library linked as the app loads it.
+  mobile:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-linux-android
+            os: ubuntu-24.04
+          - target: aarch64-apple-ios
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: rustup target add ${{ matrix.target }}
+      - if: matrix.target == 'aarch64-apple-ios'
+        run: cargo build --locked --package corridor --features direct-ssh --target aarch64-apple-ios
+      - if: matrix.target == 'aarch64-linux-android'
+        run: |
+          ndk="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk/aarch64-linux-android26-clang"
+          export CC_aarch64_linux_android="$ndk/aarch64-linux-android26-clang"
+          export AR_aarch64_linux_android="$ndk/llvm-ar"
+          cargo build --locked --package corridor --features direct-ssh --target aarch64-linux-android
+          cargo build --locked --manifest-path examples/chat-android/rust/Cargo.toml --target aarch64-linux-android
+
   # The design's §10: real SSH, OpenSSH's sshd in a container (tests/sshd, its image pinned by digest), on Linux only.
-  # tests/ssh.rs, and the scenarios over SystemSsh as well as their other transports.
+  # tests/ssh.rs, and the scenarios over SystemSsh as well as their other transports, each over the system's `ssh` and
+  # over DirectSsh, corridor's own client.
   ssh:
     name: real SSH
     runs-on: ubuntu-24.04
@@ -69,9 +104,9 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: cargo build --tests --locked
+      - run: cargo build --tests --locked --features direct-ssh
       - run: tests/sshd/start.sh "$CORRIDOR_TEST_SSH" "$GITHUB_WORKSPACE/target"
-      - run: cargo test --locked --test ssh --test scenarios
+      - run: cargo test --locked --features direct-ssh --test ssh --test scenarios
       - if: failure()
         run: docker logs corridor-sshd
 
