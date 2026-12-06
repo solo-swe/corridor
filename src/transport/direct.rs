@@ -237,8 +237,15 @@ async fn run(
         }
     };
     // The session lives on in the transport; this task holds only its channel, so a client that is dropped ends it.
+    let host = session.login.host.clone();
     drop(session);
-    let _ = exit.send(Ok(pump(channel, pipes).await));
+    let ended = pump(channel, pipes).await.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::ConnectionAborted,
+            format!("the connection to {host} was lost"),
+        )
+    });
+    let _ = exit.send(ended);
 }
 
 impl SessionState {
@@ -428,9 +435,10 @@ async fn write_banner(errors: &mut DuplexStream, banner: &str) {
 }
 
 /// Carries a command's pipes over its channel until the channel ends: stdin to the channel (then EOF), the channel's
-/// data to stdout and its extended data to stderr. Returns the command's exit code, `None` for a signal or none
-/// given. A client that stops reading the output closes the channel, which ends the command.
-async fn pump(channel: russh::Channel<client::Msg>, pipes: Pipes) -> Option<i32> {
+/// data to stdout and its extended data to stderr. Returns the command's exit code (`None` for a signal or none
+/// given), or `None` when the session was lost: the channel's messages stopped with no exit or close from the server.
+/// A client that stops reading the output closes the channel, which ends the command.
+async fn pump(channel: russh::Channel<client::Msg>, pipes: Pipes) -> Option<Option<i32>> {
     let Pipes {
         input,
         mut output,
@@ -438,6 +446,8 @@ async fn pump(channel: russh::Channel<client::Msg>, pipes: Pipes) -> Option<i32>
     } = pipes;
     let (mut reading, writing) = channel.split();
     let mut code = None;
+    // Whether the channel ended by the server's word (an exit or a close) or by ours.
+    let mut ended = false;
     {
         let feeding = async {
             let _ = writing.data(input).await;
@@ -448,6 +458,7 @@ async fn pump(channel: russh::Channel<client::Msg>, pipes: Pipes) -> Option<i32>
                 match message {
                     ChannelMsg::Data { data } => {
                         if output.write_all(&data).await.is_err() {
+                            ended = true;
                             break;
                         }
                     }
@@ -456,8 +467,13 @@ async fn pump(channel: russh::Channel<client::Msg>, pipes: Pipes) -> Option<i32>
                     }
                     ChannelMsg::ExitStatus { exit_status } => {
                         code = i32::try_from(exit_status).ok();
+                        ended = true;
                     }
-                    ChannelMsg::ExitSignal { .. } => code = None,
+                    ChannelMsg::ExitSignal { .. } => {
+                        code = None;
+                        ended = true;
+                    }
+                    ChannelMsg::Close => ended = true,
                     _ => {}
                 }
             }
@@ -469,7 +485,7 @@ async fn pump(channel: russh::Channel<client::Msg>, pipes: Pipes) -> Option<i32>
         }
     }
     let _ = writing.close().await;
-    code
+    ended.then_some(code)
 }
 
 /// `russh`'s handler for a session: it checks the host key against corridor's known-hosts file, and hands the

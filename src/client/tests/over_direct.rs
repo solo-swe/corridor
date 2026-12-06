@@ -6,7 +6,9 @@ use std::fs;
 
 use russh::keys::{HashAlg, PrivateKey};
 
-use super::over_local::{HERE, home_with_bridge, installed, quick, source, sums, wait_for};
+use super::over_local::{
+    HERE, home_with_bridge, installed, kill_bridge, quick, source, sums, wait_for,
+};
 use super::*;
 use crate::client::install::Builds;
 use crate::testing::{TempDir, serve_endpoint};
@@ -428,13 +430,34 @@ async fn a_server_that_stops_answering_is_ended_by_the_keep_alives_and_reconnect
     let client = connect(setup.trusted_target());
     connected(&client).await;
     setup.server.silence();
-    wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await;
+    let State::Reconnecting { why, .. } =
+        wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(why, "the connection to 127.0.0.1 was lost");
     connected(&client).await;
     assert_eq!(
         client.call(Call::Echo("back".into())).await,
         Ok("back".into())
     );
     assert_eq!(setup.server.log().connections, 2);
+    client.close().await;
+}
+
+#[tokio::test]
+async fn a_bridge_that_dies_on_a_live_session_ended_and_wasnt_lost() {
+    let setup = Setup::new(offering(&[Method::None])).await;
+    let client = connect(setup.trusted_target());
+    connected(&client).await;
+    kill_bridge(setup.home.path());
+    let State::Reconnecting { why, .. } =
+        wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(why.starts_with("the bridge ended"), "{why}");
+    connected(&client).await;
     client.close().await;
 }
 

@@ -1079,7 +1079,9 @@ and the `release` environment can hold it for the maintainer's approval.
   given and a key the server doesn't know (`AuthFailed`, naming the methods); a method the server doesn't offer never
   tried; an approval URL in the auth banner and one on stderr before the HELLO (`AwaitingApproval`, then connected
   once the stand-in lets the login go on), and one with another scheme, refused; the install's
-  commands on the same session; a server that stops answering (the keep-alives ending it, then a reconnect); no pty,
+  commands on the same session; a server that stops answering (the keep-alives ending it, `Reconnecting` saying the
+  connection was lost, then a reconnect), and a bridge that dies on a live session (`Reconnecting` saying the bridge
+  ended); no pty,
   forwarding or agent asked for; a name's addresses raced (one that never answers costing 250 ms, a refusal moving on
   at once, the first to connect winning, the last failure given when none does). `SshKey`: a generated key read back, its `authorized_keys` line and command, ECDSA keys
   read, an encrypted key read with its passphrase and refused with a wrong one or none, an RSA or malformed key

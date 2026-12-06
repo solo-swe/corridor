@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 54,
+    "next_number": 56,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -3298,7 +3298,9 @@
         "01a24a2c-22f7-7612-8d18-a38f4ce7d69c",
         "01a24a2c-22f7-7612-8d18-a390f38b059a",
         "01a24a2c-22f7-7612-8d18-a39189ccc560",
-        "01a24a2c-22f7-7612-8d18-a3926c022b94"
+        "01a24a2c-22f7-7612-8d18-a3926c022b94",
+        "01a24a40-961d-7574-8a7b-df2c5ae5c733",
+        "01a24a40-961d-7574-8a7b-df2d19655b1c"
       ],
       "files": [
         "README.md",
@@ -3309,7 +3311,7 @@
         "src/client/install/SHA256SUMS"
       ],
       "created_at": "2026-12-04T10:33:38Z",
-      "updated_at": "2026-12-06T07:05:42Z",
+      "updated_at": "2026-12-06T07:28:01Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3326,6 +3328,11 @@
           "from": "2026-12-06T06:46:21Z",
           "to": "2026-12-06T07:05:42Z",
           "by": "claude:3d78b292"
+        },
+        {
+          "from": "2026-12-06T07:17:45Z",
+          "to": "2026-12-06T07:28:01Z",
+          "by": "claude:3d78b292"
         }
       ],
       "notes": [
@@ -3333,6 +3340,12 @@
           "at": "2026-12-06T07:05:42Z",
           "kind": "handoff",
           "text": "Phone run, LAN: connected and chatted, but not smoothly. Found: a .local name resolving to an unreachable IPv6 link-local address first (COR-50), Resubscribed before the link is up (COR-51), Reconnecting without a cause (COR-52), example fixes (COR-53). Next: a clean run from scratch once they are in; then Tailscale and the release.",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T07:28:01Z",
+          "kind": "handoff",
+          "text": "Clean LAN run smooth: host key, password, install, chat, key login (sshd: Accepted publickey). Lock/wake and Wi-Fi drop found COR-54 (wrong reason for a dropped connection) and COR-55 (the app waits out the backoff). Next: repeat those two, then Tailscale and the release.",
           "by": "claude:3d78b292"
         }
       ]
@@ -3717,7 +3730,7 @@
       "description": "Found on a phone (COR-47), in `examples/chat-android` (and the desktop `chat-direct` where the same applies):\n\n- The host-key hint names `/etc/ssh/ssh_host_ed25519_key.pub`, which recent macOS doesn't have: say `ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -` (run on the host) instead, in the app and the READMEs.\n- Each state line is shown once, not again when it reads the same.\n- The status shows `Reconnecting`'s cause (with new-3).\n- A password asked for by a background retry is still a surprise: the status line says the host wants a password before the dialog opens.\n- The app logs its events to logcat (`corridorchat`), for following a run from a computer; the README says how.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a24a2c-22f7-7612-8d18-a39189ccc560"
       ],
@@ -3728,7 +3741,7 @@
         "examples/chat/README.md"
       ],
       "created_at": "2026-12-06T07:05:36Z",
-      "updated_at": "2026-12-06T07:15:55Z",
+      "updated_at": "2026-12-06T07:17:44Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3740,7 +3753,108 @@
       "sprint": "Mobile Transport",
       "number": 53,
       "started_at": "2026-12-06T07:15:55Z",
+      "started_by": "claude:3d78b292",
+      "commit": "48c9d4c4cf356cdff23715788990719f7d930aca",
+      "code_reviews": [
+        {
+          "id": "01a24a36-e5f6-75cf-8eea-892f4f0b7815",
+          "ref": "CR-43"
+        }
+      ],
+      "review_requested_at": "2026-12-06T07:17:21Z",
+      "notes": [
+        {
+          "at": "2026-12-06T07:17:21Z",
+          "kind": "review",
+          "text": "CR-43: chat examples: host-key hint, the reason when reconnecting, one line per state, logcat",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T07:17:27Z",
+          "kind": "note",
+          "text": "Approved: in CR-43 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T07:17:44Z",
+          "kind": "outcome",
+          "text": "Examples: host-key hint via ssh-keyscan; the status shows Reconnecting’s why; one line per state; a password asked by a retry is announced on the status line; events in logcat. Approved in CR-43.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T07:17:21Z",
+          "to": "2026-12-06T07:17:27Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T07:17:44Z",
+      "completed_by": "claude:3d78b292"
+    },
+    {
+      "id": "01a24a40-961d-7574-8a7b-df2c5ae5c733",
+      "name": "Direct SSH: a connection that drops says so, not that the bridge was killed",
+      "type": "bugfix",
+      "priority": "P1",
+      "labels": [
+        "mobile"
+      ],
+      "description": "Found on a phone (COR-47): when Android cut the app's socket (the phone locked, Wi-Fi off), `Reconnecting`'s `why` read \"the bridge ended (killed by a signal)\".\n\n## Change\n`pump` in `src/transport/direct.rs` returns `None` when the channel's messages stop. When they stop with no exit status, exit signal, EOF or close from the server, the session was lost: the exit is an error, \"the connection to <host> was lost\", so `ended_why` gives it.\n\n## Tests\nA unit test over the in-process server: the server's connection dropped while a command runs gives the error, and a command that exits still gives its code.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "in_progress",
+      "dependencies": [],
+      "files": [
+        "src/transport/direct.rs",
+        "src/client/tests/over_direct.rs"
+      ],
+      "created_at": "2026-12-06T07:27:56Z",
+      "updated_at": "2026-12-06T07:28:01Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Mobile Transport",
+          "from": "2026-12-06T07:27:56Z"
+        }
+      ],
+      "sprint": "Mobile Transport",
+      "number": 54,
+      "started_at": "2026-12-06T07:28:01Z",
       "started_by": "claude:3d78b292"
+    },
+    {
+      "id": "01a24a40-961d-7574-8a7b-df2d19655b1c",
+      "name": "chat-android: retry at once on coming back on screen and when the network returns",
+      "type": "bugfix",
+      "priority": "P1",
+      "labels": [
+        "mobile"
+      ],
+      "description": "Found on a phone (COR-47): after unlocking, or Wi-Fi coming back, the app waited out corridor's backoff (5–13 s, up to 60 s after a long sleep).\n\n## Change\n- `MainActivity`: `Native.retry()` in `onStart`, and on `ConnectivityManager`'s default-network `onAvailable`.\n- The README: the app retries on both; events from while the screen was off reach the log when it comes back on, with that time.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [
+        "01a24a40-961d-7574-8a7b-df2c5ae5c733"
+      ],
+      "files": [
+        "examples/chat-android/app/src/main/kotlin/com/example/corridorchat/MainActivity.kt",
+        "examples/chat-android/README.md"
+      ],
+      "created_at": "2026-12-06T07:27:56Z",
+      "updated_at": "2026-12-06T07:27:56Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Mobile Transport",
+          "from": "2026-12-06T07:27:56Z"
+        }
+      ],
+      "sprint": "Mobile Transport",
+      "number": 55
     }
   ]
 }

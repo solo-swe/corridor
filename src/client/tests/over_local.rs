@@ -41,7 +41,7 @@ pub(super) fn home_with_bridge() -> TempDir {
 }
 
 /// Ends the bridge's process, as a crash would.
-fn kill_bridge(home: &Path) {
+pub(super) fn kill_bridge(home: &Path) {
     let pid = fs::read_to_string(home.join("bridge.pid")).unwrap();
     let killed = std::process::Command::new("kill")
         .args(["-9", pid.trim()])
