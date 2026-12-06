@@ -4243,7 +4243,7 @@
       "description": "[The design](docs/design.md) §4.4 (*Approval*), §8 (the approval URL's row), §10 (*The approval over the system's ssh*) and §12 item 19.\n\n## Change\n- `SystemSsh` answers `Transport::approval_url` as `DirectSsh` does: the first `https:` URL of the line, without trailing punctuation. Move `DirectSsh`'s parser to one function both use (it lives in `src/transport/direct.rs`, behind `direct-ssh`; the shared one must build without the feature).\n- Remove the unused `Error::TailscaleUnavailable` (never produced) and any `Target::tailscale` mention in the docs.\n- The README: the status table's *Routes* row (no Tailscale route planned; a Tailscale SSH host reached by `Target::ssh` or `Target::direct`, the approval over both), the security table's approval row with its tests, and the line on the Tailscale route's rules. `src/lib.rs`'s crate doc and `AGENTS.md`'s first paragraph where they say \"plain SSH and Tailscale routes\". The CHANGELOG's 0.3.0 entry.\n\n## Tests\n- `SystemSsh::approval_url`: an `https:` URL, its punctuation dropped, another scheme or none refused; Tailscale's banner line as `ssh` prints it.\n- A fake `ssh` (a script, as `over_ssh`'s tests use) that prints such a line to stderr, waits past the silence deadline, then runs the start command: `AwaitingApproval` with the URL, then `Connected`.\n- In the SSH test job (`tests/ssh.rs`, `tests/sshd/`): the container's `sshd` given a `Banner` file with an `https:` URL; the client passes through `AwaitingApproval` with it, then connects with its key, over `SystemSsh` and `DirectSsh`. Changing `tests/sshd/` is test setup, not `ci.yml`.\n\n## Release\n0.3.0 by AGENTS.md's release steps, once Hakan says so (the Release workflow, the sums, the tag; CI publishes).",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [
         "01a24a91-aece-760e-92b6-b69f4867cda4"
       ],
@@ -4261,9 +4261,9 @@
         "Cargo.toml"
       ],
       "created_at": "2026-12-06T08:56:31Z",
-      "updated_at": "2026-12-06T18:55:43Z",
+      "updated_at": "2026-12-06T19:37:23Z",
       "created_by": "claude:3d78b292",
-      "updated_by": "claude:3d78b292",
+      "updated_by": "Hakan Serce",
       "sprint_history": [
         {
           "sprint": "Tailscale Route",
@@ -4288,10 +4288,32 @@
           "at": "2026-12-06T18:55:42Z",
           "kind": "failure",
           "text": "lease expired (claude:3d78b292)"
+        },
+        {
+          "at": "2026-12-06T18:57:22Z",
+          "kind": "review",
+          "text": "CR-51: The approval over the system’s ssh, and 0.3.0",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T19:37:23Z",
+          "kind": "note",
+          "text": "Approved: in CR-51 (round 1)",
+          "by": "Hakan Serce"
         }
       ],
       "started_at": "2026-12-06T18:55:43Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "3e56af5550de9b4623ea0678900db3bf52c44d6a",
+      "code_reviews": [
+        {
+          "id": "01a24cb7-c87d-7104-b7fa-6a2f28c249c2",
+          "ref": "CR-51"
+        }
+      ],
+      "review_requested_at": "2026-12-06T18:57:22Z",
+      "review_state": "approved",
+      "reviewed_at": "2026-12-06T19:37:23Z"
     }
   ]
 }
