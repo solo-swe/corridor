@@ -203,7 +203,7 @@ impl Transport for DirectSsh {
     }
 
     fn approval_url(&self, line: &str) -> Option<String> {
-        https_url(line)
+        super::https_url(line)
     }
 }
 
@@ -592,20 +592,6 @@ fn known_hosts_line(host: &str, port: u16, key: &PublicKey) -> String {
     } else {
         format!("[{host}]:{port} {key}")
     }
-}
-
-/// The first `https:` URL in `line`, up to the next space, quote or angle bracket, with any trailing sentence
-/// punctuation dropped. Any other scheme is no URL to open.
-fn https_url(line: &str) -> Option<String> {
-    let start = line.find("https://")?;
-    let url: String = line[start..]
-        .chars()
-        .take_while(|c| {
-            !c.is_whitespace() && !c.is_control() && !matches!(c, '"' | '\'' | '<' | '>')
-        })
-        .collect();
-    let url = url.trim_end_matches(['.', ',', ';', ':', ')', ']', '!', '?']);
-    (url.len() > "https://".len()).then(|| url.to_owned())
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

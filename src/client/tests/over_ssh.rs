@@ -67,6 +67,9 @@ case $(cat "$dir/mode") in
   changed) echo 'Host key for build-box has changed and you have requested strict checking.' >&2
     echo 'Host key verification failed.' >&2; exit 255 ;;
   down) echo 'ssh: connect to host build-box port 22: Connection refused' >&2; exit 255 ;;
+  approve) echo '# Tailscale SSH requires an additional check.' >&2
+    echo '# To authenticate, visit: https://login.tailscale.com/a/1a2b3c4d' >&2
+    while [ ! -e "$dir/approved" ]; do sleep 0.05; done ;;
 esac
 if ! grep -q AAAAfakekey '{ours}' 2>/dev/null; then
   echo 'No ED25519 host key is known for build-box and you have requested strict checking.' >&2
@@ -94,12 +97,21 @@ exec env -i HOME='{home_path}' PATH="$PATH" sh -c "$command"
 
 impl Setup {
     fn connect(&self) -> Client<Notes> {
+        self.connect_with(quick())
+    }
+
+    fn connect_with(&self, timing: Timing) -> Client<Notes> {
         Builder::<Notes>::new(Target::ssh("me@build-box"))
             .known_hosts(&self.known_hosts)
             .programs(&self.ssh, &self.keygen)
-            .timing(quick())
+            .timing(timing)
             .connect()
             .unwrap()
+    }
+
+    fn trust_the_fake_key(&self) {
+        fs::create_dir_all(self.known_hosts.parent().unwrap()).unwrap();
+        fs::write(&self.known_hosts, "build-box ssh-ed25519 AAAAfakekey\n").unwrap();
     }
 
     fn set_mode(&self, mode: &str) {
@@ -239,6 +251,58 @@ async fn a_host_that_is_down_is_retried_until_it_is_up() {
     );
     assert!(setup.calls().len() >= 2);
     client.close().await;
+}
+
+#[tokio::test]
+async fn a_tailscale_check_waits_for_the_users_approval_however_long_then_connects() {
+    let setup = setup("approve");
+    setup.trust_the_fake_key();
+    let ping_after = Duration::from_millis(200);
+    let client = setup.connect_with(Timing {
+        ping_after,
+        ..quick()
+    });
+    assert_eq!(
+        wait_for(&client, |s| matches!(s, State::AwaitingApproval { .. })).await,
+        State::AwaitingApproval {
+            url: "https://login.tailscale.com/a/1a2b3c4d".into()
+        }
+    );
+    // Held for many times the deadline a silent link is given up after, as a user reading the page would.
+    tokio::time::sleep(ping_after * 10).await;
+    assert!(matches!(
+        *client.state().borrow(),
+        State::AwaitingApproval { .. }
+    ));
+    assert_eq!(setup.calls().len(), 1, "the held login isn't retried");
+    fs::write(setup.folder.path().join("approved"), "").unwrap();
+    assert_eq!(client.call(Call::Echo("hi".into())).await, Ok("hi".into()));
+    client.close().await;
+}
+
+#[test]
+fn system_ssh_hands_over_an_https_url_from_stderr_only() {
+    use crate::transport::Transport;
+    use crate::transport::ssh::SystemSsh;
+    use crate::transport::ssh::open_ssh::OpenSsh;
+
+    let transport = SystemSsh::new(OpenSsh::new(
+        "me@build-box".into(),
+        "/unused/known_hosts".into(),
+    ));
+    assert_eq!(
+        transport
+            .approval_url("# To authenticate, visit: https://login.tailscale.com/a/1a2b3c4d")
+            .as_deref(),
+        Some("https://login.tailscale.com/a/1a2b3c4d")
+    );
+    for line in [
+        "# Tailscale SSH requires an additional check.",
+        "Visit http://login.example.com/a/1",
+        "Warning: Permanently added 'build-box' to the list of known hosts.",
+    ] {
+        assert_eq!(transport.approval_url(line), None, "{line:?}");
+    }
 }
 
 #[tokio::test]

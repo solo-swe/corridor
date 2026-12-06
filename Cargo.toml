@@ -8,7 +8,7 @@ exclude = ["examples/chat-android"]
 
 [package]
 name = "corridor"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 description = "A Rust library for an app to reach its remote side over SSH: one connection, many streams, a bridge it installs itself"
@@ -36,7 +36,7 @@ direct-ssh = ["dep:russh", "dep:zeroize", "dep:getrandom"]
 
 [dependencies]
 bytes = { version = "1.12.2", default-features = false, features = ["std"] }
-corridor-bridges = { path = "bridges", version = "0.2.0", optional = true }
+corridor-bridges = { path = "bridges", version = "0.3.0", optional = true }
 getrandom = { version = "0.4.3", default-features = false, optional = true }
 russh = { version = "0.65.4", default-features = false, features = ["ring"], optional = true }
 serde ={ version = "1.0.229", features = ["derive"] }

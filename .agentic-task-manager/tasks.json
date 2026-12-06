@@ -4170,7 +4170,7 @@
       "description": "[The design](docs/design.md) §4.4, *A held login isn't silence*, and §12 item 18.\n\nBefore the HELLO the link gives a silent connection up after 60 s (a ping at 30 s, `Link::deadline` in `src/client/supervisor/link.rs`). It keeps running while the client is `AwaitingApproval`, so a Tailscale check-mode approval that takes over a minute is cut and retried, over `DirectSsh` today and over `SystemSsh` once COR-58 lets it ask for approvals.\n\n## Change\n- While the client is `AwaitingApproval` (set in `on_stderr_line`), the link's silence deadline doesn't run; it starts again with the next frame (the HELLO), as `on_frame` already resets `heard`.\n- §7.1's line on `AwaitingApproval` already says so; check the code's docs say the same.\n\n## Tests (design §10, *A held login*)\n- Over the client's test transport: a stderr line with an approval URL, then silence past the test's short `ping_after` twice over, then the HELLO: `AwaitingApproval`, then `Connected`, never `Reconnecting`.\n- The same over `DirectSsh`'s test server (`over_direct`), its banner held past the deadline.\n- A link silent before its HELLO with no approval is still given up (`the bridge stopped answering`).",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/client/supervisor/link.rs",
@@ -4178,7 +4178,7 @@
         "src/client/tests/over_direct.rs"
       ],
       "created_at": "2026-12-06T08:56:31Z",
-      "updated_at": "2026-12-06T08:57:25Z",
+      "updated_at": "2026-12-06T09:02:55Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -4193,7 +4193,44 @@
       ],
       "number": 57,
       "started_at": "2026-12-06T08:57:25Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "75366e00e694f0beb5029e7a8b7cf168a3ba5bf3",
+      "code_reviews": [
+        {
+          "id": "01a24a94-c290-76d4-933e-ceb1e96e6de3",
+          "ref": "CR-50"
+        }
+      ],
+      "review_requested_at": "2026-12-06T08:59:52Z",
+      "notes": [
+        {
+          "at": "2026-12-06T08:59:52Z",
+          "kind": "review",
+          "text": "CR-50: A held login isn’t silence",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T09:02:50Z",
+          "kind": "note",
+          "text": "Approved: in CR-50 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T09:02:55Z",
+          "kind": "outcome",
+          "text": "The silence deadline is paused while a login is held for approval, until the next frame; tested over a test transport and Direct SSH (both fail without the fix). CR-50 approved.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T08:59:52Z",
+          "to": "2026-12-06T09:02:50Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T09:02:55Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a24a91-aece-760e-92b6-b6a03100e40b",
@@ -4206,7 +4243,7 @@
       "description": "[The design](docs/design.md) §4.4 (*Approval*), §8 (the approval URL's row), §10 (*The approval over the system's ssh*) and §12 item 19.\n\n## Change\n- `SystemSsh` answers `Transport::approval_url` as `DirectSsh` does: the first `https:` URL of the line, without trailing punctuation. Move `DirectSsh`'s parser to one function both use (it lives in `src/transport/direct.rs`, behind `direct-ssh`; the shared one must build without the feature).\n- Remove the unused `Error::TailscaleUnavailable` (never produced) and any `Target::tailscale` mention in the docs.\n- The README: the status table's *Routes* row (no Tailscale route planned; a Tailscale SSH host reached by `Target::ssh` or `Target::direct`, the approval over both), the security table's approval row with its tests, and the line on the Tailscale route's rules. `src/lib.rs`'s crate doc and `AGENTS.md`'s first paragraph where they say \"plain SSH and Tailscale routes\". The CHANGELOG's 0.3.0 entry.\n\n## Tests\n- `SystemSsh::approval_url`: an `https:` URL, its punctuation dropped, another scheme or none refused; Tailscale's banner line as `ssh` prints it.\n- A fake `ssh` (a script, as `over_ssh`'s tests use) that prints such a line to stderr, waits past the silence deadline, then runs the start command: `AwaitingApproval` with the URL, then `Connected`.\n- In the SSH test job (`tests/ssh.rs`, `tests/sshd/`): the container's `sshd` given a `Banner` file with an `https:` URL; the client passes through `AwaitingApproval` with it, then connects with its key, over `SystemSsh` and `DirectSsh`. Changing `tests/sshd/` is test setup, not `ci.yml`.\n\n## Release\n0.3.0 by AGENTS.md's release steps, once Hakan says so (the Release workflow, the sums, the tag; CI publishes).",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a24a91-aece-760e-92b6-b69f4867cda4"
       ],
@@ -4224,7 +4261,7 @@
         "Cargo.toml"
       ],
       "created_at": "2026-12-06T08:56:31Z",
-      "updated_at": "2026-12-06T08:56:31Z",
+      "updated_at": "2026-12-06T18:55:43Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -4237,7 +4274,24 @@
       "related": [
         "01a23587-2d96-73e1-9956-ae9e2961d990"
       ],
-      "number": 58
+      "number": 58,
+      "attempts": [
+        {
+          "from": "2026-12-06T09:02:55Z",
+          "to": "2026-12-06T09:02:55Z",
+          "outcome": "lapsed",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "notes": [
+        {
+          "at": "2026-12-06T18:55:42Z",
+          "kind": "failure",
+          "text": "lease expired (claude:3d78b292)"
+        }
+      ],
+      "started_at": "2026-12-06T18:55:43Z",
+      "started_by": "claude:3d78b292"
     }
   ]
 }

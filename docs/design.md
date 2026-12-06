@@ -558,7 +558,7 @@ in, cover a dead network as before.
 
 **Routes.** `SystemSsh` builds its `ssh` command from a `Route`: how a machine is reached, which host keys to trust,
 and what `ssh`'s errors mean. `OpenSsh` (§4.1, §4.2) is the one route; other networks (a cloud provider's own SSH
-such as `gcloud compute ssh`, or the Tailscale route above) would be more, each finding machines, vouching for keys or
+such as `gcloud compute ssh`, or the Tailscale route left out above) would be more, each finding machines, vouching for keys or
 not, and building an `ssh` command, with neither the wire nor the app's code changing.
 
 ### 4.5 Direct SSH: corridor's own SSH client, for a phone
@@ -1119,8 +1119,9 @@ and the `release` environment can hold it for the maintainer's approval.
   first one without its punctuation, and for none with another scheme or none at all (as `DirectSsh`'s case does),
   and Tailscale's banner as `ssh` prints it, from a recorded line. A fake `ssh` (a script) that prints such a line to
   stderr, waits past the silence deadline, then starts the bridge: `AwaitingApproval` with that URL, then connected.
-  In the SSH test job, the container's `sshd` given a `Banner` with a URL: the client passes through
-  `AwaitingApproval` with it, then connects with its key, over `SystemSsh` and `DirectSsh` alike.
+  In the SSH test job, an account of the container's `sshd` (`approver`, the test user again) given a `Banner` with a
+  URL and its commands held 2 s (`ForceCommand`): the client passes through `AwaitingApproval` with it, then connects
+  with its key, over `SystemSsh` and `DirectSsh` alike.
 - **On a real tailnet, by hand:** the phone run before 0.2.0 covered Direct SSH to a Tailscale SSH host, with an
   approval (§4.5). The system's `ssh` to one needs a desktop client and another machine as the host (a Mac reaches
   only its own `sshd` at its own tailnet address, not Tailscale SSH); it is checked when such a pair is at hand, and

@@ -217,6 +217,27 @@ async fn a_stopped_server_reconnects_once_it_is_back() {
     assert_eq!(client.call("back".into()).await, Ok("back".into()));
 }
 
+/// The URL in the `approver` account's banner.
+const APPROVAL_URL: &str = "https://login.example.com/a/approve-test";
+
+#[tokio::test]
+async fn a_banner_with_a_url_waits_for_approval_then_connects() {
+    app!(Approval, "ssh-approval");
+    let Some(folder) = sshd() else { return };
+    let _sshd = SSHD.lock().await;
+    fresh_home::<Approval>(&folder);
+
+    let client = Client::<Approval>::connect(Target::ssh("corridor-test-approval")).unwrap();
+    assert_eq!(
+        wait_for(&client, |s| matches!(s, State::AwaitingApproval { .. })).await,
+        State::AwaitingApproval {
+            url: APPROVAL_URL.into()
+        }
+    );
+    wait_for(&client, |s| matches!(s, State::Connected(_))).await;
+    assert_eq!(client.call("hi".into()).await, Ok("hi".into()));
+}
+
 /// The same cases over `DirectSsh`, corridor's own SSH client, against the same `sshd`: the two SSH implementations
 /// checked against each other. It logs in with the key `start.sh` made for the `corridor-test` hosts, and keeps each
 /// app's known-hosts file in a folder of the app's own, made afresh.
@@ -226,7 +247,9 @@ mod direct {
 
     use corridor::{Client, DirectTarget, Endpoint, Error, Protocol, SshKey, State, Target};
 
-    use super::{SSHD, docker, fingerprint, fresh_home, host_fingerprint, sshd, wait_for};
+    use super::{
+        APPROVAL_URL, SSHD, docker, fingerprint, fresh_home, host_fingerprint, sshd, wait_for,
+    };
 
     /// The test sshd as `user`, with the app `app`'s folder emptied.
     fn target(folder: &Path, app: &str, user: &str) -> DirectTarget {
@@ -325,6 +348,27 @@ mod direct {
             );
             client.close().await;
         }
+    }
+
+    #[tokio::test]
+    async fn a_banner_with_a_url_waits_for_approval_then_connects() {
+        app!(Approval, "direct-approval");
+        let Some(folder) = sshd() else { return };
+        let _sshd = SSHD.lock().await;
+        fresh_home::<Approval>(&folder);
+
+        let target = target(&folder, Approval::NAME, "approver")
+            .key(key(&folder))
+            .host_key(host_fingerprint(&folder));
+        let client = Client::<Approval>::connect(target).unwrap();
+        assert_eq!(
+            wait_for(&client, |s| matches!(s, State::AwaitingApproval { .. })).await,
+            State::AwaitingApproval {
+                url: APPROVAL_URL.into()
+            }
+        );
+        wait_for(&client, |s| matches!(s, State::Connected(_))).await;
+        assert_eq!(client.call("hi".into()).await, Ok("hi".into()));
     }
 
     #[tokio::test]

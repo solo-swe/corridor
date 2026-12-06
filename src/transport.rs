@@ -66,3 +66,21 @@ pub(crate) fn no_key_waiting() -> io::Error {
         "no host key with that fingerprint waits for the user",
     )
 }
+
+/// The first `https:` URL in `line`, up to the next space, quote or angle bracket, with any trailing sentence
+/// punctuation dropped: what an SSH transport's [`Transport::approval_url`] hands over. Any other scheme is no URL to
+/// open.
+pub(crate) fn https_url(line: &str) -> Option<String> {
+    let start = line.find("https://")?;
+    let url: String = line[start..]
+        .chars()
+        .take_while(|c| {
+            !c.is_whitespace() && !c.is_control() && !matches!(c, '"' | '\'' | '<' | '>')
+        })
+        .collect();
+    let url = url.trim_end_matches(['.', ',', ';', ':', ')', ']', '!', '?']);
+    (url.len() > "https://".len()).then(|| url.to_owned())
+}
+
+#[cfg(test)]
+mod tests;

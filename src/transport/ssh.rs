@@ -111,6 +111,12 @@ impl<R: Route> Transport for SystemSsh<R> {
     fn trust(&self, fingerprint: &str) -> impl Future<Output = io::Result<()>> + Send {
         self.route.trust(fingerprint)
     }
+
+    /// A login can wait for the user: `ssh` prints a server's auth banner to stderr, and a Tailscale SSH server's
+    /// check mode sends its URL there while it holds the login (the design's §4.4).
+    fn approval_url(&self, line: &str) -> Option<String> {
+        super::https_url(line)
+    }
 }
 
 /// The whole argument list: corridor's options, the route's, and `command` run by the remote's `sh`, whatever the

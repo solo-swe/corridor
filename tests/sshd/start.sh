@@ -4,8 +4,8 @@
 # at the same path. Its user is this one, with its home at `<folder>/home`, so a scenario's remote home is a folder on
 # both sides, and the test binaries in `<target>` (mounted read-only) run on either.
 #
-# For CI's SSH job, or a throwaway Linux machine with Docker: it adds the hosts `corridor-test`, `corridor-test-new`
-# and `corridor-test-password` to ~/.ssh/config and the server's key to ~/.ssh/known_hosts. Then run the tests with
+# For CI's SSH job, or a throwaway Linux machine with Docker: it adds the hosts `corridor-test`, `corridor-test-new`,
+# `corridor-test-password` and `corridor-test-approval` to ~/.ssh/config and the server's key to ~/.ssh/known_hosts. Then run the tests with
 # CORRIDOR_TEST_SSH=<folder>.
 #
 #   tests/sshd/start.sh <folder> <target>
@@ -24,9 +24,12 @@ rm -f "$folder/keys/host_ed25519" "$folder/keys/client_ed25519"
 ssh-keygen -q -t ed25519 -N '' -C corridor-test-host -f "$folder/keys/host_ed25519"
 ssh-keygen -q -t ed25519 -N '' -C corridor-test -f "$folder/keys/client_ed25519"
 cp "$folder/keys/client_ed25519.pub" "$folder/keys/authorized_keys"
+# The `approver` account's banner, worded as Tailscale's check mode's.
+printf '%s\n' '# Tailscale SSH requires an additional check.' \
+    '# To authenticate, visit: https://login.example.com/a/approve-test' > "$folder/keys/banner"
 
 cat >> "$HOME/.ssh/config" <<EOF
-Host corridor-test corridor-test-new corridor-test-password
+Host corridor-test corridor-test-new corridor-test-password corridor-test-approval
     HostName 127.0.0.1
     Port 2222
     IdentityFile $folder/keys/client_ed25519
@@ -37,6 +40,8 @@ Host corridor-test-new
     HostKeyAlias corridor-test-new
 Host corridor-test-password
     User pat
+Host corridor-test-approval
+    User approver
 EOF
 echo "[127.0.0.1]:2222 $(cut -d ' ' -f 1,2 "$folder/keys/host_ed25519.pub")" >> "$HOME/.ssh/known_hosts"
 

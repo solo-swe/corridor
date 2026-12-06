@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0
+
+Tailscale SSH over the system's `ssh` too: a Tailscale SSH host is a machine like any other, reached by its MagicDNS
+name with `Target::ssh` or `Target::direct`. No separate Tailscale route is planned (the design's §4.4).
+
+- **The approval over the system's `ssh`:** a check-mode URL that `ssh` prints on stderr before the bridge's HELLO
+  puts the client in `State::AwaitingApproval { url }`, as Direct SSH already did. One parser serves both: the first
+  `https:` URL of the line, its trailing punctuation dropped; corridor never fetches it.
+- **A held login isn't silence:** while a login waits for approval, the link's silence deadline doesn't run, so an
+  approval that takes minutes no longer ends in a reconnect and a new URL. It runs again from the next frame.
+- **Removed `Error::TailscaleUnavailable`,** which nothing produced. A match that named it drops that arm.
+- **Tests:** the key and the password of a direct target, and every kind of private key, are checked to be wiped when
+  dropped. CI's container `sshd` holds an account's login behind a banner with an approval URL, checked over both SSH
+  transports.
+
+Not yet: Windows remotes.
+
 ## 0.2.0
 
 Clients on Android and iOS: corridor's own SSH client, in the app's process.

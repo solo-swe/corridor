@@ -26,9 +26,6 @@ pub enum Error {
         /// What the remote, or `ssh`, said.
         reason: String,
     },
-    /// The `tailscale` CLI isn't there, or its daemon isn't running.
-    #[error("Tailscale isn't available")]
-    TailscaleUnavailable,
     /// There's no bridge for the remote's platform.
     #[error("no bridge for {os} {arch}")]
     UnsupportedPlatform {

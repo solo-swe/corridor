@@ -15,13 +15,17 @@ RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then snapshot='--snapshot 202
     && mkdir -p /run/sshd
 
 # The test user, with the runner user's name and ID so that the files on each side are the other's too, and its home
-# in the shared folder (under the world-writable `/tmp`, hence no `StrictModes` below); and `pat`, an account that takes only a password, which no test knows.
+# in the shared folder (under the world-writable `/tmp`, hence no `StrictModes` below); `pat`, an account that takes
+# only a password, which no test knows; and `approver`, the test user again (same ID and home) behind a login that
+# stands in for Tailscale's check mode: a banner with a URL, and its commands held 2 s before they run.
 ARG USER_NAME
 ARG USER_ID
 ARG FOLDER
 RUN userdel --remove ubuntu 2>/dev/null; \
     useradd --no-create-home --home-dir "$FOLDER/home" --uid "$USER_ID" --shell /bin/sh "$USER_NAME" \
     && usermod --password '*' "$USER_NAME" \
+    && useradd --non-unique --no-create-home --home-dir "$FOLDER/home" --uid "$USER_ID" --shell /bin/sh approver \
+    && usermod --password '*' approver \
     && useradd --create-home --shell /bin/sh pat \
     && echo "pat:$(head -c 24 /dev/urandom | base64)" | chpasswd
 
@@ -39,6 +43,9 @@ RUN printf '%s\n' \
     'Match User pat' \
     '    PasswordAuthentication yes' \
     '    AuthenticationMethods password' \
+    'Match User approver' \
+    "    Banner $FOLDER/keys/banner" \
+    '    ForceCommand sleep 2; eval "$SSH_ORIGINAL_COMMAND"' \
     > /etc/ssh/sshd_config
 
 CMD ["/usr/sbin/sshd", "-D", "-e"]

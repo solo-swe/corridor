@@ -1,7 +1,8 @@
 # corridor — development
 
 corridor is a Rust library for an app to reach its remote side over SSH: one connection per machine carrying many
-streams, a host program it installs and versions on the remote, plain SSH and Tailscale routes, and reconnecting.
+streams, a host program it installs and versions on the remote, the system's `ssh` or its own SSH client (a Tailscale
+SSH host reached like any other), and reconnecting.
 [docs/design.md](docs/design.md) is what it is and why; read it before changing the API or the wire.
 
 Written in American English: code, docs, messages and comments (color, behavior, license, canceled).
@@ -55,8 +56,8 @@ agreement.
 - **Unit tests isolate their unit** with hand-written fakes behind traits; layers together are integration tests in
   `tests/`.
 - **No network in `cargo test`**: the `Local` transport and in-memory pipes. Real SSH runs only in CI's Linux
-  container job; the Tailscale route is tested against a fake `tailscale` CLI, and by hand on a real tailnet before a
-  release that changes it.
+  container job; a Tailscale SSH approval is tested against a fake `ssh` and a container `sshd` with a banner, and by
+  hand on a real tailnet before a release that changes it.
 
 ## CI
 

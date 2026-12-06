@@ -1,9 +1,9 @@
 //! corridor: a Rust library for an app to reach its remote side over SSH.
 //!
-//! **This is a placeholder release (0.0.0)** that holds the crate's name. The library is designed in
-//! [`docs/design.md`](https://github.com/solo-swe/corridor/blob/main/docs/design.md) and arrives in 0.1.0: one SSH
-//! connection per machine carrying many streams (calls, subscriptions, bytes), a bridge of corridor's own that it
-//! installs and versions on the remote, plain SSH and Tailscale routes, and reconnecting.
+//! One SSH connection per machine carrying many streams (calls, subscriptions, bytes), a bridge of corridor's own
+//! that it installs and versions on the remote, the system's `ssh` or, with the `direct-ssh` feature, its own SSH
+//! client (a Tailscale SSH host reached like any other, its approval included), and reconnecting. The design is in
+//! [`docs/design.md`](https://github.com/solo-swe/corridor/blob/main/docs/design.md).
 //!
 //! An app writes its [`Protocol`], with the [`Endpoint`] where its remote side listens; its remote side, with
 //! [`remote::serve`]; and its client, with [`Client`]. The bridge between them is corridor's.

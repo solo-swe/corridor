@@ -23,8 +23,8 @@ pub enum State {
         /// The build's size: 0 for a build the remote downloads, whose size the client doesn't know.
         total: u64,
     },
-    /// Waiting for the user to approve the login at `url` (Tailscale's check mode). It never times out on corridor's
-    /// side.
+    /// Waiting for the user to approve the login at `url` (a Tailscale SSH host's check mode, over either SSH
+    /// transport). It never times out on corridor's side, and the server holds the login as long as it likes.
     AwaitingApproval {
         /// The `https:` URL to open for the user.
         url: String,
