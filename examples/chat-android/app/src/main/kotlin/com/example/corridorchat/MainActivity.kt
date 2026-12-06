@@ -5,6 +5,8 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -39,6 +41,14 @@ class MainActivity : Activity() {
     /** Whether the Rust half's events are handed to this screen: while it shows. */
     @Volatile private var pumping = false
     private var pump: Thread? = null
+
+    /**
+     * A network that comes back (Wi-Fi on again, another network taking over) ends the wait for the next attempt:
+     * corridor doesn't watch the network itself.
+     */
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = Native.retry()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,6 +88,7 @@ class MainActivity : Activity() {
         }
         keepClearOfBars(column)
         setContentView(column)
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
     }
 
     /**
@@ -108,6 +119,9 @@ class MainActivity : Activity() {
                 }
             }.apply { start() }
         }
+        // Back on screen: Android may have cut the connection while the app was away, and the backoff may have grown
+        // long since. A connection waiting to reconnect tries now.
+        Native.retry()
     }
 
     override fun onStop() {
@@ -116,6 +130,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
         Native.stop()
         super.onDestroy()
     }

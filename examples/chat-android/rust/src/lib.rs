@@ -178,7 +178,13 @@ async fn run(login: Login, mut commands: mpsc::UnboundedReceiver<Command>) -> io
                 Some(Command::Send(text)) => {
                     tokio::spawn(send(Arc::clone(&client), text));
                 }
-                Some(Command::Retry) => client.retry(),
+                // Only a connection waiting out its backoff: a failure waits for the user, who may be away
+                // reading their password.
+                Some(Command::Retry) => {
+                    if matches!(*states.borrow(), State::Reconnecting { .. }) {
+                        client.retry();
+                    }
+                }
             },
         }
     }
@@ -367,7 +373,8 @@ pub extern "system" fn Java_com_example_corridorchat_Native_send<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>();
 }
 
-/// `Native.retry()`: connects again now, as after the user acted on a failure.
+/// `Native.retry()`: a connection waiting to reconnect tries now, without waiting out its backoff: for when the app
+/// comes back on screen or the network comes back. Any other state is left as it is.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_example_corridorchat_Native_retry<'caller>(
     _env: EnvUnowned<'caller>,

@@ -27,13 +27,19 @@ tests, so corridor itself has no Android code.
 
 Then it chats: what you send shows as `me: …` and its ACK as `✓ (12 ms)`; the other side's messages as `them: …`.
 While it isn't connected, the status line says why, as corridor's `Reconnecting` state gives it ("the server didn't
-answer in time", "Connection refused"), and which attempt comes next.
+answer in time", "Connection refused"), and which attempt comes next. Android cuts an app's connections while it
+is away from the screen, and corridor's backoff grows to a minute while the host stays out of reach: so the app
+calls corridor's `retry()` when it comes back on screen and when Android reports a network again, and reconnects at
+once rather than at the next attempt. It does so only while corridor is reconnecting: a failure waits for the user.
 
 Every event the app shows is also in the phone's log, to follow a run from a computer with the phone on USB:
 
 ```sh
 adb logcat -s corridorchat
 ```
+
+The app takes its events only while it is on screen, so those from while it was away reach the log together when it
+comes back, with that time.
 
 ## Building
 

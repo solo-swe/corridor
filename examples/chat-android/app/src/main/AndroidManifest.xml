@@ -3,6 +3,8 @@
 
     <!-- To reach the host over SSH. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To hear when the network comes back, and reconnect then. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:allowBackup="false"

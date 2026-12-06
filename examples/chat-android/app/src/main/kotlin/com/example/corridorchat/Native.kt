@@ -18,7 +18,7 @@ object Native {
     /** Sends a message to the other side. */
     @JvmStatic external fun send(text: String)
 
-    /** Connects again now. */
+    /** A connection waiting to reconnect tries now, without waiting out its backoff; any other state stays. */
     @JvmStatic external fun retry()
 
     /** Ends the session. */

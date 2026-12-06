@@ -3803,14 +3803,14 @@
       "description": "Found on a phone (COR-47): when Android cut the app's socket (the phone locked, Wi-Fi off), `Reconnecting`'s `why` read \"the bridge ended (killed by a signal)\".\n\n## Change\n`pump` in `src/transport/direct.rs` returns `None` when the channel's messages stop. When they stop with no exit status, exit signal, EOF or close from the server, the session was lost: the exit is an error, \"the connection to <host> was lost\", so `ended_why` gives it.\n\n## Tests\nA unit test over the in-process server: the server's connection dropped while a command runs gives the error, and a command that exits still gives its code.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/transport/direct.rs",
         "src/client/tests/over_direct.rs"
       ],
       "created_at": "2026-12-06T07:27:56Z",
-      "updated_at": "2026-12-06T07:28:01Z",
+      "updated_at": "2026-12-06T07:31:13Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3822,7 +3822,44 @@
       "sprint": "Mobile Transport",
       "number": 54,
       "started_at": "2026-12-06T07:28:01Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "ea34d0a9a54b5cd798ad10d4de31857cf3a163d9",
+      "code_reviews": [
+        {
+          "id": "01a24a42-ab9e-7046-bb70-27225c8b7cfb",
+          "ref": "CR-44"
+        }
+      ],
+      "review_requested_at": "2026-12-06T07:30:13Z",
+      "notes": [
+        {
+          "at": "2026-12-06T07:30:13Z",
+          "kind": "review",
+          "text": "CR-44: Direct SSH: a lost session says the connection was lost",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T07:30:56Z",
+          "kind": "note",
+          "text": "Approved: in CR-44 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T07:31:13Z",
+          "kind": "outcome",
+          "text": "A DirectSsh session lost under a running command (no exit or close from the server) is an exit error, the connection to the host was lost, so Reconnecting says so. Approved in CR-44.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T07:30:13Z",
+          "to": "2026-12-06T07:30:56Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T07:31:13Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a24a40-961d-7574-8a7b-df2d19655b1c",
@@ -3835,7 +3872,7 @@
       "description": "Found on a phone (COR-47): after unlocking, or Wi-Fi coming back, the app waited out corridor's backoff (5–13 s, up to 60 s after a long sleep).\n\n## Change\n- `MainActivity`: `Native.retry()` in `onStart`, and on `ConnectivityManager`'s default-network `onAvailable`.\n- The README: the app retries on both; events from while the screen was off reach the log when it comes back on, with that time.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a24a40-961d-7574-8a7b-df2c5ae5c733"
       ],
@@ -3844,7 +3881,7 @@
         "examples/chat-android/README.md"
       ],
       "created_at": "2026-12-06T07:27:56Z",
-      "updated_at": "2026-12-06T07:27:56Z",
+      "updated_at": "2026-12-06T07:31:13Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3854,7 +3891,9 @@
         }
       ],
       "sprint": "Mobile Transport",
-      "number": 55
+      "number": 55,
+      "started_at": "2026-12-06T07:31:13Z",
+      "started_by": "claude:3d78b292"
     }
   ]
 }
