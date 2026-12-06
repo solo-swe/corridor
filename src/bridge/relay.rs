@@ -13,14 +13,15 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 
 use super::JsonProtocol;
 use super::command::Command;
-use super::library::{self, Library};
+use super::library::{self, Library, OtherAbi};
+use crate::abi;
 use crate::endpoint::EndpointSpec;
 use crate::remote::{Handle, connection};
 use crate::wire::frame::{Frame, Kind};
 use crate::wire::io::{FrameReader, FrameWriter, ReadError};
 use crate::wire::messages::{
-    App, BAD_ENDPOINT, ENDPOINT_UNAVAILABLE, EndError, Hello, Host, WIRE_VERSION, from_payload,
-    to_payload,
+    App, ENDPOINT_UNAVAILABLE, EndError, Hello, Host, NOT_CORRIDOR, OTHER_CORRIDOR, WIRE_VERSION,
+    from_payload, to_payload,
 };
 use crate::wire::streams::StreamId;
 
@@ -51,7 +52,8 @@ pub(crate) enum Failure {
 }
 
 /// What `connect` reached at the endpoint. An error of the kind [`io::ErrorKind::InvalidData`] is an endpoint that is
-/// there but that corridor can't use (`bad_endpoint`); any other, one that isn't there (`endpoint_unavailable`).
+/// there but that corridor can't use (`not_corridor`, or `other_corridor` when it carries a library's
+/// [`OtherAbi`]); any other, one that isn't there (`endpoint_unavailable`).
 pub(crate) enum ReachedEndpoint<S> {
     /// A socket, which speaks the wire: the bridge splices.
     Socket(S),
@@ -92,16 +94,14 @@ where
         return Err(Failure::Wire(hello.corridor));
     }
     let endpoint = hello.endpoint.clone().ok_or(Failure::NoEndpoint)?;
-    let refuse = |code: &str, message: String| Hello {
+    let refuse = |error: EndError| Hello {
         corridor: WIRE_VERSION,
         app: hello.app.clone(),
         endpoint: None,
         host: Some(host.clone()),
         error: Some(EndError {
-            code: code.to_owned(),
-            message,
-            retryable: code == ENDPOINT_UNAVAILABLE,
-            ..EndError::default()
+            retryable: error.code == ENDPOINT_UNAVAILABLE,
+            ..error
         }),
     };
 
@@ -122,19 +122,15 @@ where
                 }
                 Err(error) => {
                     let message = format!("{described} names its app wrongly: {error}");
-                    send_hello(&mut client, &refuse(BAD_ENDPOINT, message.clone())).await?;
+                    send_hello(&mut client, &refuse(refusal(NOT_CORRIDOR, &message))).await?;
                     Err(Failure::Unavailable(message))
                 }
             };
         }
-        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-            let message = format!("{described} can't be used: {error}");
-            send_hello(&mut client, &refuse(BAD_ENDPOINT, message.clone())).await?;
-            return Err(Failure::Unavailable(message));
-        }
         Err(error) => {
-            let message = format!("nothing answers at {described}: {error}");
-            send_hello(&mut client, &refuse(ENDPOINT_UNAVAILABLE, message.clone())).await?;
+            let unreached = unreached(&described, &error);
+            let message = unreached.message.clone();
+            send_hello(&mut client, &refuse(unreached)).await?;
             return Err(Failure::Unavailable(message));
         }
     };
@@ -157,7 +153,7 @@ where
         Ok(greeting) => greeting,
         Err((code, message)) => {
             let message = format!("{described} {message}");
-            send_hello(&mut client, &refuse(code, message.clone())).await?;
+            send_hello(&mut client, &refuse(refusal(code, &message))).await?;
             return Err(Failure::Unavailable(message));
         }
     };
@@ -208,6 +204,35 @@ where
         .map_err(Failure::Served)
 }
 
+/// A refusal with `code` and `message`.
+fn refusal(code: &str, message: &str) -> EndError {
+    EndError {
+        code: code.to_owned(),
+        message: message.to_owned(),
+        ..EndError::default()
+    }
+}
+
+/// Why the endpoint `described` couldn't be reached, for the client: of another ABI (`other_corridor`, with the two
+/// versions), no corridor at all (`not_corridor`), or not there (`endpoint_unavailable`).
+fn unreached(described: &str, error: &io::Error) -> EndError {
+    if error.kind() != io::ErrorKind::InvalidData {
+        return refusal(
+            ENDPOINT_UNAVAILABLE,
+            &format!("nothing answers at {described}: {error}"),
+        );
+    }
+    let message = format!("{described} can't be used: {error}");
+    match OtherAbi::of(error) {
+        Some(other) => EndError {
+            bridge: Some(abi::VERSION),
+            endpoint: Some(other.library),
+            ..refusal(OTHER_CORRIDOR, &message)
+        },
+        None => refusal(NOT_CORRIDOR, &message),
+    }
+}
+
 /// The endpoint's HELLO, or the error code and why for the client.
 async fn endpoint_hello<R: AsyncRead + Unpin>(
     from_endpoint: &mut FrameReader<R>,
@@ -217,20 +242,20 @@ async fn endpoint_hello<R: AsyncRead + Unpin>(
         Ok(None) => return Err((ENDPOINT_UNAVAILABLE, "closed before its HELLO".into())),
         Err(error) => {
             return Err((
-                BAD_ENDPOINT,
+                NOT_CORRIDOR,
                 format!("doesn't speak corridor's wire: {error}"),
             ));
         }
     };
     if frame.kind() != Kind::Hello {
         return Err((
-            BAD_ENDPOINT,
+            NOT_CORRIDOR,
             format!("began with a {:?}, not a HELLO", frame.kind()),
         ));
     }
     let hello: Hello = from_payload(frame.payload()).map_err(|error| {
         (
-            BAD_ENDPOINT,
+            NOT_CORRIDOR,
             format!("sent a HELLO that didn't decode: {error}"),
         )
     })?;

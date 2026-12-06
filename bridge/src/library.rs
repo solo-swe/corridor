@@ -19,7 +19,7 @@ use std::io;
 use std::path::Path;
 use std::ptr::NonNull;
 
-use corridor::__private::{Item, Library, LibraryStream, StreamKind, abi};
+use corridor::__private::{Item, Library, LibraryStream, OtherAbi, StreamKind, abi};
 
 type AbiVersion = unsafe extern "C" fn() -> u32;
 type App = unsafe extern "C" fn(*mut usize) -> *const u8;
@@ -45,7 +45,8 @@ struct Functions {
 /// # Errors
 ///
 /// [`io::ErrorKind::NotFound`] when no file is there (the app may install it later); [`io::ErrorKind::InvalidData`]
-/// when the file isn't a library, lacks one of the ABI's functions, or is of another ABI version.
+/// when the file isn't a library, lacks one of the ABI's functions, or is of another ABI version (then carrying an
+/// [`OtherAbi`]).
 pub fn open(path: &Path) -> io::Result<Box<dyn Library>> {
     if !path.is_file() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "no file is there"));
@@ -65,10 +66,10 @@ pub fn open(path: &Path) -> io::Result<Box<dyn Library>> {
     // SAFETY: as above.
     let found = unsafe { version() };
     if found != abi::VERSION {
-        return Err(invalid(format!(
-            "it is built for corridor's C ABI {found}; this bridge speaks {}",
-            abi::VERSION
-        )));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            OtherAbi { library: found },
+        ));
     }
     // SAFETY: the library says it speaks this ABI version, whose functions have these signatures.
     let functions = unsafe {

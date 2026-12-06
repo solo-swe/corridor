@@ -18,8 +18,8 @@ use crate::wire::flow::RecvWindow;
 use crate::wire::frame::{Frame, Kind};
 use crate::wire::io::{FrameReader, FrameWriter, PreambleError};
 use crate::wire::messages::{
-    BAD_ENDPOINT, ENDPOINT_UNAVAILABLE, End, EndError, Hello, NOT_CORRIDOR, OTHER_CORRIDOR, Open,
-    StreamKind, WIRE_VERSION, from_payload, to_payload,
+    ENDPOINT_UNAVAILABLE, End, EndError, Hello, NOT_CORRIDOR, OTHER_CORRIDOR, Open, StreamKind,
+    WIRE_VERSION, from_payload, to_payload,
 };
 use crate::{Fix, RemoteError, Versions};
 
@@ -515,8 +515,7 @@ impl<T: Transport> Supervisor<T> {
             ENDPOINT_UNAVAILABLE => StopReason::Unavailable(Error::EndpointUnavailable {
                 reason: error.message,
             }),
-            // `bad_endpoint` is the code's name before 0.4.0's bridge (COR-38).
-            NOT_CORRIDOR | BAD_ENDPOINT => StopReason::Failed(Error::NotCorridor {
+            NOT_CORRIDOR => StopReason::Failed(Error::NotCorridor {
                 endpoint,
                 reason: error.message,
             }),

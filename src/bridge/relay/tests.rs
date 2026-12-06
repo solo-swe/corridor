@@ -50,6 +50,8 @@ enum EndpointBehavior {
     Served(u32),
     /// Nothing listens.
     Refused,
+    /// Something corridor can't use: a library of this other ABI version, or with none, no corridor library.
+    Unusable(Option<u32>),
     /// A socket that closes at once.
     Closes,
     /// A socket that answers with these bytes.
@@ -96,6 +98,16 @@ impl RelayHarness {
                         io::ErrorKind::ConnectionRefused,
                         "connection refused",
                     ));
+                }
+                EndpointBehavior::Unusable(other_abi) => {
+                    return Err(match other_abi {
+                        Some(library) => {
+                            io::Error::new(io::ErrorKind::InvalidData, OtherAbi { library })
+                        }
+                        None => {
+                            io::Error::new(io::ErrorKind::InvalidData, "it has no corridor_app")
+                        }
+                    });
                 }
                 EndpointBehavior::Closes => drop(endpoint_side),
                 EndpointBehavior::Garbage(bytes) => {
@@ -277,7 +289,7 @@ async fn an_endpoint_that_closes_before_its_hello_is_unavailable() {
 }
 
 #[tokio::test]
-async fn an_endpoint_that_doesnt_speak_the_wire_is_a_bad_endpoint() {
+async fn an_endpoint_that_doesnt_speak_the_wire_is_not_corridor() {
     let mut not_hello = Vec::new();
     frame(Kind::Msg, 1, &json!("hi")).encode(&mut not_hello);
     let not_hello: &'static [u8] = not_hello.leak();
@@ -288,10 +300,51 @@ async fn an_endpoint_that_doesnt_speak_the_wire_is_a_bad_endpoint() {
         let error = relayed.greeting().await.error.unwrap();
         assert_eq!(
             (error.code.as_str(), error.retryable),
-            (BAD_ENDPOINT, false),
+            (NOT_CORRIDOR, false),
             "{}",
             error.message
         );
+    }
+}
+
+#[tokio::test]
+async fn a_library_of_another_abi_is_other_corridor_with_both_versions_and_no_library_is_not_corridor()
+ {
+    let other = abi::VERSION + 1;
+    for (behavior, expected) in [
+        (
+            EndpointBehavior::Unusable(Some(other)),
+            EndError {
+                code: OTHER_CORRIDOR.into(),
+                message: format!(
+                    "the Unix socket ~/notes.sock can't be used: it is built for corridor's C ABI {other}; this bridge speaks {}",
+                    abi::VERSION
+                ),
+                bridge: Some(abi::VERSION),
+                endpoint: Some(other),
+                ..EndError::default()
+            },
+        ),
+        (
+            EndpointBehavior::Unusable(None),
+            EndError {
+                code: NOT_CORRIDOR.into(),
+                message: "the Unix socket ~/notes.sock can't be used: it has no corridor_app"
+                    .into(),
+                ..EndError::default()
+            },
+        ),
+    ] {
+        let mut relayed = RelayHarness::start(behavior);
+        relayed.queue(&frame(Kind::Hello, 0, &client_hello()));
+        relayed.flush().await;
+        let greeting = relayed.greeting().await;
+        assert_eq!(greeting.error.unwrap(), expected);
+        assert_eq!(greeting.host, Some(host()));
+        assert!(matches!(
+            relayed.relay.await.unwrap(),
+            Err(Failure::Unavailable(_))
+        ));
     }
 }
 

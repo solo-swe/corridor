@@ -94,9 +94,29 @@ pub trait LibraryStream: Send + Sync {
 }
 
 /// Loads the library at a path. An error of the kind [`io::ErrorKind::InvalidData`] says the file is no library
-/// corridor can use (another ABI version, say), and the client is told `bad_endpoint`; any other, that it isn't there
+/// corridor can use: carrying an [`OtherAbi`], one of another ABI version, and the client is told `other_corridor`;
+/// otherwise, no corridor library at all, and the client is told `not_corridor`. Any other kind says it isn't there
 /// (yet), and the client is told `endpoint_unavailable`.
 pub type Opener = fn(&Path) -> io::Result<Box<dyn Library>>;
+
+/// A library of another version of corridor's C ABI than the bridge's: the [`Opener`]'s error, inside an
+/// [`io::Error`] of the kind [`io::ErrorKind::InvalidData`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "it is built for corridor's C ABI {library}; this bridge speaks {}",
+    abi::VERSION
+)]
+pub struct OtherAbi {
+    /// The library's ABI version.
+    pub library: u32,
+}
+
+impl OtherAbi {
+    /// The `OtherAbi` `error` carries, if any.
+    pub(crate) fn of(error: &io::Error) -> Option<Self> {
+        error.get_ref()?.downcast_ref::<Self>().copied()
+    }
+}
 
 /// Serves a connection's streams with a library.
 pub(crate) struct Endpoint(pub(crate) Arc<dyn Library>);

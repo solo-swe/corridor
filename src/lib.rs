@@ -44,7 +44,7 @@ pub mod __private {
     pub mod abi {
         pub use crate::abi::*;
     }
-    pub use crate::bridge::library::{Item, Library, LibraryStream, Opener, StreamKind};
+    pub use crate::bridge::library::{Item, Library, LibraryStream, Opener, OtherAbi, StreamKind};
 
     /// What `remote::export!` expands to.
     pub mod export {

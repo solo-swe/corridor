@@ -29,9 +29,8 @@ pub(crate) struct Hello {
 
 /// The code of a bridge's HELLO `error` when nothing answers at the endpoint.
 pub(crate) const ENDPOINT_UNAVAILABLE: &str = "endpoint_unavailable";
-/// The code of a bridge's HELLO `error` when what answers at the endpoint doesn't speak corridor's wire.
-pub(crate) const BAD_ENDPOINT: &str = "bad_endpoint";
-/// The code of a bridge's HELLO `error` when what is at the endpoint isn't corridor at all (the design's §3.1).
+/// The code of a bridge's HELLO `error` when what is at the endpoint isn't corridor at all (the design's §3.1): it
+/// doesn't speak the wire, or isn't a library of the C ABI, or names no app.
 pub(crate) const NOT_CORRIDOR: &str = "not_corridor";
 /// The code of a bridge's HELLO `error` for a library of another ABI version, with the two versions.
 pub(crate) const OTHER_CORRIDOR: &str = "other_corridor";

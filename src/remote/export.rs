@@ -43,7 +43,7 @@ pub fn exported<P: Protocol, H: Handle<P>>(handler: H) -> Box<dyn Serve> {
     let app = crate::protocol::app::<P>()
         .ok()
         .and_then(|app| serde_json::to_vec(&app).ok())
-        // The bridge refuses a library that names no app, with `bad_endpoint`.
+        // The bridge refuses a library that names no app, with `not_corridor`.
         .unwrap_or_default();
     let runtime = start_runtime().map_err(|error| error.to_string());
     Box::new(ExportedHandler::<P, H> {

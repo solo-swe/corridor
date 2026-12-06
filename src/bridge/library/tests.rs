@@ -17,7 +17,7 @@ use crate::remote::export::{Serve, Stream, exported};
 use crate::remote::testing::{Call, Handler, Notes, Watch};
 use crate::testing::TempDir;
 use crate::wire::flow::WINDOW;
-use crate::{Client, Error, Protocol, State, Update};
+use crate::{Client, Error, Fix, Protocol, State, Update, Versions};
 
 /// The test protocol, at a library endpoint.
 struct LibNotes;
@@ -78,7 +78,7 @@ fn open_notes(path: &Path) -> io::Result<Box<dyn Library>> {
 fn open_other_abi(_path: &Path) -> io::Result<Box<dyn Library>> {
     Err(io::Error::new(
         io::ErrorKind::InvalidData,
-        "built for corridor's C ABI 99",
+        OtherAbi { library: 99 },
     ))
 }
 
@@ -200,16 +200,31 @@ async fn a_bridge_without_a_loader_finds_no_library() {
 }
 
 #[tokio::test]
-async fn a_library_of_another_abi_or_naming_no_app_is_a_mismatch() {
-    for opener in [open_other_abi as Opener, open_nameless] {
-        let home = home_with_library();
-        let client = connect(&home, Some(opener));
-        let error = client.call(Call::Echo("hi".into())).await.unwrap_err();
-        assert!(
-            matches!(&error, Error::NotCorridor { reason, .. } if reason.contains("~/lib/libnotes.so")),
-            "{error:?}"
-        );
-    }
+async fn a_library_of_another_abi_is_a_version_mismatch_naming_the_side_to_update() {
+    let home = home_with_library();
+    let client = connect(&home, Some(open_other_abi));
+    let error = client.call(Call::Echo("hi".into())).await.unwrap_err();
+    assert_eq!(
+        error,
+        Error::VersionMismatch {
+            versions: Versions::Corridor {
+                client: abi::VERSION,
+                remote: 99
+            },
+            fix: Fix::UpdateClient,
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_library_naming_no_app_is_not_corridor() {
+    let home = home_with_library();
+    let client = connect(&home, Some(open_nameless));
+    let error = client.call(Call::Echo("hi".into())).await.unwrap_err();
+    assert!(
+        matches!(&error, Error::NotCorridor { reason, .. } if reason.contains("~/lib/libnotes.so")),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]

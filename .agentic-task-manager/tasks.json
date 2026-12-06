@@ -2818,7 +2818,7 @@
       "description": "The client's side of [§5](docs/design.md#:~:text=The%20client%27s%20side) (*The client's side*: §3.1's three cases).\n\n## Change\nIn `client/supervisor/link.rs`'s HELLO check, in order:\n- the bridge's `error`: `endpoint_unavailable` → `EndpointUnavailable`; `not_corridor` → `NotCorridor`; `other_corridor` → `VersionMismatch` with `Versions::Corridor` (the bridge's and the library's ABI), `fix` the lower side;\n- another `corridor` wire → `VersionMismatch` with `Versions::Corridor`;\n- another `app.name` → `WrongApp`;\n- versions outside the range → `VersionMismatch` with `Versions::App`.\n\n`HostInfo::app_version` carries the endpoint's `VERSION` once connected. All are final (`Failed`); `retry()` tries again.\n\n## Tests\nUnit tests over a fake bridge for each case and each `Fix`; equal versions, an older client in range, an older remote in range, each side too old; `app_version` in `Connected`.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a23d97-9b26-74ec-9500-99de2b4b84b4"
       ],
@@ -2828,7 +2828,7 @@
         "src/client/tests.rs"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-06T22:31:56Z",
+      "updated_at": "2026-12-06T22:43:01Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2840,7 +2840,44 @@
       "sprint": "Protocol Error Handling",
       "number": 36,
       "started_at": "2026-12-06T22:31:56Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "75b5f1b588de1d634afee44c111e39c36c31191b",
+      "code_reviews": [
+        {
+          "id": "01a24d82-d06c-7514-81cd-c9011fcc02ed",
+          "ref": "CR-55"
+        }
+      ],
+      "review_requested_at": "2026-12-06T22:39:08Z",
+      "notes": [
+        {
+          "at": "2026-12-06T22:39:08Z",
+          "kind": "review",
+          "text": "CR-55: The client’s HELLO check: the three cases, and HostInfo::app_version",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T22:41:34Z",
+          "kind": "note",
+          "text": "Approved: in CR-55 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T22:43:01Z",
+          "kind": "outcome",
+          "text": "The client checks the bridge error, the wire, the name, then the range (VersionMismatch, WrongApp, NotCorridor); HostInfo::app_version. CR-55 approved.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T22:39:08Z",
+          "to": "2026-12-06T22:41:34Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T22:43:01Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23d97-9b26-74ec-9500-99e0179827f8",
@@ -2926,7 +2963,7 @@
       "description": "The bridge's rows of [§3.4's table](docs/design.md#:~:text=What%20goes%20wrong%20%7C%20What%20the%20bridge%20does) and the HELLO's `error` codes in [§5](docs/design.md#5-the-wire).\n\n## Change\n- `bad_endpoint` becomes `not_corridor`: no HELLO as the endpoint's first frame, a file that isn't a library, a library without the ABI's functions or naming no app.\n- A new `other_corridor`, with `bridge` and `endpoint` (the two ABI versions), for a library of another ABI version: the loader in `bridge/src/library.rs` reports it as a typed error the relay recognizes, not a sentence.\n- A client and its bridge are one corridor version, so no wire bump; the golden vectors for the refusals change.\n\n## Tests\nThe relay's refusals with each code; the bridge program's loader on a library of another ABI (`bridge/test-library`'s `wrong-abi`), a file that isn't a library, and one naming no app.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [
         "01a23d97-9b26-74ec-9500-99de2b4b84b4"
       ],
@@ -2938,7 +2975,7 @@
         "bridge/src/library/tests.rs"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-06T22:38:49Z",
+      "updated_at": "2026-12-06T22:39:08Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -2956,7 +2993,9 @@
           "text": "COR-36 added `NOT_CORRIDOR`, `OTHER_CORRIDOR` and `EndError`’s optional `bridge`/`endpoint` to `src/wire/messages.rs`, and the client already maps them (and `bad_endpoint`, until this task removes it, to `NotCorridor`). Left here: the bridge sending them, removing `BAD_ENDPOINT`, and the ABI tests (now asserting `NotCorridor`) becoming `VersionMismatch` with their README names.",
           "by": "claude:3d78b292"
         }
-      ]
+      ],
+      "started_at": "2026-12-06T22:39:08Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a23d97-9b26-74ec-9500-99e2ef0e054e",

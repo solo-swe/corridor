@@ -8,7 +8,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use corridor::{Client, Endpoint, Error, Protocol, RemoteError, Update};
+use corridor::__private::abi;
+use corridor::{Client, Endpoint, Error, Fix, Protocol, RemoteError, Update, Versions};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 
@@ -196,16 +197,22 @@ async fn a_canceled_subscription_is_canceled_in_the_library() {
 }
 
 #[tokio::test]
-async fn a_library_of_another_abi_version_is_a_protocol_mismatch() {
+async fn a_library_of_another_abi_version_is_a_version_mismatch() {
     let home = Home::with(Some(&builds().wrong_abi));
     let error = home
         .client()
         .call(Call::Echo("hi".into()))
         .await
         .unwrap_err();
-    assert!(
-        matches!(&error, Error::NotCorridor { reason, .. } if reason.contains("ABI 99")),
-        "{error:?}"
+    assert_eq!(
+        error,
+        Error::VersionMismatch {
+            versions: Versions::Corridor {
+                client: abi::VERSION,
+                remote: 99
+            },
+            fix: Fix::UpdateClient,
+        }
     );
 }
 

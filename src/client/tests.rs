@@ -1201,11 +1201,6 @@ async fn a_bridge_refusing_the_endpoint_fails_the_connection_with_what_it_said()
     let refused = [
         (
             json!({"code": "not_corridor", "message": "began with a Msg", "retryable": false}),
-            not_corridor.clone(),
-        ),
-        // An older bridge's name for it.
-        (
-            json!({"code": "bad_endpoint", "message": "began with a Msg", "retryable": false}),
             not_corridor,
         ),
         (
@@ -1228,6 +1223,8 @@ async fn a_bridge_refusing_the_endpoint_fails_the_connection_with_what_it_said()
         json!({"code": "other_corridor", "message": "?", "retryable": false}),
         json!({"code": "other_corridor", "message": "?", "retryable": false, "bridge": 1, "endpoint": 1}),
         json!({"code": "no_such_code", "message": "?", "retryable": false}),
+        // The code's name before 0.4.0: a client and its bridge are one version, so none sends it.
+        json!({"code": "bad_endpoint", "message": "?", "retryable": false}),
     ] {
         let failed = greeted_with(&refusal(&error)).await;
         assert!(
