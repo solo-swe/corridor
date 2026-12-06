@@ -1,7 +1,3 @@
 # The SHA-256 sums of this corridor version's bridge builds, as `sha256sum` prints them: the sum, two spaces, and the
 # build's Rust target. corridor's release writes them; the client installs no build whose sum isn't here, but for the
 # bridge a build from the repository makes for its own machine, which is checked against its own sum.
-d86afa800eb5e0d6b0efa9ab457169f12b8242eb3d74f22701319cedde816d05  aarch64-apple-darwin
-5acd5eaa36a2eaa0609ea5d82df12a3d2c027f42b051100761dc1547717631fb  aarch64-unknown-linux-musl
-37196f682a600496dbeef03f07f97b0bd78cc512ad3d16690582d9fed8b7a75b  x86_64-apple-darwin
-f367e4f2eacd08ae3f694a918f6855327535ac0945f2f4dc9904a162e765398c  x86_64-unknown-linux-musl

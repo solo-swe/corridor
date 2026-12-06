@@ -250,7 +250,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "corridor"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytes",
  "corridor-bridges",
@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "corridor-bridges"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "corridor-example-chat-android"

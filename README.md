@@ -15,9 +15,9 @@ corridor takes care of the rest:
 
 The design is in [docs/design.md](docs/design.md).
 
-## Status: 0.3.0
+## Status: 0.4.0
 
-| | In 0.3.0 | Not yet |
+| | In 0.4.0 | Not yet |
 |---|---|---|
 | **The client** | Linux and macOS, through the system's `ssh`; and, with the `direct-ssh` feature, corridor's own SSH client in the app's process (`Target::direct`), for Android and iOS, which have no `ssh` command (checked by hand on an Android phone; iOS builds in CI) | |
 | **The remote** | Linux (x86-64, arm64) and macOS (arm64, x86-64), with `sshd` (on a Mac, Remote Login), or with Tailscale SSH and no `sshd` at all | Windows, FreeBSD |
@@ -30,8 +30,13 @@ tailnet's policy says who logs in (on macOS this needs the open-source `tailscal
 Store and Tailscale's site can't serve SSH). A phone app should call `retry()` when it comes back on screen and when
 the network comes back: Android cuts the network of an app that leaves the screen. The design's §4.5 has the detail.
 
-Before 1.0, a minor version may change the API: the errors for an endpoint of another version or another app are the
-next change planned.
+**An app's two sides are released apart.** Each names its protocol's `VERSION` and the oldest version of the other
+side it still works with (`COMPATIBLE`); they connect when each is new enough for the other. Otherwise the error says
+which side to update (`Error::VersionMismatch`), and a wrong endpoint says what is there instead: another app
+(`WrongApp`) or something that isn't corridor (`NotCorridor`). Once connected, each side knows the other's version
+(`HostInfo::app_version`, `Ctx::client_version()`).
+
+Before 1.0, a minor version may change the API.
 
 ## Security
 

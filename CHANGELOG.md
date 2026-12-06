@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.4.0
+
+Versions as a range, and errors that say what is wrong with an endpoint and what to do about it. An app's client and
+its remote side can now be released apart.
+
+- **`Protocol::COMPATIBLE`:** the oldest version of the other side this side works with; by default its `VERSION`, an
+  exact match as before. A client and a remote side work together when each one's `VERSION` is at least the other's
+  `COMPATIBLE`. The HELLO's `app` carries `compatible`; one without it is read as its exact `version`, so there's no
+  new wire. A protocol whose `COMPATIBLE` is above its `VERSION` is refused.
+- **Each side knows the other's version:** `HostInfo::app_version` (in `State::Connected`) on the client;
+  `Ctx::client_version()` in a handler under `remote::serve` (`None` in a library endpoint, whose C ABI doesn't carry
+  the client's HELLO). `HostInfo` gains a field, and is built only by corridor.
+- **New errors, all final until `retry()`:**
+  - `VersionMismatch { versions, fix }`: the same app outside the range, another corridor wire, or a library of another
+    C ABI version. `versions` is `Versions::App` or `Versions::Corridor`; `fix` is `Fix::UpdateClient` or
+    `Fix::UpdateRemote`, never both.
+  - `WrongApp { endpoint, expected, found }`: another app's `NAME` at the endpoint.
+  - `NotCorridor { endpoint, reason }`: what is at the endpoint doesn't speak corridor (another server on the port,
+    noise on the socket, a file that isn't a library, a library without the ABI's functions or naming no app).
+
+  Each message says what to do ("update this app", "update the app on the remote", "check the endpoint").
+- **`Error::ProtocolMismatch` is now `ProtocolViolation`,** for a side that breaks the protocol (an event that doesn't
+  fit its type, a malformed frame). Another version or another app no longer give it. A match that named
+  `ProtocolMismatch` is renamed, and may want arms for the new errors.
+- **`Endpoint` implements `Display`:** "the Unix socket ~/…", "the loopback TCP port …", "the command …", "the
+  library …".
+- **`remote::serve`** sends its HELLO first and closes a client of another wire, another app, or outside the range,
+  logging which side is too old.
+- **The bridge** tells the client `not_corridor` (was `bad_endpoint`) and, for a library of another ABI, the new
+  `other_corridor` with both ABI versions.
+- **Tests:** the rule over every order of the four numbers, as a table and as a property; end-to-end scenarios for
+  each version case and each wrong endpoint, over every endpoint kind and transport.
+
+Not yet: Windows remotes.
+
 ## 0.3.0
 
 Tailscale SSH over the system's `ssh` too: a Tailscale SSH host is a machine like any other, reached by its MagicDNS
