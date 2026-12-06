@@ -22,12 +22,13 @@ pub async fn a_lost_link_reconnects_after_the_first_backoff(transport: Transport
     client.call(Call::Echo("hi".into())).await.unwrap();
     let lost = Instant::now();
     fixture.kill_bridge();
-    let State::Reconnecting { attempt, at } =
+    let State::Reconnecting { attempt, at, why } =
         wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await
     else {
         unreachable!()
     };
     assert_eq!(attempt, 1);
+    assert!(!why.is_empty(), "a reason to show");
     let wait = at.duration_since(lost);
     assert!(
         wait >= Duration::from_millis(400) && wait <= Duration::from_millis(1100),

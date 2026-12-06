@@ -235,8 +235,8 @@ impl Sums {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum InstallResult {
     Done,
-    /// The connection to the remote broke: try again later.
-    Lost,
+    /// The connection to the remote broke, for the reason given: try again later.
+    Lost(String),
     Failed(Error),
 }
 
@@ -252,7 +252,7 @@ pub(super) async fn install<T: Transport>(
         Ok(()) => InstallResult::Done,
         Err(Step::Lost(error)) => {
             tracing::warn!(%error, "the install was cut off");
-            InstallResult::Lost
+            InstallResult::Lost(format!("the install was cut off: {error}"))
         }
         Err(Step::Failed(error)) => InstallResult::Failed(error),
     }

@@ -169,7 +169,7 @@ impl<T: Transport> Supervisor<T> {
             Ok(channel) => channel,
             Err(error) => {
                 tracing::warn!(%error, "starting the bridge failed");
-                return (Outcome::Lost, false);
+                return (Outcome::Lost(error.to_string()), false);
             }
         };
         let Channel {
@@ -261,11 +261,11 @@ impl<T: Transport> Supervisor<T> {
             StopReason::Unavailable(error) => {
                 tracing::warn!(%error, "the endpoint is unavailable");
                 self.lose(&mut link, &error);
-                return Outcome::Unavailable;
+                return Outcome::Unavailable(error.to_string());
             }
             StopReason::Lost(why) => {
                 tracing::warn!(why, "the link was lost");
-                Outcome::Lost
+                Outcome::Lost(why)
             }
             StopReason::NoPreamble(PreambleError::TooMuchNoise { .. }) => Outcome::Failed(
                 Error::mismatch("no preamble in the first 64 KiB of the remote's output"),
@@ -275,11 +275,11 @@ impl<T: Transport> Supervisor<T> {
                     &mut link.out,
                     mpsc::unbounded_channel().0,
                 ));
-                let code = timeout(self.timing.exit_wait, exit)
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .flatten();
+                let exited = timeout(self.timing.exit_wait, exit).await.ok();
+                let code = match &exited {
+                    Some(Ok(code)) => *code,
+                    _ => None,
+                };
                 let tail = timeout(self.timing.exit_wait, stderr.join())
                     .await
                     .ok()
@@ -287,7 +287,7 @@ impl<T: Transport> Supervisor<T> {
                     .unwrap_or_default();
                 tracing::debug!(?code, stderr = %tail.escape_ascii(), "the bridge ended");
                 if link.hello {
-                    Outcome::Lost
+                    Outcome::Lost(ended_why(exited.as_ref(), &tail, "the bridge ended"))
                 } else if code == Some(crate::client::start::MISSING) {
                     Outcome::Missing
                 } else if code == Some(PROTOCOL_EXIT) {
@@ -300,7 +300,11 @@ impl<T: Transport> Supervisor<T> {
                 } else if let Some(error) = self.transport.explain(code, &tail).await {
                     Outcome::Failed(error)
                 } else {
-                    Outcome::Lost
+                    Outcome::Lost(ended_why(
+                        exited.as_ref(),
+                        &tail,
+                        "the connection ended before the bridge answered",
+                    ))
                 }
             }
         };
@@ -664,6 +668,23 @@ async fn tail(
                 }
             }
         }
+    }
+}
+
+/// Why a connection ended, in words to show: the transport's error, else the last line its command wrote to stderr
+/// (`ssh`'s reason), else `ended` with how the command exited.
+fn ended_why(exited: Option<&io::Result<Option<i32>>>, stderr: &[u8], ended: &str) -> String {
+    if let Some(Err(error)) = exited {
+        return error.to_string();
+    }
+    let said = String::from_utf8_lossy(stderr);
+    if let Some(line) = said.lines().map(str::trim).rfind(|line| !line.is_empty()) {
+        return line.chars().take(500).collect();
+    }
+    match exited {
+        Some(Ok(Some(code))) => format!("{ended} (exit status {code})"),
+        Some(Ok(None)) => format!("{ended} (killed by a signal)"),
+        _ => ended.to_owned(),
     }
 }
 

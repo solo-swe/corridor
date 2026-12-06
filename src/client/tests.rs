@@ -715,6 +715,54 @@ async fn a_bridge_that_ends_before_its_hello_is_tried_again() {
     .await;
 }
 
+/// The reason a [`State::Reconnecting`] gives.
+async fn reconnecting_why(client: &Client<Notes>) -> String {
+    let State::Reconnecting { why, .. } =
+        state(client, |s| matches!(s, State::Reconnecting { .. })).await
+    else {
+        unreachable!()
+    };
+    why
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnecting_says_a_bridge_that_ended_ended_and_how() {
+    let (client, remote, _opened) = connected().await;
+    remote.exit(Some(3));
+    assert_eq!(
+        reconnecting_why(&client).await,
+        "the bridge ended (exit status 3)"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnecting_gives_the_last_line_the_start_command_wrote_to_stderr() {
+    let (client, mut opened) = client();
+    let mut remote = opened.recv().await.unwrap();
+    remote
+        .errors
+        .write_all(
+            b"Warning: something\nssh: connect to host studio port 22: Connection refused\n\n",
+        )
+        .await
+        .unwrap();
+    remote.exit(Some(255));
+    assert_eq!(
+        reconnecting_why(&client).await,
+        "ssh: connect to host studio port 22: Connection refused"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnecting_says_a_start_command_that_ended_silently_ended_before_the_bridge_answered() {
+    let (client, mut opened) = client();
+    opened.recv().await.unwrap().exit(None);
+    assert_eq!(
+        reconnecting_why(&client).await,
+        "the connection ended before the bridge answered (killed by a signal)"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_lost_link_fails_calls_in_flight_and_opens_subscriptions_again() {
     let (client, mut remote, mut opened) = connected().await;
@@ -851,7 +899,10 @@ async fn a_silent_host_is_pinged_after_30_s_and_given_up_30_s_later() {
     remote.send(Kind::End, 1, b"{}").await;
     assert_eq!(remote.expect().await, open(3, "ping", &Value::Null));
     assert_eq!(start.elapsed(), Duration::from_secs(60));
-    state(&client, |s| matches!(s, State::Reconnecting { .. })).await;
+    assert_eq!(
+        reconnecting_why(&client).await,
+        "the bridge stopped answering"
+    );
     assert_eq!(start.elapsed(), Duration::from_secs(90));
 }
 

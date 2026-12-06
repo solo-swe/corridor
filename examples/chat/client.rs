@@ -115,10 +115,8 @@ async fn show_states<P: Chat>(client: &Client<P>) {
                 "connected to {}@{} ({} {}, bridge {})",
                 host.user, host.hostname, host.os, host.cpu, host.release
             ),
-            // The state carries no cause: a lost link and an endpoint nobody answers at both land here. The cause
-            // shows on the `-- not listening` line.
-            State::Reconnecting { attempt, .. } => {
-                format!("not connected; reconnecting (attempt {attempt})")
+            State::Reconnecting { attempt, why, .. } => {
+                format!("not connected ({why}); reconnecting (attempt {attempt})")
             }
             State::Offline => "offline; /retry to connect".to_owned(),
             State::Failed(error) => format!("failed: {error}; /retry once it is fixed"),

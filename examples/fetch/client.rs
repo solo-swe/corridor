@@ -171,8 +171,8 @@ async fn show_states(client: &Client<FetchLink>) -> io::Error {
                 eprintln!("connected to {}", host.hostname);
             }
             State::Connected(host) => eprintln!("connected to {}@{}", host.user, host.hostname),
-            State::Reconnecting { attempt, .. } => {
-                eprintln!("link lost; reconnecting (attempt {attempt})");
+            State::Reconnecting { attempt, why, .. } => {
+                eprintln!("link lost ({why}); reconnecting (attempt {attempt})");
             }
             State::Failed(error) => return io::Error::other(error),
             State::Connecting | State::AwaitingApproval { .. } | State::Offline => {}

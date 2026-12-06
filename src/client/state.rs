@@ -31,12 +31,16 @@ pub enum State {
     },
     /// Connected to the bridge on the machine described.
     Connected(HostInfo),
-    /// The link was lost; the next attempt starts at `at`, unless [`retry`](super::Client::retry) starts it sooner.
+    /// The link was lost, or the last attempt failed; the next attempt starts at `at`, unless
+    /// [`retry`](super::Client::retry) starts it sooner.
     Reconnecting {
         /// The attempt that comes next, from 1.
         attempt: u32,
         /// When it starts.
         at: Instant,
+        /// Why the link was lost or the last attempt failed, in words to show: what the transport said ("the server
+        /// didn't answer in time", `ssh`'s last line), or what corridor found ("the bridge stopped answering").
+        why: String,
     },
     /// Not connected, because the app said so; [`retry`](super::Client::retry) connects again.
     Offline,

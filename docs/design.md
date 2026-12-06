@@ -938,7 +938,11 @@ stateDiagram-v2
 - `AwaitingApproval` carries the URL to open (§4.4). It never times out on corridor's side: the server decides how
   long it holds the login.
 - `Connected` carries the bridge's HELLO (OS, CPU, user, host name, versions).
-- `Reconnecting` carries the attempt number and when the next one is. Backoff is 1 s, doubling to 60 s, with jitter:
+- `Reconnecting` carries the attempt number, when the next one is, and why the link was lost or the last attempt
+  failed, in words to show (`why`): the transport's error ("the server didn't answer in time"), else the last line
+  the start command wrote to stderr (`ssh`'s reason), else what corridor found ("the bridge stopped answering", the
+  endpoint unavailable, how the bridge exited). Words, not an `Error`: these are network conditions the app shows
+  and corridor retries, not something it acts on. Backoff is 1 s, doubling to 60 s, with jitter:
   each wait is a random point in the upper half of its step. The count starts over once a connection gets as far as
   the bridge's HELLO. A network change the OS reports retries at once, as the app's `retry()` does.
 - A bridge that ends before its HELLO is a network error, and is retried, unless its exit says otherwise (65,

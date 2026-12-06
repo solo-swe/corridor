@@ -3576,7 +3576,7 @@
       "description": "Found on a phone (COR-47): `Update::Resubscribed` is sent when the subscription's open is queued on a new link (`open_waiting` in `src/client/supervisor/link.rs`), before the connection has reached the bridge; each failed attempt gave the app another `Resubscribed`.\n\n## Change\nSend it once the link is up (the bridge's HELLO taken, the state `Connected`), once per lost-and-reopened subscription, however many attempts failed in between. Design §7 (or wherever `Resubscribed` is described) says when it comes.\n\n## Tests\nA subscription over a transport whose first attempts fail before the HELLO: no `Resubscribed` until the attempt that connects, then exactly one.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/client/supervisor/link.rs",
@@ -3584,7 +3584,7 @@
         "docs/design.md"
       ],
       "created_at": "2026-12-06T07:05:36Z",
-      "updated_at": "2026-12-06T07:07:25Z",
+      "updated_at": "2026-12-06T07:15:02Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3596,7 +3596,44 @@
       "sprint": "Mobile Transport",
       "number": 51,
       "started_at": "2026-12-06T07:07:25Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "3bd07e033e18897ad9b88b4163527a25bfd13ec2",
+      "code_reviews": [
+        {
+          "id": "01a24a31-2762-7594-81ee-e88d4abbcecf",
+          "ref": "CR-41"
+        }
+      ],
+      "review_requested_at": "2026-12-06T07:11:05Z",
+      "notes": [
+        {
+          "at": "2026-12-06T07:11:05Z",
+          "kind": "review",
+          "text": "CR-41: Resubscribed only once the reopened subscription reaches the bridge",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T07:14:04Z",
+          "kind": "note",
+          "text": "Approved: in CR-41 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T07:15:02Z",
+          "kind": "outcome",
+          "text": "Resubscribed comes once the reopened subscription’s connection reaches the bridge, once per lost connection it ran on; failed attempts in between and a first connection that never reached the bridge tell nothing. Approved in CR-41.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T07:11:05Z",
+          "to": "2026-12-06T07:14:04Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T07:15:02Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a24a2c-22f7-7612-8d18-a39189ccc560",
@@ -3609,7 +3646,7 @@
       "description": "Found on a phone (COR-47): `Reconnecting { attempt, at }` doesn't say why, so an app can show only \"reconnecting (attempt n)\" when the cause (\"the server didn't answer in time\") would point at the problem. Decided by Hakan: in 0.2.0, though it changes the public API.\n\n## Change\n`State::Reconnecting` gains the cause of the last loss or failed attempt (an `Error`, e.g. `LinkLost` or one carrying the transport's message). Design §7 and the README's examples follow; the CHANGELOG for 0.2.0 names the change.\n\n## Tests\nThe states' tests check the cause: a lost link, a connect that times out, a transport that refuses.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [],
       "files": [
         "src/client/state.rs",
@@ -3618,7 +3655,7 @@
         "README.md"
       ],
       "created_at": "2026-12-06T07:05:36Z",
-      "updated_at": "2026-12-06T07:05:36Z",
+      "updated_at": "2026-12-06T07:11:07Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3628,7 +3665,9 @@
         }
       ],
       "sprint": "Mobile Transport",
-      "number": 52
+      "number": 52,
+      "started_at": "2026-12-06T07:11:07Z",
+      "started_by": "claude:3d78b292"
     },
     {
       "id": "01a24a2c-22f7-7612-8d18-a3926c022b94",

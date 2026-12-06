@@ -462,10 +462,14 @@ async fn a_host_that_isnt_there_is_retried() {
     .timing(quick())
     .connect()
     .unwrap();
-    wait_for(&client, |s| {
+    let State::Reconnecting { why, .. } = wait_for(&client, |s| {
         matches!(s, State::Reconnecting { attempt: 2, .. })
     })
-    .await;
+    .await
+    else {
+        unreachable!()
+    };
+    assert!(why.to_lowercase().contains("refused"), "{why}");
 }
 
 #[tokio::test]
