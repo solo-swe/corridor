@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 59,
+    "next_number": 60,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -148,11 +148,29 @@
       },
       {
         "id": "Protocol Error Handling",
-        "state": "active",
+        "state": "closed",
         "goal": "Version ranges, and errors that say what is wrong at the endpoint and how to fix it: VersionMismatch, WrongApp, NotCorridor, ProtocolViolation (design §3.1, approved in CR-26)",
         "start": "2026-12-06T21:41:05Z",
         "release": "0.4.0",
-        "due": "2026-12-14"
+        "due": "2026-12-14",
+        "end": "2026-12-06T23:10:42Z",
+        "report": {
+          "done": [
+            "01a23d97-9b26-74ec-9500-99dd975d525c",
+            "01a23d97-9b26-74ec-9500-99de2b4b84b4",
+            "01a23d97-9b26-74ec-9500-99dfcdecd56b",
+            "01a23d97-9b26-74ec-9500-99e0179827f8",
+            "01a23d97-9b26-74ec-9500-99e1dc061b2c",
+            "01a23d97-9b26-74ec-9500-99e2ef0e054e"
+          ],
+          "carried": [],
+          "added": []
+        }
+      },
+      {
+        "id": "Acceptance Testing",
+        "state": "planned",
+        "goal": "Try corridor on real computers and phones: real networks, real SSH servers, a real tailnet, the example apps."
       }
     ],
     "releases": [
@@ -3043,7 +3061,7 @@
       "description": "The end-to-end tests of [§10](docs/design.md#10-tests) (*Versions* and *The three wrong-endpoint cases*), in `tests/scenarios/`.\n\n## Scenarios\n- **Versions:** equal versions; an older client in the remote side's range and an older remote side in the client's (each side seeing the other's version); each side too old (`VersionMismatch` naming that side; `serve` closing that connection); another wire at the endpoint (`Versions::Corridor`).\n- **Another app** (`WrongApp`, naming the endpoint and both names) at a Unix socket, a TCP port and a library.\n- **Not corridor** (`NotCorridor`, naming the endpoint): a plain server on the TCP port that writes first and one that waits, noise on a Unix socket, a file that isn't a library, a library without the ABI's functions and one naming no app.\n- **A library of another ABI** (`VersionMismatch`, `Versions::Corridor`).\n- **A right app breaking the protocol:** an event that doesn't fit its type (`ProtocolViolation`).\n\nEach checks that the error's message names its fix. The scenarios' module docs list them.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         "01a23d97-9b26-74ec-9500-99dfcdecd56b",
         "01a23d97-9b26-74ec-9500-99e0179827f8",
@@ -3057,7 +3075,7 @@
         "tests/scenarios/fixture.rs"
       ],
       "created_at": "2026-12-03T20:27:55Z",
-      "updated_at": "2026-12-06T22:57:58Z",
+      "updated_at": "2026-12-06T23:07:22Z",
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "sprint_history": [
@@ -3069,7 +3087,44 @@
       "sprint": "Protocol Error Handling",
       "number": 39,
       "started_at": "2026-12-06T22:57:58Z",
-      "started_by": "claude:3d78b292"
+      "started_by": "claude:3d78b292",
+      "commit": "abf3662f8605fa370f688ddc378d673cdaf19ba1",
+      "code_reviews": [
+        {
+          "id": "01a24d98-f3fc-7138-af64-ebb48b683fa0",
+          "ref": "CR-57"
+        }
+      ],
+      "review_requested_at": "2026-12-06T23:03:19Z",
+      "notes": [
+        {
+          "at": "2026-12-06T23:03:19Z",
+          "kind": "review",
+          "text": "CR-57: Scenarios: versions and the three wrong-endpoint cases over each endpoint kind",
+          "by": "claude:3d78b292"
+        },
+        {
+          "at": "2026-12-06T23:07:16Z",
+          "kind": "note",
+          "text": "Approved: in CR-57 (round 2)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-06T23:07:22Z",
+          "kind": "outcome",
+          "text": "18 scenarios: versions in and out of range, another wire, WrongApp / NotCorridor over each endpoint kind, another ABI, a mistyped event. CR-57 approved.",
+          "by": "claude:3d78b292"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-06T23:03:19Z",
+          "to": "2026-12-06T23:07:16Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-06T23:07:22Z",
+      "completed_by": "claude:3d78b292"
     },
     {
       "id": "01a23d9a-da07-73b3-94c7-9bd526866909",
@@ -4551,6 +4606,34 @@
       ],
       "completed_at": "2026-12-06T21:36:23Z",
       "completed_by": "claude:3d78b292"
+    },
+    {
+      "id": "01a24d9f-ec65-71ac-af10-15bf7599a5d1",
+      "name": "Define Acceptance Test Scenarios",
+      "type": "docs",
+      "priority": "P1",
+      "labels": [
+        "acceptance"
+      ],
+      "description": "Write the acceptance test scenarios: what we try by hand on real computers and phones, beyond what `cargo test` and CI's container cover. Reviewed with Hakan; the tests themselves, and any fixes they turn up, become tasks of their own once the scenarios are approved.\n\n## For each scenario\n- the devices and networks (a laptop, a phone on cellular and Wi-Fi, a Linux server, a Mac; a tailnet or plain SSH);\n- the steps, with which example app (`examples/`), and what the user should see at each step;\n- what counts as passing, and what to note when it doesn't (logs, states, timings).\n\n## Candidates to consider\n- First connection: the bridge installed on a fresh remote, its host key confirmed.\n- Tailscale SSH with an approval in the browser, and without.\n- A phone that sleeps, changes networks or loses signal mid-stream: reconnecting, resubscribing.\n- Each endpoint kind (Unix socket, TCP, command, library) on a real remote.\n- The wrong-endpoint cases on a real setup: an old remote side, another app, not corridor.\n- A large download and many calls at once on a slow link.\n\n## Output\n`docs/acceptance.md` (or a section of the design, if that fits better), listing the scenarios in a form someone can follow at the devices.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [],
+      "created_at": "2026-12-06T23:10:56Z",
+      "updated_at": "2026-12-06T23:10:56Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "sprint_history": [
+        {
+          "sprint": "Acceptance Testing",
+          "from": "2026-12-06T23:10:56Z"
+        }
+      ],
+      "sprint": "Acceptance Testing",
+      "with": "user",
+      "number": 59
     }
   ]
 }
