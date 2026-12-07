@@ -181,15 +181,18 @@
       },
       {
         "id": "0.2.0",
-        "state": "planned"
+        "state": "released",
+        "released_at": "2026-12-06T00:00:00Z"
       },
       {
         "id": "0.3.0",
-        "state": "planned"
+        "state": "released",
+        "released_at": "2026-12-06T00:00:00Z"
       },
       {
         "id": "0.4.0",
-        "state": "planned"
+        "state": "released",
+        "released_at": "2026-12-07T00:00:00Z"
       }
     ]
   },
