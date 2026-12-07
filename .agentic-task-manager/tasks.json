@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 60,
+    "next_number": 61,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -4637,6 +4637,27 @@
       "sprint": "Acceptance Testing",
       "with": "user",
       "number": 59
+    },
+    {
+      "id": "01a25177-2e46-73e2-929f-b151413c9eed",
+      "name": "Design: remoting Tauri apps over corridor",
+      "type": "docs",
+      "priority": "P2",
+      "labels": [
+        "tauri",
+        "design"
+      ],
+      "description": "Design a Tauri plugin built on corridor that lets one Tauri app be used as if it were the same app on another machine: the UI (webview) runs locally, on a desktop or a phone, and its Tauri commands run in the app on the remote machine.\n\nDesign only: the code becomes tasks of its own, in a new sprint, once the design is approved.\n\n## Where it lives\ncorridor knows no app, and Tauri is a framework, not an app: the plugin is a **separate crate** (e.g. `tauri-plugin-corridor`) on top of `corridor`, and `corridor` itself never depends on Tauri. Decide whether it is a member of this workspace or a repository of its own. Tauri is a new dependency: propose it (the Rust guide).\n\n## Questions to answer\n- **Routing commands:** how the local side sends an `invoke` to the remote instead of its own handler (a JS shim over `invoke`, a plugin command that wraps the name and arguments, or a custom invoke handler), and which commands stay local (windows, dialogs, the clipboard, anything about this machine's UI) — chosen per command or by a list.\n- **The protocol:** one generic corridor `Protocol` (a call carrying the command's name and JSON arguments, a JSON reply or error), or one generated per app from its commands; how the app's version maps to `VERSION` and `COMPATIBLE`.\n- **Events and channels:** the remote's `emit` to the local webview as a corridor subscription; Tauri `Channel`s as streams; large payloads as bytes streams.\n- **The remote side:** the same app run headless (no window) serving its command handlers with `corridor::remote::serve`; how it starts and stays up (started by the user, by a login service, or by the bridge); what `State`, `AppHandle` and `Window` mean to a handler with no window.\n- **The local side:** connecting, host-key confirmation, the Tailscale approval URL and the connection's states shown in the UI; what the app does while offline or reconnecting (commands queued, failed, or disabled).\n- **Mobile:** the local side on Android and iOS with `Target::direct`.\n- **Security:** the remote runs the commands as the SSH user; anything the plugin adds to the threat model (the design's §8).\n\n## Ideas to look at\nHow herdr mobile's docs describe a local UI driving a remote app (ideas only, never its code).\n\n## Output\nA design document (`docs/tauri.md`, or a section of the design if that fits better) with the answers above, the plugin's API for an app, an example app, and the implementation tasks it proposes. Reviewed with Hakan.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [],
+      "created_at": "2026-12-07T17:04:54Z",
+      "updated_at": "2026-12-07T17:04:54Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "number": 60
     }
   ]
 }
