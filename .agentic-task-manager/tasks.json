@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 61,
+    "next_number": 62,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -4658,6 +4658,27 @@
       "created_by": "claude:3d78b292",
       "updated_by": "claude:3d78b292",
       "number": 60
+    },
+    {
+      "id": "01a2547a-d3d9-7131-80c1-8ace1e8bd581",
+      "name": "Design: a fallback remote side corridor installs when the app isn't on the host",
+      "type": "docs",
+      "priority": "P2",
+      "labels": [
+        "design",
+        "fallback"
+      ],
+      "description": "Design how an app reaches a host where it isn't installed, much as VS Code's remote development installs its own server over SSH: corridor uses the full app on the remote when it's there, and otherwise installs and uses a small build of the app's remote side that the app ships, so a user can add a remote host they only have SSH access to without installing anything there by hand.\n\nDesign only: the code becomes tasks of its own, in a new sprint, once the design is approved. corridor knows no app: the design and its examples use an imaginary one.\n\n## The idea, as discussed\n- **The protocol names a fallback** beside its `ENDPOINT`: the small build's name and the SHA-256 sums of its builds, compiled into the client like the bridge's.\n- **The full app first:** the client tries `ENDPOINT`; when nothing is there (`endpoint_unavailable`), corridor installs the small build and connects to it. `WrongApp` and `NotCorridor` stay errors, never a reason to fall back.\n- **`HostInfo` says which side answered** (the full app or the fallback), so the app can show it and hide what only the full app does.\n- **Handlers written once:** the app's handlers live in a crate both sides share; the full app serves them with `remote::serve`, the small build is the same handlers built alone. The app's work is its protocol and one more build target.\n- **Installed as the bridge is:** the app's release builds the small build for the four remote platforms; corridor's install (embedded, downloaded by the remote, or downloaded by the client and uploaded; checked against the compiled-in sums, kept at its version) applies to it, with the security rule \"what's installed is what was released\".\n\n## Questions to answer\n- **A library or a small program:** the existing library endpoint (`export!`, loaded by the bridge), or a new endpoint kind, a program the bridge starts once per connection that speaks the protocol on its stdin and stdout. First check whether the bridge's static musl Linux builds can load a library at all: if they can't, that decides it. The leaning is the small program: its own process, a static binary, no ABI.\n- **A full app too old for the client:** fall back to the small build (which always matches the client) and say so in `HostInfo`, or report `VersionMismatch`. The leaning: fall back. A full app too new keeps today's error.\n- **A full app installed but not running:** fall back, or start it with a command the protocol names.\n- **Both on the same data:** the full app and the fallback may work on the same files; what the design asks of the app (its own locking) and what corridor promises.\n- **What a fallback can't do:** anything that needs a process that outlives the connection (background jobs, watching files); how the app learns it, and how it degrades.\n- **Where it lives in the API:** the protocol's new constant(s), the install's paths and cleanup beside the bridge's, the states a client goes through (installing the fallback), the errors, and the scenarios that test each case.\n- **Fit with COR-60:** a Tauri app whose commands run on a host where it isn't installed.\n\n## Output\nA section of the design (`docs/design.md`), or `docs/fallback.md` if it reads better alone, with the answers above, the API for an app, an example with an imaginary app, the security rules it adds or changes (with their tests), and the implementation tasks it proposes. Reviewed with Hakan.",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [],
+      "created_at": "2026-12-08T07:07:45Z",
+      "updated_at": "2026-12-08T07:07:45Z",
+      "created_by": "claude:3d78b292",
+      "updated_by": "claude:3d78b292",
+      "number": 61
     }
   ]
 }
