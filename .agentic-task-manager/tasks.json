@@ -169,8 +169,9 @@
       },
       {
         "id": "Acceptance Testing",
-        "state": "planned",
-        "goal": "Try corridor on real computers and phones: real networks, real SSH servers, a real tailnet, the example apps."
+        "state": "active",
+        "goal": "Try corridor on real computers and phones: real networks, real SSH servers, a real tailnet, the example apps.",
+        "start": "2026-12-09T21:22:40Z"
       }
     ],
     "releases": [
