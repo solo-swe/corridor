@@ -16,6 +16,7 @@ Written in American English: code, docs, messages and comments (color, behavior,
   `cargo build` (so a change under `src/` or `bridge/src/` rebuilds the bridge too)
 - `tests/` — integration tests, one file per area
 - `docs/design.md` — the design: the API, the routes, the wire, the host program, the states, security, tests
+- `docs/acceptance.md` — the acceptance tests run by hand on real computers and phones
 - `docs/guides/rust.md` — the coding guide
 - `.agentic-task-manager/` — this repository's task list ([atm](https://github.com/solo-swe/agentic-task-manager));
   tasks are `COR-<n>`

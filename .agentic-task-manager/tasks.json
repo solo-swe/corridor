@@ -4622,13 +4622,13 @@
       "description": "Write the acceptance test scenarios: what we try by hand on real computers and phones, beyond what `cargo test` and CI's container cover. Reviewed with Hakan; the tests themselves, and any fixes they turn up, become tasks of their own once the scenarios are approved.\n\n## For each scenario\n- the devices and networks (a laptop, a phone on cellular and Wi-Fi, a Linux server, a Mac; a tailnet or plain SSH);\n- the steps, with which example app (`examples/`), and what the user should see at each step;\n- what counts as passing, and what to note when it doesn't (logs, states, timings).\n\n## Candidates to consider\n- First connection: the bridge installed on a fresh remote, its host key confirmed.\n- Tailscale SSH with an approval in the browser, and without.\n- A phone that sleeps, changes networks or loses signal mid-stream: reconnecting, resubscribing.\n- Each endpoint kind (Unix socket, TCP, command, library) on a real remote.\n- The wrong-endpoint cases on a real setup: an old remote side, another app, not corridor.\n- A large download and many calls at once on a slow link.\n\n## Output\n`docs/acceptance.md` (or a section of the design, if that fits better), listing the scenarios in a form someone can follow at the devices.",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [],
       "files": [],
       "created_at": "2026-12-06T23:10:56Z",
-      "updated_at": "2026-12-06T23:10:56Z",
+      "updated_at": "2026-12-09T21:36:47Z",
       "created_by": "claude:3d78b292",
-      "updated_by": "claude:3d78b292",
+      "updated_by": "claude:80c36918",
       "sprint_history": [
         {
           "sprint": "Acceptance Testing",
@@ -4637,7 +4637,9 @@
       ],
       "sprint": "Acceptance Testing",
       "with": "user",
-      "number": 59
+      "number": 59,
+      "started_at": "2026-12-09T21:36:47Z",
+      "started_by": "claude:80c36918"
     },
     {
       "id": "01a25177-2e46-73e2-929f-b151413c9eed",

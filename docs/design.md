@@ -1127,6 +1127,8 @@ and the `release` environment can hold it for the maintainer's approval.
   approval (§4.5). The system's `ssh` to one needs a desktop client and another machine as the host (a Mac reaches
   only its own `sshd` at its own tailnet address, not Tailscale SSH); it is checked when such a pair is at hand, and
   the container's banner case stands in for it in CI.
+- **By hand, on real devices:** [acceptance.md](acceptance.md) lists the scenarios tried on real computers and phones,
+  over real networks, SSH servers and a tailnet, with the example apps.
 
 ## 11. Decisions
 
