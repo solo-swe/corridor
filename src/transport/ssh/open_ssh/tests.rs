@@ -157,6 +157,8 @@ fn a_destination_is_never_an_option_or_more_than_one_argument() {
         "me@10.0.0.2",
         "my-alias",
         "[::1]",
+        "ssh://me@build-box:2222",
+        "ssh://[::1]:2222",
     ] {
         assert_eq!(check_destination(good), Ok(()), "{good}");
     }

@@ -128,6 +128,10 @@ impl Target {
     /// A machine over plain SSH, through the system's `ssh`: `destination` as `ssh` takes it (`build-box`,
     /// `me@build-box`, or an alias from `~/.ssh/config`, with all its settings). Logging in is the user's keys and
     /// agent; an unknown host key needs the user's confirmation ([`Error::HostKeyUnknown`](crate::Error)).
+    ///
+    /// A port other than 22 is part of the destination: an `ssh://` URI (`ssh://me@build-box:2222`, OpenSSH 7.7 and
+    /// later) or a `Port` in the alias's settings. There is no port parameter, which would override the user's
+    /// config.
     pub fn ssh(destination: impl Into<String>) -> Self {
         Self(Reach::Ssh {
             destination: destination.into(),

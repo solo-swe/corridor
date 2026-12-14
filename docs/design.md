@@ -435,6 +435,10 @@ ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o St
 
 - `<target>` is the user's destination or `~/.ssh/config` alias, as one argument after `--`. corridor refuses one that
   is empty, starts with `-`, or has spaces or control characters.
+- A port other than 22 is part of the destination, as `ssh` takes it: an `ssh://` URI (`ssh://me@build-box:2222`,
+  OpenSSH 7.7 and later) or a `Port` in the user's `~/.ssh/config` alias. `Target::ssh` has no port parameter of its
+  own: it would be `-p`, which overrides the user's config, and a second way to say what the destination already
+  says. Direct SSH, which reads no config, has one (§4.5).
 - The user's known-hosts files are those `ssh -G <target>` reports, with OpenSSH's default when it can't say. Each
   path is quoted, since corridor's own may have spaces (`Application Support`).
 - `UpdateHostKeys=no` keeps `ssh` from editing the user's files. No forwarding of ports, the agent or X11 (§8).
