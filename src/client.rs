@@ -137,7 +137,7 @@ impl<P: Protocol> Client<P> {
     /// [`Error::ProtocolViolation`] when the protocol's `NAME` doesn't match `^[a-z0-9][a-z0-9.-]{0,63}$`, its
     /// `COMPATIBLE` is above its `VERSION`, or its `ENDPOINT` is outside its pattern
     /// ([`Endpoint::unix`](crate::Endpoint::unix));
-    /// [`Error::AuthFailed`] for an ssh destination, or a direct target's host or user, that is empty, starts with
+    /// [`Error::InvalidTarget`] for an ssh destination, or a direct target's host or user, that is empty, starts with
     /// `-` or has spaces or control characters, or when there is no home folder for corridor's known-hosts file.
     ///
     /// # Panics
@@ -321,14 +321,14 @@ impl<P: Protocol> Builder<P> {
             }
             Reach::Ssh { destination } => {
                 open_ssh::check_destination(&destination)
-                    .map_err(|reason| Error::AuthFailed { reason })?;
+                    .map_err(|reason| Error::InvalidTarget { reason })?;
                 #[cfg(test)]
                 let given = self.known_hosts.clone();
                 #[cfg(not(test))]
                 let given = None;
                 let known_hosts = given
                     .or_else(|| open_ssh::default_known_hosts(P::NAME))
-                    .ok_or_else(|| Error::AuthFailed {
+                    .ok_or_else(|| Error::InvalidTarget {
                         reason: "no home folder for corridor's known-hosts file".into(),
                     })?;
                 #[cfg(test)]
@@ -342,7 +342,7 @@ impl<P: Protocol> Builder<P> {
             Reach::Direct(target) => {
                 let transport =
                     crate::transport::direct::DirectSsh::new(target, self.direct_timing)
-                        .map_err(|reason| Error::AuthFailed { reason })?;
+                        .map_err(|reason| Error::InvalidTarget { reason })?;
                 self.connect_with(transport)
             }
         }

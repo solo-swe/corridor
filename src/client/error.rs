@@ -20,6 +20,14 @@ pub enum Error {
     /// The remote's host key isn't the one pinned. corridor never accepts it; the user removes the old key.
     #[error("the remote's host key changed")]
     HostKeyChanged,
+    /// The target can't be used, so [`Client::connect`](crate::Client::connect) refuses it before any connection: an
+    /// SSH destination, or a direct target's host or user, that is empty, starts with `-` or has spaces or control
+    /// characters; or no home folder for corridor's known-hosts file. The app or its user fixes the target.
+    #[error("the target can't be used: {reason}")]
+    InvalidTarget {
+        /// What is wrong with it.
+        reason: String,
+    },
     /// The login was refused.
     #[error("the login was refused: {reason}")]
     AuthFailed {

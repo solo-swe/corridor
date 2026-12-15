@@ -15,9 +15,9 @@ corridor takes care of the rest:
 
 The design is in [docs/design.md](docs/design.md).
 
-## Status: 0.4.0
+## Status: 1.0.0
 
-| | In 0.4.0 | Not yet |
+| | In 1.0.0 | Not yet |
 |---|---|---|
 | **The client** | Linux and macOS, through the system's `ssh`; and, with the `direct-ssh` feature, corridor's own SSH client in the app's process (`Target::direct`), for Android and iOS, which have no `ssh` command (checked by hand on an Android phone; iOS builds in CI) | |
 | **The remote** | Linux (x86-64, arm64) and macOS (arm64, x86-64), with `sshd` (on a Mac, Remote Login), or with Tailscale SSH and no `sshd` at all | Windows, FreeBSD |
@@ -36,7 +36,9 @@ which side to update (`Error::VersionMismatch`), and a wrong endpoint says what 
 (`WrongApp`) or something that isn't corridor (`NotCorridor`). Once connected, each side knows the other's version
 (`HostInfo::app_version`, `Ctx::client_version()`).
 
-Before 1.0, a minor version may change the API.
+From 1.0, corridor follows semantic versions: anything that would break an app's build or behavior (the API, a new
+variant of `State`, `Error` or another public enum, the wire, the install) waits for a major version. Its enums are
+exhaustive on purpose, so a `match` covers every case and the compiler names what a new major version adds.
 
 ## Security
 

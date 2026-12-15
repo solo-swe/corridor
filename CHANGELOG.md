@@ -1,11 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
+
+The API, the wire and the install are stable: from here, anything that breaks an app's build or behavior waits for a
+major version. Every public enum is exhaustive on purpose (`State`, `Error`, `LinkLoss` and the rest), so an app's
+`match` covers every case and the compiler names what a new major version adds; a minor version only adds (a function,
+a field of `HostInfo`). corridor's public dependencies are `tokio`, `serde` and `zeroize`, each at 1.x.
 
 - **`State::Reconnecting`'s `why` is a `LinkLoss`** (breaking), no longer a `String`: which side to look at, typed.
-  `Network(words)`, `BridgeSilent`, `BridgeEnded { code, why }`, `BridgeMisbehaved(words)`, `RemoteSideClosed` and
-  `EndpointUnavailable(words)`; `#[non_exhaustive]`. Its `Display` gives the words as before, so `format!("{why}")`
+  `Network(words)`, `BridgeSilent`, `BridgeEnded { code, why }`, `BridgeMisbehaved(words)`, `RemoteSideClosed`,
+  `EndpointUnavailable(words)` and `NoAnswer(words)`. Its `Display` gives the words as before, so `format!("{why}")`
   keeps working.
+- **`Error::InvalidTarget { reason }`** (breaking: a new variant): `Client::connect` refusing the target, an SSH
+  destination (or a direct target's host or user) that could be an option, or no home folder for corridor's
+  known-hosts file. These were `AuthFailed`, which now means only a refused login.
+- **`BuildSource` is no longer `#[non_exhaustive]`,** like every other public enum.
+- **Dependencies:** `serde_json` at least 1.0.157 (RUSTSEC-2026-0649, -0650 and -0659; corridor decodes untrusted
+  frames with it) and `serde` at least 1.0.230 (1.0.229 was yanked); `p521` and `ecdsa`, through `russh`, at their
+  fixed versions in the lock file.
 - **The app's remote side stopping is told apart:** a bridge that exits 0 after its HELLO (its endpoint closed its
   side) is `LinkLoss::RemoteSideClosed`, "the app's remote side closed the connection", where it read "the bridge ended
   (exit status 0)".

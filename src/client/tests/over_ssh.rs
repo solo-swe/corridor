@@ -308,5 +308,9 @@ fn system_ssh_hands_over_an_https_url_from_stderr_only() {
 #[tokio::test]
 async fn an_ssh_destination_that_could_be_an_option_is_refused() {
     let error = Client::<Notes>::connect(Target::ssh("-oProxyCommand=touch /tmp/x")).unwrap_err();
-    assert!(matches!(error, Error::AuthFailed { .. }), "{error:?}");
+    assert!(
+        matches!(&error, Error::InvalidTarget { reason } if reason.contains("-oProxyCommand")),
+        "{error:?}"
+    );
+    assert!(!error.is_retryable());
 }

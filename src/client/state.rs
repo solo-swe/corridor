@@ -61,7 +61,6 @@ impl State {
 /// Why the link was lost, or an attempt failed, before corridor tries again (the design's §7.1): what an app tells
 /// apart to say which side to look at. `Display` gives the words to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum LinkLoss {
     /// The connection to the machine couldn't be made, or was lost: the transport's words ("the server didn't answer
     /// in time"), or `ssh`'s last line.
@@ -107,7 +106,6 @@ impl std::fmt::Display for LinkLoss {
 
 /// Where the bridge being installed comes from (the design's §6.1), tried in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum BuildSource {
     /// A build the client carries, uploaded over the connection.
     Embedded,

@@ -249,8 +249,10 @@ remote.close().await;
   known-hosts file in the app's config folder.
 - **Nothing to configure about the bridge.** corridor installs, versions and starts it (§6); the app names only its
   target and, in its protocol, its endpoint.
-- **Errors** form a closed set: `LinkLost` (retryable), `HostKeyUnknown { fingerprint }`, `HostKeyChanged`,
-  `AuthFailed { reason }`, `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
+- **Errors** form a closed set: `LinkLost` (retryable), `InvalidTarget { reason }` (`Client::connect` refuses the
+  target before any connection: a destination, host or user that could be an option, or no home folder for the
+  known-hosts file), `HostKeyUnknown { fingerprint }`, `HostKeyChanged`, `AuthFailed { reason }` (the login was
+  refused), `UnsupportedPlatform { os, arch }`, `InstallFailed { reason }`,
   `VersionMismatch { versions, fix }` (versions outside each other's range, or another corridor wire at the
   endpoint, with the side to update), `WrongApp { endpoint, expected, found }` (another app's `NAME` at the
   endpoint), `NotCorridor { endpoint, reason }` (what is at the endpoint doesn't speak corridor),
@@ -435,7 +437,7 @@ ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o St
 ```
 
 - `<target>` is the user's destination or `~/.ssh/config` alias, as one argument after `--`. corridor refuses one that
-  is empty, starts with `-`, or has spaces or control characters.
+  is empty, starts with `-`, or has spaces or control characters (`InvalidTarget`, from `Client::connect`).
 - A port other than 22 is part of the destination, as `ssh` takes it: an `ssh://` URI (`ssh://me@build-box:2222`,
   OpenSSH 7.7 and later) or a `Port` in the user's `~/.ssh/config` alias. `Target::ssh` has no port parameter of its
   own: it would be `-p`, which overrides the user's config, and a second way to say what the destination already
@@ -856,11 +858,11 @@ sources had one and each failed, `InstallFailed`, giving each source's reason; a
 sequenceDiagram
   participant C as Client
   participant R as Remote (ssh)
-  C->>R: exec "$HOME/.local/share/corridor/bridge-0.4.0" corridor
+  C->>R: exec "$HOME/.local/share/corridor/bridge-1.0.0" corridor
   R-->>C: exit 65 (missing)
   C->>R: ssh: uname -sm
   R-->>C: Linux aarch64
-  C->>R: ssh: umask 077, mkdir -p, cat > bridge-0.4.0.part   (the binary on stdin)
+  C->>R: ssh: umask 077, mkdir -p, cat > bridge-1.0.0.part   (the binary on stdin)
   C->>R: ssh: check sha256, chmod 700, run --version, mv into place
   C->>R: exec … corridor
   R-->>C: \xFFCORRIDOR/3 + HELLO
@@ -973,7 +975,8 @@ stateDiagram-v2
 - `Reconnecting` carries the attempt number, when the next one is, and why the link was lost or the last attempt
   failed (`why`), a `LinkLoss`: which side to look at, typed, so that an app tells the network, the bridge and its
   own remote side apart without reading words; its `Display` is the words to show. It is not an `Error`: nothing is
-  for the user to fix, and corridor retries. Its kinds (`#[non_exhaustive]`):
+  for the user to fix, and corridor retries. Its kinds, a closed set like `State` and `Error` (a new one comes with a
+  major version, so an app's `match` covers every kind):
   - `Network(words)`: the transport's error ("the server didn't answer in time"), or `ssh`'s own failure (exit 255
     with a line on stderr, its reason).
   - `BridgeSilent`: nothing, not even an answer to a ping, within the keep-alive deadline (§7.2).
@@ -1046,8 +1049,18 @@ apps take it as a normal dependency. A placeholder 0.0.0 held the name on crates
 published by CI when its tag is pushed (`publish.yml`), through crates.io's trusted publishing: no token is stored,
 and the `release` environment can hold it for the maintainer's approval.
 
+**From 1.0, semantic versions.** A change that breaks an app's build or behavior comes with a major version: the
+public API, a new variant of `State`, `Error`, `LinkLoss` or any other public enum (none is `#[non_exhaustive]`, so
+an app's `match` covers every case and the compiler names what a new version adds), the install's paths and commands,
+and the wire or the C ABI (§3.1: their own versions, and a range the two sides agree on). A minor version adds without
+breaking: a function, a field of `HostInfo` (the one public struct that is `#[non_exhaustive]`: an app reads it, and
+only corridor builds it). corridor's public dependencies, whose types its API carries, are `tokio`, `serde` and
+`zeroize`, each at 1.x.
+
 ## 10. Tests
 
+- **The public API's auto traits** (`tests/api.rs`): what an app shares between tasks is `Send` and `Sync`, the streams
+  are `Send`, the errors are `std::error::Error`; it fails to build when a change would take one away.
 - **The wire:** golden vectors, frame limits, flow control (a sender that exceeds its credit is reset), interactive
   before bulk, the preamble behind 64 KiB of noise and past it. All in memory, over duplex pipes.
 - **The endpoint's patterns:** paths in and out of the Unix pattern, a TCP port as the HELLO carries it, and 0, out of

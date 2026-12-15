@@ -543,7 +543,7 @@ async fn a_host_or_user_that_could_be_an_option_is_refused() {
     ] {
         let refused = Client::<Notes>::connect(Target::direct(host, user, folder.path()));
         assert!(
-            matches!(refused, Err(Error::AuthFailed { .. })),
+            matches!(refused, Err(Error::InvalidTarget { .. })),
             "{host:?} {user:?}"
         );
     }

@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 69,
+    "next_number": 70,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -5043,13 +5043,13 @@
       "description": "Found by the acceptance run's 6.2 (COR-64): when the app's remote side stops after the link is up (Ctrl-C on `chat serve`), the client shows `-- not connected (the bridge ended (exit status 0)); reconnecting`, the words a bridge that ended would give. 6.2's pass rule is that the reason tells the network, the bridge and the app's remote side apart.\n\nThe design (§7.1) names no reason for an endpoint that closes after the HELLO.\n\nTo decide with the maintainer: how the bridge tells the client (an exit code of its own, as 69 is before the HELLO, or a frame), and the words the client shows (for example \"the app's remote side closed\").\n\n- The bridge and the client tell it apart, with tests on both sides.\n- `docs/design.md` §5 and §7.1 say what happens.\n- 6.2 passes in `cargo make acceptance`.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "docs/design.md"
       ],
       "created_at": "2026-12-15T08:29:49Z",
-      "updated_at": "2026-12-15T18:50:06Z",
+      "updated_at": "2026-12-15T19:37:34Z",
       "created_by": "claude:5832c322",
       "updated_by": "claude:5832c322",
       "sprint_history": [
@@ -5069,7 +5069,47 @@
         "name": "Hakan Serce",
         "email": "hakanserce@gmail.com"
       },
-      "commit": "2854b0c88a8e686e61c80d17a94d0b339e409bee"
+      "commit": "2854b0c88a8e686e61c80d17a94d0b339e409bee",
+      "code_reviews": [
+        {
+          "id": "01a27b21-3f38-7649-a398-26128e3b0cc0",
+          "ref": "CR-22"
+        }
+      ],
+      "review_requested_at": "2026-12-15T19:15:06Z",
+      "notes": [
+        {
+          "at": "2026-12-15T19:15:06Z",
+          "kind": "review",
+          "text": "CR-22: Typed LinkLoss reason, and exit 0 after the HELLO is the remote side closing",
+          "by": "claude:5832c322"
+        },
+        {
+          "at": "2026-12-15T19:37:22Z",
+          "kind": "note",
+          "text": "Approved: in CR-22 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-15T19:37:34Z",
+          "kind": "outcome",
+          "text": "Typed LinkLoss in State::Reconnecting, with RemoteSideClosed for exit 0 after the HELLO. Approved in CR-22",
+          "by": "claude:5832c322"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-15T19:15:06Z",
+          "to": "2026-12-15T19:37:22Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-15T19:37:34Z",
+      "completed_by": "claude:5832c322",
+      "completed_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
+      }
     },
     {
       "id": "01a278d2-7a3b-764b-ab14-7ed34865bbfa",
@@ -5078,14 +5118,14 @@
       "description": "Found by the acceptance run's 8.4 (COR-64): a TCP endpoint that reads and never answers (`python3 -m http.server`, which waits for an HTTP request's line end) leaves the bridge waiting for the endpoint's HELLO forever. The client says `-- not connected (the bridge stopped answering); reconnecting` after its keep-alive deadline (60 s) and keeps reconnecting, where 8.4 expects `-- failed: the loopback TCP port … doesn't speak corridor`, final until the user acts.\n\nThe suite's `wrong_endpoint::a_tcp_server_that_waits_for_the_client` passes only because its fake server answers after reading a few bytes (`HTTP/1.1 400`).\n\nTo decide with the maintainer: a deadline on the endpoint's HELLO in the bridge (how long, and whether a silent endpoint is `not_corridor` or `endpoint_unavailable`).\n\n- The bridge gives up on a silent endpoint after the deadline, with a test (on a paused clock).\n- A scenario whose server never answers, beside the waiting one.\n- `docs/design.md` (the endpoint's errors table, §5) says what happens.\n- 8.4 passes in `cargo make acceptance`.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "docs/design.md",
         "tests/scenarios/wrong_endpoint.rs"
       ],
       "created_at": "2026-12-15T08:29:49Z",
-      "updated_at": "2026-12-15T18:50:36Z",
+      "updated_at": "2026-12-15T19:37:42Z",
       "created_by": "claude:5832c322",
       "updated_by": "claude:5832c322",
       "sprint_history": [
@@ -5104,7 +5144,87 @@
       "started_by_person": {
         "name": "Hakan Serce",
         "email": "hakanserce@gmail.com"
+      },
+      "commit": "5dd24e6be0ccbedf508e38b9c585f8dc90d5f870",
+      "code_reviews": [
+        {
+          "id": "01a27b21-3fd7-7527-918a-602815a6a5c6",
+          "ref": "CR-23"
+        }
+      ],
+      "review_requested_at": "2026-12-15T19:15:06Z",
+      "notes": [
+        {
+          "at": "2026-12-15T19:15:06Z",
+          "kind": "review",
+          "text": "CR-23: The bridge gives up on a silent endpoint after 15 s, with a WaitingForRemoteSide state",
+          "by": "claude:5832c322"
+        },
+        {
+          "at": "2026-12-15T19:37:32Z",
+          "kind": "note",
+          "text": "Approved: in CR-23 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-15T19:37:42Z",
+          "kind": "outcome",
+          "text": "The bridge gives up on a silent endpoint after 15 s (no_answer, LinkLoss::NoAnswer). Adds State::WaitingForRemoteSide, which go_offline cancels. Approved in CR-23",
+          "by": "claude:5832c322"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-15T19:15:06Z",
+          "to": "2026-12-15T19:37:32Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-15T19:37:42Z",
+      "completed_by": "claude:5832c322",
+      "completed_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
       }
+    },
+    {
+      "id": "01a27b3b-c031-72ad-901d-ebd2f1b59844",
+      "name": "Release 1.0.0",
+      "type": "infra",
+      "priority": "P1",
+      "labels": [
+        "release"
+      ],
+      "description": "Release `corridor` and `corridor-bridges` 1.0.0: from 1.0, the public API, the wire and the install change only with a major version.\n\n`State` and `Error` stay exhaustive, by the maintainer's decision: a new variant comes with a new major version, so an app's `match` always covers every case. The backlog (COR-15, 16, 17, 60, 61) stays out of 1.0.\n\n## Change\n- **Review the public API** (the `cargo doc` output of `corridor`, with and without `direct-ssh`, and `corridor-bridges`): names, what is public that shouldn't be, `#[non_exhaustive]` where a struct or enum is data that may grow (and not on `State` and `Error`), constructors and builders, the derives (`Debug`, `Clone`, `PartialEq`, `Send`/`Sync`), the docs of every item. A note on what was found; fixes land here, or with the user first if one changes behavior.\n- **The design and the docs agree with the code** (`docs/design.md`, the README, the examples): every public item the design names exists, and the other way round; the README's version lines and security section.\n- **The wire and the C ABI:** the preamble's version, the golden vectors and `abi::VERSION` stay as they are unless the review changes one; the versions rule (§3.1) as it reads for 1.0.\n- **Version 1.0.0** in `Cargo.toml`, `bridges/Cargo.toml` and the bridge's crate, and the lock file; `CHANGELOG.md`'s \"Unreleased\" becomes \"1.0.0\" with the date, and says what 1.0 promises.\n- **Checks:** build, `cargo test` (with `direct-ssh` too), clippy, fmt, doc, `cargo deny check`, `cargo package --list` for both crates (what they would ship, and that `corridor-bridges` is complete), `cargo publish --dry-run` where it works before the bridges are published, and `cargo make acceptance`.\n- **The release** (AGENTS.md's steps), with the user: push; start the `Release` workflow; commit its `SHA256SUMS`; tag `v1.0.0` and push the tag; the `Publish` workflow. Each step outside this machine waits for the user's go-ahead. No `cargo publish` by an agent.\n\n## Review\nA code review of the change before the release steps.\n",
+      "requirements": [],
+      "use_cases": [],
+      "status": "in_progress",
+      "dependencies": [],
+      "files": [
+        "Cargo.toml",
+        "bridges/Cargo.toml",
+        "CHANGELOG.md",
+        "docs/design.md",
+        "README.md"
+      ],
+      "created_at": "2026-12-15T19:44:03Z",
+      "updated_at": "2026-12-15T19:46:19Z",
+      "created_by": "claude:5832c322",
+      "updated_by": "claude:5832c322",
+      "number": 69,
+      "started_at": "2026-12-15T19:44:06Z",
+      "started_by": "claude:5832c322",
+      "started_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
+      },
+      "sprint_history": [
+        {
+          "sprint": "Acceptance Testing",
+          "from": "2026-12-15T19:46:19Z"
+        }
+      ],
+      "sprint": "Acceptance Testing"
     }
   ]
 }
