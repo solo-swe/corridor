@@ -963,7 +963,10 @@ stateDiagram-v2
   each wait is a random point in the upper half of its step. The count starts over once a connection gets as far as
   the bridge's HELLO. A network change the OS reports retries at once, as the app's `retry()` does.
 - A bridge that ends before its HELLO is a network error, and is retried, unless its exit says otherwise (65,
-  missing; 70, a protocol failure, which is `ProtocolViolation`).
+  missing; 70, a protocol failure, which is `ProtocolViolation`). Before the HELLO, a failed read or write is
+  answered the same way: corridor waits for the start command's exit code, as it does when the output closes. A
+  start command that exits 65 may close its input before its exit reaches the client, so the client's first write
+  can fail first; the bridge is still missing.
 - An endpoint the bridge can't reach (`EndpointUnavailable`) is retried like a lost link: the app's remote side may
   start later. Requests waiting for the connection fail with it, as retryable.
 - **`Failed` never retries on its own.** Each of its reasons needs the user (confirm a key, fix a key, install a

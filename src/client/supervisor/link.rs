@@ -54,6 +54,9 @@ enum StopReason {
     /// The bridge couldn't reach the endpoint: its calls fail with this error, and the client tries again.
     Unavailable(Error),
     Lost(String),
+    /// Reading from or writing to the bridge failed. Before its HELLO, how the start command exited says why: a
+    /// missing bridge's exit can come after the client's first write already failed.
+    Broken(String),
     NoPreamble(PreambleError),
     Ended,
 }
@@ -218,7 +221,7 @@ impl<T: Transport> Supervisor<T> {
                 inbound = inbound.recv() => match inbound {
                     Some(ReaderMessage::Frame(frame)) => self.on_frame(&mut link, frame),
                     Some(ReaderMessage::NoPreamble(error)) => Some(StopReason::NoPreamble(error)),
-                    Some(ReaderMessage::Broken(why)) => Some(StopReason::Lost(why)),
+                    Some(ReaderMessage::Broken(why)) => Some(StopReason::Broken(why)),
                     Some(ReaderMessage::Ended) | None => Some(StopReason::Ended),
                 },
                 () = tokio::time::sleep_until(deadline), if !link.held => link.on_deadline(),
@@ -230,7 +233,7 @@ impl<T: Transport> Supervisor<T> {
                     None
                 }
             };
-            if let Some(stop) = stop.or_else(|| link.broken.take().map(StopReason::Lost)) {
+            if let Some(stop) = stop.or_else(|| link.broken.take().map(StopReason::Broken)) {
                 break stop;
             }
             if link.hello {
@@ -248,7 +251,8 @@ impl<T: Transport> Supervisor<T> {
         (self.wrap_up(stop, link, ending).await, connected)
     }
 
-    /// What a stopped connection's end comes to. A bridge that ended before its HELLO is asked how it exited.
+    /// What a stopped connection's end comes to. A bridge that ended, or whose pipes broke, before its HELLO is
+    /// asked how it exited.
     async fn wrap_up(&mut self, stop: StopReason, mut link: Link, ending: Teardown) -> Outcome {
         let Teardown {
             writing,
@@ -273,10 +277,19 @@ impl<T: Transport> Supervisor<T> {
                 tracing::warn!(why, "the link was lost");
                 Outcome::Lost(why)
             }
+            StopReason::Broken(why) if link.hello => {
+                tracing::warn!(why, "the link was lost");
+                Outcome::Lost(why)
+            }
             StopReason::NoPreamble(PreambleError::TooMuchNoise { .. }) => Outcome::Failed(
                 Error::violation("no preamble in the first 64 KiB of the remote's output"),
             ),
-            StopReason::NoPreamble(_) | StopReason::Ended => {
+            stop @ (StopReason::Broken(_) | StopReason::NoPreamble(_) | StopReason::Ended) => {
+                let ended = match stop {
+                    StopReason::Broken(why) => why,
+                    _ if link.hello => "the bridge ended".to_owned(),
+                    _ => "the connection ended before the bridge answered".to_owned(),
+                };
                 drop(std::mem::replace(
                     &mut link.out,
                     mpsc::unbounded_channel().0,
@@ -293,7 +306,7 @@ impl<T: Transport> Supervisor<T> {
                     .unwrap_or_default();
                 tracing::debug!(?code, stderr = %tail.escape_ascii(), "the bridge ended");
                 if link.hello {
-                    Outcome::Lost(ended_why(exited.as_ref(), &tail, "the bridge ended"))
+                    Outcome::Lost(ended_why(exited.as_ref(), &tail, &ended))
                 } else if code == Some(crate::client::start::MISSING) {
                     Outcome::Missing
                 } else if code == Some(PROTOCOL_EXIT) {
@@ -306,11 +319,7 @@ impl<T: Transport> Supervisor<T> {
                 } else if let Some(error) = self.transport.explain(code, &tail).await {
                     Outcome::Failed(error)
                 } else {
-                    Outcome::Lost(ended_why(
-                        exited.as_ref(),
-                        &tail,
-                        "the connection ended before the bridge answered",
-                    ))
+                    Outcome::Lost(ended_why(exited.as_ref(), &tail, &ended))
                 }
             }
         };

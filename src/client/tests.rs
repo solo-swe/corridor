@@ -738,6 +738,83 @@ async fn a_missing_bridge_fails_as_not_installed() {
     ));
 }
 
+/// Whether the client still tries its first connection, `Connecting` with no outcome yet.
+fn still_connecting(client: &Client<Notes>) -> bool {
+    matches!(*client.state().borrow(), State::Connecting)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_missing_bridge_whose_input_closed_first_fails_as_not_installed() {
+    // A start command that exits 65 closes its input before its output and exit code reach the client: a write
+    // fails first, and the exit code still says the bridge is missing.
+    let (client, mut opened) = client();
+    let Remote {
+        mut reader,
+        output,
+        errors,
+        exit,
+        ..
+    } = opened.recv().await.unwrap();
+    assert_eq!(reader.read().await.unwrap().unwrap().kind(), Kind::Hello);
+    drop(reader);
+    let first = spawn_call(&client, Call::Echo("1".into()));
+    // The paused clock moves only once every task waits: the writer has failed on the first call's OPEN.
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    let second = spawn_call(&client, Call::Echo("2".into()));
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert!(still_connecting(&client), "it waits for the exit code");
+    drop((output, errors));
+    let _ = exit.send(Some(65));
+    assert!(matches!(
+        state(&client, |s| !matches!(s, State::Connecting)).await,
+        State::Failed(Error::InstallFailed { .. })
+    ));
+    drop((first, second));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_missing_bridge_whose_output_broke_first_fails_as_not_installed() {
+    let (client, mut opened) = client();
+    let Remote {
+        reader: _input,
+        mut output,
+        errors,
+        exit,
+        ..
+    } = opened.recv().await.unwrap();
+    // The preamble, then a frame cut short by the output's end: reading fails before any HELLO.
+    output.write_all(PREAMBLE).await.unwrap();
+    output.write_all(&[0, 0]).await.unwrap();
+    drop(output);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert!(still_connecting(&client), "it waits for the exit code");
+    drop(errors);
+    let _ = exit.send(Some(65));
+    assert!(matches!(
+        state(&client, |s| !matches!(s, State::Connecting)).await,
+        State::Failed(Error::InstallFailed { .. })
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_broken_before_its_hello_by_a_bridge_that_exited_otherwise_is_lost_and_says_why() {
+    let (client, mut opened) = client();
+    let Remote {
+        reader: _input,
+        mut output,
+        exit,
+        ..
+    } = opened.recv().await.unwrap();
+    output.write_all(PREAMBLE).await.unwrap();
+    output.write_all(&[0, 0]).await.unwrap();
+    drop(output);
+    let _ = exit.send(Some(1));
+    assert_eq!(
+        reconnecting_why(&client).await,
+        "the stream ended inside a frame (exit status 1)"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_host_greeting_behind_a_motd_is_found() {
     let (client, mut opened) = client();

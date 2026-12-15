@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 63,
+    "next_number": 64,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -4708,7 +4708,7 @@
       "description": "Target::ssh has no port parameter, by design: the destination goes to the system's ssh as a user would type it, so a port is given as an ssh:// URI (ssh://me@build-box:2222, OpenSSH 7.7+) or a Port in an ~/.ssh/config alias. Neither was written down or tested.\n\n- Target::ssh's doc comment: name the ssh://user@host:port form.\n- open_ssh tests: ssh://me@build-box:2222 and ssh://[::1]:2222 are accepted destinations.\n- docs/design.md §4: say how the system ssh route takes a port, and why it has no port parameter (-p would override the user's config).\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "in_review",
       "dependencies": [],
       "files": [
         "src/client/target.rs",
@@ -4716,7 +4716,7 @@
         "docs/design.md"
       ],
       "created_at": "2026-12-14T09:22:47Z",
-      "updated_at": "2026-12-14T09:23:44Z",
+      "updated_at": "2026-12-14T09:23:55Z",
       "created_by": "claude:ef69beb6",
       "updated_by": "claude:ef69beb6",
       "sprint_history": [
@@ -4729,6 +4729,55 @@
       "number": 62,
       "started_at": "2026-12-14T09:22:50Z",
       "started_by": "claude:ef69beb6",
+      "started_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
+      },
+      "commit": "858f2201895b7932e7769948b560c34711842af8",
+      "code_reviews": [
+        {
+          "id": "01a273dd-a443-772b-b224-bbf725c34580",
+          "ref": "CR-18"
+        }
+      ],
+      "review_requested_at": "2026-12-14T09:23:55Z",
+      "review_state": "waiting",
+      "notes": [
+        {
+          "at": "2026-12-14T09:23:55Z",
+          "kind": "review",
+          "text": "CR-18: A port on the system ssh route: the ssh:// destination, documented and tested",
+          "by": "claude:ef69beb6"
+        }
+      ]
+    },
+    {
+      "id": "01a27857-f210-72e9-b584-f70974f4ca1f",
+      "name": "A missing bridge fails as not installed when a write fails first",
+      "type": "bugfix",
+      "description": "An app using corridor reported a flaky failure: with no bridge installed, the start command exits 65 (`MISSING`), but the connection sometimes failed as lost instead of as not installed.\n\n**Cause.** When the client writes its preamble/HELLO to the start command after the command has already exited, the write fails (broken pipe). The link becomes `StopReason::Lost`, and `wrap_up` returns `Outcome::Lost` without asking the bridge's exit code. Only the output-closed path (`Ended`, `NoPreamble`) waits for the exit code and turns 65 into `Outcome::Missing`. Which of the two paths runs depends on timing.\n\n**Fix.** Any loss before the bridge's HELLO, whether a write failure or a read error, waits for the exit code just as the output-closed path does. So 65 still means missing, the protocol exit is still a refusal, the transport's explanation still applies, and otherwise the connection is lost.\n\n**Tests.** A test that forces this order: the write fails before the output closes, the exit code is 65, and the outcome is not installed. Another forces a read error before the HELLO. Then stress the missing-bridge tests a reasonable number of times, locally and in CI. Neither the tests nor the call get a retry.\n",
+      "requirements": [],
+      "use_cases": [],
+      "status": "in_progress",
+      "dependencies": [],
+      "files": [
+        "src/client/supervisor/link.rs",
+        "src/client/tests.rs"
+      ],
+      "created_at": "2026-12-15T06:15:59Z",
+      "updated_at": "2026-12-15T06:16:03Z",
+      "created_by": "claude:5832c322",
+      "updated_by": "claude:5832c322",
+      "sprint_history": [
+        {
+          "sprint": "Acceptance Testing",
+          "from": "2026-12-15T06:15:59Z"
+        }
+      ],
+      "sprint": "Acceptance Testing",
+      "number": 63,
+      "started_at": "2026-12-15T06:16:03Z",
+      "started_by": "claude:5832c322",
       "started_by_person": {
         "name": "Hakan Serce",
         "email": "hakanserce@gmail.com"
