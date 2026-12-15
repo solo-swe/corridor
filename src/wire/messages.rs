@@ -34,6 +34,9 @@ pub(crate) const ENDPOINT_UNAVAILABLE: &str = "endpoint_unavailable";
 pub(crate) const NOT_CORRIDOR: &str = "not_corridor";
 /// The code of a bridge's HELLO `error` for a library of another ABI version, with the two versions.
 pub(crate) const OTHER_CORRIDOR: &str = "other_corridor";
+/// The code of a bridge's HELLO `error` when the endpoint took the connection and sent no HELLO in time: retryable,
+/// as a stuck or busy app's remote side looks the same as something that isn't corridor.
+pub(crate) const NO_ANSWER: &str = "no_answer";
 
 /// The app's protocol: its `NAME`, `VERSION` and `COMPATIBLE`. `compatible` is always sent; one a peer leaves out is
 /// its `version` (an exact match, as a peer without it checks), so the field needs no new wire (the design's §5).

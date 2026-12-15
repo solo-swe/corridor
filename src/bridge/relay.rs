@@ -20,13 +20,16 @@ use crate::remote::{Handle, connection};
 use crate::wire::frame::{Frame, Kind};
 use crate::wire::io::{FrameReader, FrameWriter, ReadError};
 use crate::wire::messages::{
-    App, ENDPOINT_UNAVAILABLE, EndError, Hello, Host, NOT_CORRIDOR, OTHER_CORRIDOR, WIRE_VERSION,
-    from_payload, to_payload,
+    App, ENDPOINT_UNAVAILABLE, EndError, Hello, Host, NO_ANSWER, NOT_CORRIDOR, OTHER_CORRIDOR,
+    WIRE_VERSION, from_payload, to_payload,
 };
 use crate::wire::streams::StreamId;
 
 /// The size of each copy's buffer.
 const COPY_BUFFER: usize = 64 * 1024;
+/// How long an endpoint that took the connection has to send its HELLO: well inside the client's silence deadline
+/// (30 s, then a ping's 30 s), so the client hears why.
+pub(crate) const HELLO_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Why relaying a connection failed.
 #[derive(Debug, Error)]
@@ -100,7 +103,7 @@ where
         endpoint: None,
         host: Some(host.clone()),
         error: Some(EndError {
-            retryable: error.code == ENDPOINT_UNAVAILABLE,
+            retryable: error.code == ENDPOINT_UNAVAILABLE || error.code == NO_ANSWER,
             ..error
         }),
     };
@@ -149,11 +152,19 @@ where
         tracing::debug!(%error, "writing to the endpoint failed");
     }
     let mut from_endpoint = FrameReader::new(endpoint_in);
-    let greeting = match endpoint_hello(&mut from_endpoint).await {
-        Ok(greeting) => greeting,
-        Err((code, message)) => {
+    let greeting = match tokio::time::timeout(HELLO_WAIT, endpoint_hello(&mut from_endpoint)).await
+    {
+        Ok(Ok(greeting)) => greeting,
+        Ok(Err((code, message))) => {
             let message = format!("{described} {message}");
             send_hello(&mut client, &refuse(refusal(code, &message))).await?;
+            return Err(Failure::Unavailable(message));
+        }
+        Err(_) => {
+            // What came of a frame that never finished stays in the reader's buffer.
+            let (_, received) = from_endpoint.into_parts();
+            let message = no_answer(&described, received.len());
+            send_hello(&mut client, &refuse(refusal(NO_ANSWER, &message))).await?;
             return Err(Failure::Unavailable(message));
         }
     };
@@ -230,6 +241,21 @@ fn unreached(described: &str, error: &io::Error) -> EndError {
             ..refusal(OTHER_CORRIDOR, &message)
         },
         None => refusal(NOT_CORRIDOR, &message),
+    }
+}
+
+/// What the bridge saw of the endpoint `described` that took the connection and sent no HELLO within [`HELLO_WAIT`],
+/// `received` bytes in all.
+fn no_answer(described: &str, received: usize) -> String {
+    let wait = HELLO_WAIT.as_secs();
+    match received {
+        0 => format!("{described} took the connection and sent nothing in {wait} s"),
+        1 => format!(
+            "{described} took the connection and sent 1 byte, not a whole frame, in {wait} s"
+        ),
+        n => format!(
+            "{described} took the connection and sent {n} bytes, not a whole frame, in {wait} s"
+        ),
     }
 }
 

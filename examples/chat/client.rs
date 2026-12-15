@@ -111,6 +111,9 @@ async fn show_states<P: Chat>(client: &Client<P>) {
                 format!("installing the bridge: {}%", tenth * 10)
             }
             State::AwaitingApproval { url } => format!("approve the login at {url}"),
+            State::WaitingForRemoteSide => {
+                "waiting for the app's remote side; /offline to stop".to_owned()
+            }
             State::Connected(host) => format!(
                 "connected to {}@{} ({} {}, bridge {})",
                 host.user, host.hostname, host.os, host.cpu, host.release

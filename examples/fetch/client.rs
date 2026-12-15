@@ -175,7 +175,10 @@ async fn show_states(client: &Client<FetchLink>) -> io::Error {
                 eprintln!("link lost ({why}); reconnecting (attempt {attempt})");
             }
             State::Failed(error) => return io::Error::other(error),
-            State::Connecting | State::AwaitingApproval { .. } | State::Offline => {}
+            State::Connecting
+            | State::AwaitingApproval { .. }
+            | State::WaitingForRemoteSide
+            | State::Offline => {}
         }
         if states.changed().await.is_err() {
             return io::Error::other("the client stopped");

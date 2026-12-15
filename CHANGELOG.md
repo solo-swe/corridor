@@ -9,6 +9,13 @@
 - **The app's remote side stopping is told apart:** a bridge that exits 0 after its HELLO (its endpoint closed its
   side) is `LinkLoss::RemoteSideClosed`, "the app's remote side closed the connection", where it read "the bridge ended
   (exit status 0)".
+- **`State::WaitingForRemoteSide`** (breaking: a new variant of `State`): the bridge runs on the remote and is
+  reaching the app's remote side. An app can say "connected to the machine, waiting for the app on it";
+  `go_offline()` stops the wait.
+- **An endpoint that never answers is given up on:** the bridge waits 15 s for the endpoint's HELLO, then answers
+  `no_answer`, saying what came (nothing, or so many bytes). The client retries it as `LinkLoss::NoAnswer`, its calls
+  failing with `EndpointUnavailable`, where it used to wait until its keep-alive gave up ("the bridge stopped
+  answering"). A server that waits for something else first, as an HTTP server does, is one.
 - **Fixed:** a missing bridge whose start command closed its input before its exit came is still installed, no longer
   retried as a lost link. A login shell whose rc files print no longer fails the first install with "no bridge for …":
   the platform is the last line `uname -sm` prints.

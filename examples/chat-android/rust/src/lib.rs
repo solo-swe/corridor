@@ -226,6 +226,7 @@ impl Shown {
                 let tenth = sent.saturating_mul(10) / (*total).max(1);
                 format!("installing the bridge: {}%", tenth * 10)
             }
+            State::WaitingForRemoteSide => "waiting for the chat on the host".to_owned(),
             State::Connected(host) => format!(
                 "connected to {}@{} ({} {})",
                 host.user, host.hostname, host.os, host.cpu

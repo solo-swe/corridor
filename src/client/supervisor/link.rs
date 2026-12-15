@@ -18,8 +18,8 @@ use crate::wire::flow::RecvWindow;
 use crate::wire::frame::{Frame, Kind};
 use crate::wire::io::{FrameReader, FrameWriter, PreambleError, ReadError};
 use crate::wire::messages::{
-    ENDPOINT_UNAVAILABLE, End, EndError, Hello, NOT_CORRIDOR, OTHER_CORRIDOR, Open, StreamKind,
-    WIRE_VERSION, from_payload, to_payload,
+    ENDPOINT_UNAVAILABLE, End, EndError, Hello, NO_ANSWER, NOT_CORRIDOR, OTHER_CORRIDOR, Open,
+    StreamKind, WIRE_VERSION, from_payload, to_payload,
 };
 use crate::{Fix, RemoteError, Versions};
 
@@ -39,6 +39,8 @@ const LINE_MAX: usize = 4096;
 /// What the reader task tells the loop.
 #[derive(Debug)]
 enum ReaderMessage {
+    /// The bridge's preamble came: it runs.
+    Started,
     Frame(Frame),
     NoPreamble(PreambleError),
     /// Reading failed, or the stream ended inside a frame.
@@ -54,8 +56,9 @@ enum StopReason {
     Closed(Option<tokio::sync::oneshot::Sender<()>>),
     Offline,
     Failed(Error),
-    /// The bridge couldn't reach the endpoint: its calls fail with this error, and the client tries again.
-    Unavailable(Error),
+    /// The bridge couldn't reach the endpoint, or it didn't answer: its calls fail with this error, and the client
+    /// tries again, saying why.
+    Unavailable(Error, LinkLoss),
     Lost(LinkLoss),
     /// Reading from or writing to the bridge failed. Before its HELLO, how the start command exited says why: a
     /// missing bridge's exit can come after the client's first write already failed.
@@ -224,6 +227,10 @@ impl<T: Transport> Supervisor<T> {
             let stop = tokio::select! {
                 command = self.commands.recv() => self.on_command(&mut link, command),
                 inbound = inbound.recv() => match inbound {
+                    Some(ReaderMessage::Started) => {
+                        self.on_started(&mut link);
+                        None
+                    }
                     Some(ReaderMessage::Frame(frame)) => self.on_frame(&mut link, frame),
                     Some(ReaderMessage::NoPreamble(error)) => Some(StopReason::NoPreamble(error)),
                     Some(ReaderMessage::Broken(why)) => Some(StopReason::Broken(why)),
@@ -274,10 +281,10 @@ impl<T: Transport> Supervisor<T> {
             }
             StopReason::Offline => Outcome::Offline,
             StopReason::Failed(error) => Outcome::Failed(error),
-            StopReason::Unavailable(error) => {
-                tracing::warn!(%error, "the endpoint is unavailable");
+            StopReason::Unavailable(error, loss) => {
+                tracing::warn!(%loss, "the endpoint is unavailable");
                 self.lose(&mut link, &error);
-                return Outcome::Lost(LinkLoss::EndpointUnavailable(error.to_string()));
+                return Outcome::Lost(loss);
             }
             StopReason::Lost(why) => {
                 tracing::warn!(%why, "the link was lost");
@@ -426,6 +433,14 @@ impl<T: Transport> Supervisor<T> {
         }
     }
 
+    /// The bridge runs: the login went through (any approval with it), and the bridge reaches the endpoint, whose
+    /// answer it passes on, or why there is none, within its wait.
+    fn on_started(&self, link: &mut Link) {
+        link.heard = Instant::now();
+        link.held = false;
+        self.state.send_replace(State::WaitingForRemoteSide);
+    }
+
     fn on_command(&mut self, link: &mut Link, command: Option<Command>) -> Option<StopReason> {
         match command {
             None => return Some(StopReason::Closed(None)),
@@ -569,9 +584,23 @@ impl<T: Transport> Supervisor<T> {
     fn refused(&self, error: EndError) -> StopReason {
         let endpoint = self.start.endpoint;
         match error.code.as_str() {
-            ENDPOINT_UNAVAILABLE => StopReason::Unavailable(Error::EndpointUnavailable {
-                reason: error.message,
-            }),
+            ENDPOINT_UNAVAILABLE => {
+                let unavailable = Error::EndpointUnavailable {
+                    reason: error.message,
+                };
+                let loss = LinkLoss::EndpointUnavailable(unavailable.to_string());
+                StopReason::Unavailable(unavailable, loss)
+            }
+            // The app's waiting calls fail as with nothing there; the state says what the bridge saw.
+            NO_ANSWER => StopReason::Unavailable(
+                Error::EndpointUnavailable {
+                    reason: error.message.clone(),
+                },
+                LinkLoss::NoAnswer(format!(
+                    "the app's remote side didn't answer: {}",
+                    error.message
+                )),
+            ),
             NOT_CORRIDOR => StopReason::Failed(Error::NotCorridor {
                 endpoint,
                 reason: error.message,
@@ -712,6 +741,9 @@ async fn read(output: Box<dyn AsyncRead + Send + Unpin>, inbound: mpsc::Sender<R
     let mut reader = FrameReader::new(output);
     if let Err(error) = reader.read_preamble().await {
         let _ = inbound.send(ReaderMessage::NoPreamble(error)).await;
+        return;
+    }
+    if inbound.send(ReaderMessage::Started).await.is_err() {
         return;
     }
     loop {

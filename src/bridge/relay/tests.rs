@@ -307,6 +307,37 @@ async fn an_endpoint_that_doesnt_speak_the_wire_is_not_corridor() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_that_takes_the_connection_and_never_greets_is_given_up_on_with_what_it_sent() {
+    for (sent, says) in [
+        (&b""[..], "sent nothing in 15 s"),
+        (&[9, 0][..], "sent 2 bytes, not a whole frame, in 15 s"),
+    ] {
+        // It reads what comes and keeps its side open, as a server waiting for a request's line end does.
+        let mut relayed = RelayHarness::start(EndpointBehavior::Garbage(sent));
+        relayed.queue(&frame(Kind::Hello, 0, &client_hello()));
+        relayed.flush().await;
+        let asked = tokio::time::Instant::now();
+        let hello = relayed.greeting().await;
+        assert_eq!(asked.elapsed(), HELLO_WAIT);
+        assert_eq!((hello.app, hello.host), (app(3), Some(host())));
+        assert_eq!(
+            hello.error.unwrap(),
+            EndError {
+                code: NO_ANSWER.into(),
+                message: format!("the Unix socket ~/notes.sock took the connection and {says}"),
+                retryable: true,
+                ..EndError::default()
+            }
+        );
+        assert_eq!(relayed.reader.read().await.unwrap(), None);
+        assert!(matches!(
+            relayed.relay.await.unwrap(),
+            Err(Failure::Unavailable(_))
+        ));
+    }
+}
+
 #[tokio::test]
 async fn a_library_of_another_abi_is_other_corridor_with_both_versions_and_no_library_is_not_corridor()
  {

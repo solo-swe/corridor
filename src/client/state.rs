@@ -29,6 +29,10 @@ pub enum State {
         /// The `https:` URL to open for the user.
         url: String,
     },
+    /// The bridge runs on the remote (its preamble came: the login and the start went through) and is reaching the
+    /// app's remote side, the endpoint, for its answer. The bridge waits 15 s for it, then says so
+    /// ([`LinkLoss::NoAnswer`]); [`go_offline`](super::Client::go_offline) stops the wait sooner.
+    WaitingForRemoteSide,
     /// Connected to the bridge on the machine described.
     Connected(HostInfo),
     /// The link was lost, or the last attempt failed; the next attempt starts at `at`, unless
@@ -82,6 +86,9 @@ pub enum LinkLoss {
     /// The bridge couldn't reach the app's remote side (`Error::EndpointUnavailable`): nothing answers at the
     /// endpoint, or it closed before its HELLO. The words name the endpoint.
     EndpointUnavailable(String),
+    /// The endpoint took the bridge's connection and sent no HELLO in time (15 s): an app's remote side that is stuck
+    /// or busy, or something that isn't corridor and waits for what it expects. The words say what came, if anything.
+    NoAnswer(String),
 }
 
 impl std::fmt::Display for LinkLoss {
@@ -90,7 +97,8 @@ impl std::fmt::Display for LinkLoss {
             Self::Network(why)
             | Self::BridgeEnded { why, .. }
             | Self::BridgeMisbehaved(why)
-            | Self::EndpointUnavailable(why) => f.write_str(why),
+            | Self::EndpointUnavailable(why)
+            | Self::NoAnswer(why) => f.write_str(why),
             Self::BridgeSilent => f.write_str("the bridge stopped answering"),
             Self::RemoteSideClosed => f.write_str("the app's remote side closed the connection"),
         }

@@ -1089,16 +1089,35 @@ async fn s8_4_something_that_isnt_corridor() {
     );
     server.wait_listening(47341).await;
     let mut client = server.chat("chat-tcp");
-    let failed = client
+    client
+        .wait_for("-- waiting for the app's remote side; /offline to stop")
+        .await;
+    let started = Instant::now();
+    let lost = client
         .wait_from(
             0,
-            "-- failed: the loopback TCP port 47341 doesn't speak corridor",
+            "-- not connected (the app's remote side didn't answer: the loopback TCP port 47341 took the \
+             connection and sent nothing in 15 s); reconnecting (attempt 1)",
             NOTICED,
         )
         .await;
-    assert!(failed.contains("check the endpoint"), "{failed:?}");
+    note(&format!(
+        "no answer said after {:.1} s: {lost}",
+        started.elapsed().as_secs_f64()
+    ));
+    assert!(
+        !client.has("doesn't speak corridor"),
+        "silence isn't taken for something else"
+    );
+    // The next attempt waits again; the user stops it.
+    let from = client.len();
     client
-        .never(0, "reconnecting", Duration::from_secs(3))
+        .wait_from(from, "-- waiting for the app's remote side", NOTICED)
+        .await;
+    let from = client.len();
+    client.say("/offline").await;
+    client
+        .wait_from(from, "-- offline", Duration::from_secs(5))
         .await;
 }
 

@@ -493,15 +493,19 @@ corridor, and the side to update.
 ### 8.4 Something that isn't corridor (should)
 
 1. **A server that waits.** On S: `python3 -m http.server 47341 --bind 127.0.0.1`, and no `chat-tcp serve`.
-   `cargo run --example chat-tcp -- you@S` →
+   `cargo run --example chat-tcp -- you@S` → `-- waiting for the app's remote side; /offline to stop`, then after
+   15 s `-- not connected (the app's remote side didn't answer: the loopback TCP port 47341 took the connection and
+   sent nothing in 15 s); reconnecting (attempt 1)`, and the same on each attempt. `/offline` while it waits →
+   `-- offline; /retry to connect` at once.
+2. **A server that writes first.** On S: `nc -l 127.0.0.1 47341 < /etc/hostname` →
    `-- failed: the loopback TCP port 47341 doesn't speak corridor (…): check the endpoint`.
-2. **A server that writes first.** On S: `nc -l 127.0.0.1 47341 < /etc/hostname` → the same.
 3. **A file that isn't a library.** On S: `cp /etc/hostname ~/.local/lib/libchat.so`.
    `cargo run --example chat-lib -- you@S` →
    `-- failed: the library ~/.local/lib/libchat.so doesn't speak corridor (…): check the endpoint`.
 
-**Pass, for 8.3 and 8.4:** the failure is final, names the endpoint and what to check, and the client neither hangs
-nor shows a garbled message.
+**Pass, for 8.3 and 8.4:** each names the endpoint and what happened, and the client neither hangs nor shows a garbled
+message. What doesn't speak corridor is final until the user acts; a server that never answers is retried, since a
+stuck app's remote side looks the same, and the wait can be stopped.
 
 ## 9. Bulk data, a slow link, and sharing a remote
 

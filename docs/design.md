@@ -98,8 +98,8 @@ connection, it connects to the endpoint, passes the HELLOs, and then copies byte
   there, which is the one reason to install (§4, §6.2).
 - **Known-hosts file:** corridor's own file of host keys the user confirmed, read after the user's own files and the
   only one corridor writes (§4.2).
-- **States:** what the app watches about a connection: `Connecting`, `Installing`, `AwaitingApproval`, `Connected`,
-  `Reconnecting`, `Offline` and `Failed` (§7.1).
+- **States:** what the app watches about a connection: `Connecting`, `Installing`, `AwaitingApproval`,
+  `WaitingForRemoteSide`, `Connected`, `Reconnecting`, `Offline` and `Failed` (§7.1).
 
 ## 2. The model: herdr mobile
 
@@ -228,7 +228,7 @@ let remote = corridor::Client::<NotesLink>::connect(Target::ssh("me@build-box"))
     // or Target::local(home): this machine, with no SSH (§4)
     // returns at once; the connection comes up in the background, installing corridor's bridge if needed (§6)
 
-let mut state = remote.state();             // tokio::sync::watch: Connecting, Installing, AwaitingApproval, Connected, Reconnecting, Offline, Failed (§7)
+let mut state = remote.state();             // tokio::sync::watch: Connecting, Installing, AwaitingApproval, WaitingForRemoteSide, Connected, Reconnecting, Offline, Failed (§7)
 let reply = remote.call(Call::Notes { notebook: id.clone() }).await?;   // Err(LinkLost) is retryable
 let mut changes = remote.subscribe(Watch::Notebook { notebook: id })?;  // changes.next().await: Event(e) | Resubscribed (§7.2)
 let mut file = remote.bytes(Call::Attachment { .. })?;                  // AsyncRead, with flow control
@@ -386,6 +386,7 @@ client checks as it checks a socket endpoint's.
 |---|---|---|
 | The client's HELLO is missing, malformed, of another wire, or names no endpoint or an endpoint outside its pattern | exits 70, the reason on stderr, before any HELLO | `ProtocolViolation` with that reason (a client and its bridge are one corridor version, so this is a bug) |
 | Nothing answers at the endpoint, or it closes before its HELLO; or a command's program or a library's file isn't there | sends a HELLO with `error.code = "endpoint_unavailable"`, then exits 69 | `EndpointUnavailable`, retryable: open streams fail with it, and the client reconnects after a backoff |
+| The endpoint takes the connection and sends no HELLO within 15 s (a stuck or busy app's remote side, or a server that waits for something else first, as an HTTP server waits for a request's line end) | sends a HELLO with `error.code = "no_answer"`, saying what came (nothing, or so many bytes, not a whole frame), then exits 69 | `EndpointUnavailable`, retryable, as above; `Reconnecting` says `LinkLoss::NoAnswer`. Silence doesn't prove it isn't corridor, so it isn't `NotCorridor` |
 | The endpoint doesn't speak the wire (its first frame isn't a HELLO, or doesn't decode); or a library's file doesn't load as one, lacks one of the ABI's functions or names no app | sends a HELLO with `error.code = "not_corridor"`, then exits 69 | `NotCorridor` |
 | A library of another ABI version | sends a HELLO with `error.code = "other_corridor"` and the two ABI versions, then exits 69 | `VersionMismatch` with `Versions::Corridor`, the side with the lower ABI to update |
 | The endpoint is another app | passes its HELLO on | `WrongApp`, the client's own check |
@@ -748,7 +749,7 @@ HELLOs; every other byte passes through it unchanged (§3.4).
 
   | kind | byte | | payload |
   |---|---|---|---|
-  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version) and `app` (`name`, `version` and `compatible`: the protocol's `NAME`, `VERSION` and `COMPATIBLE`; a missing `compatible` is `version`); from the client, `endpoint` (`{"unix": path}`, `{"tcp": port}`, `{"command": [program, args…]}` or `{"library": path}`); to the client, from the bridge, `host`, the remote machine: the bridge's `version` (corridor's), and the machine's `os`, `cpu`, `hostname`, `user` and `home`, or instead of the endpoint's answer, `error` (`code`, `message`, `retryable`: `endpoint_unavailable`, `not_corridor`, or `other_corridor` with `bridge` and `endpoint`, the two ABI versions) |
+  | `HELLO` | 1 | both, stream 0, first | JSON: `corridor` (the wire version) and `app` (`name`, `version` and `compatible`: the protocol's `NAME`, `VERSION` and `COMPATIBLE`; a missing `compatible` is `version`); from the client, `endpoint` (`{"unix": path}`, `{"tcp": port}`, `{"command": [program, args…]}` or `{"library": path}`); to the client, from the bridge, `host`, the remote machine: the bridge's `version` (corridor's), and the machine's `os`, `cpu`, `hostname`, `user` and `home`, or instead of the endpoint's answer, `error` (`code`, `message`, `retryable`: `endpoint_unavailable`, `no_answer`, `not_corridor`, or `other_corridor` with `bridge` and `endpoint`, the two ABI versions) |
   | `OPEN` | 2 | client | `{ "kind": "call" \| "subscribe" \| "bytes" \| "ping", "body": … }`; odd stream IDs, increasing |
   | `MSG` | 3 | both | one serialized value (a reply, an event) |
   | `DATA` | 4 | both | raw bytes (the `bytes` kind) |
@@ -773,8 +774,9 @@ HELLOs; every other byte passes through it unchanged (§3.4).
   is the client's keep-alive (§7.2): the endpoint ends it at once with `END {}`, with no handler.
 - **The client's side** (§3.1's three cases): a `HELLO` of another wire, with a version outside the range, or
   carrying `other_corridor`, fails the connection with `VersionMismatch`; one of another `NAME` with `WrongApp`; one
-  carrying `not_corridor` with `NotCorridor`; one carrying `endpoint_unavailable` is `EndpointUnavailable`, and the client
-  reconnects. A remote side that sends `MSG` or `DATA` a stream doesn't take, or `DATA` past its credit, has that
+  carrying `not_corridor` with `NotCorridor`; one carrying `endpoint_unavailable` or `no_answer` is
+  `EndpointUnavailable`, and the client reconnects. The bridge's preamble, which comes before its HELLO, tells the
+  client the bridge runs (`WaitingForRemoteSide`, §7.1). A remote side that sends `MSG` or `DATA` a stream doesn't take, or `DATA` past its credit, has that
   stream reset and failed. One that sends a second `HELLO`, opens a stream, or sends a malformed frame loses the
   link, and the client reconnects. The client opens at most 64 streams; more requests wait for a free slot.
 - **Flow control** counts `DATA` payloads only. The receiver gives credit back once the app has read half the window;
@@ -940,14 +942,19 @@ stateDiagram-v2
   [*] --> Connecting
   Connecting --> Installing: exit 65
   Installing --> Connecting: installed
-  Connecting --> Connected: HELLO
+  Connecting --> WaitingForRemoteSide: the bridge's preamble
   Connecting --> AwaitingApproval: Tailscale check mode
-  AwaitingApproval --> Connecting: approved
+  AwaitingApproval --> WaitingForRemoteSide: approved, the bridge's preamble
   AwaitingApproval --> Failed: not approved
+  WaitingForRemoteSide --> Connected: HELLO
+  WaitingForRemoteSide --> Reconnecting: nothing at the endpoint, or no answer in 15 s
+  WaitingForRemoteSide --> Failed: not corridor, another app, another version
   Connected --> Reconnecting: link lost
   Reconnecting --> Connecting: after a backoff
-  Connecting --> Reconnecting: network error, or nothing at the endpoint
+  Connecting --> Reconnecting: network error
   Connecting --> Failed: host key unknown or changed, auth failed, unsupported platform, install failed
+  Connecting --> Offline: the app says stop
+  WaitingForRemoteSide --> Offline: the app says stop
   Reconnecting --> Offline: the app says stop, or no network
   Offline --> Connecting: the app says retry, or the network is back
   Failed --> Connecting: the app retries (after the user acted)
@@ -957,6 +964,11 @@ stateDiagram-v2
   can show them.
 - `AwaitingApproval` carries the URL to open (§4.4). It never times out on corridor's side: the server decides how
   long it holds the login, and the link's silence deadline doesn't run while it waits (§4.4).
+- `WaitingForRemoteSide`: the bridge's preamble came, so the login and the start went through and the bridge runs;
+  it is reaching the endpoint for its HELLO. An app shows it as "connected to the machine, waiting for the app on
+  it". The bridge waits 15 s for the endpoint's HELLO (well inside the client's 60 s of silence), then answers
+  `no_answer` (`LinkLoss::NoAnswer`). `go_offline()` stops the wait, here as in `Connecting`, and the client stays
+  `Offline` until `retry()`.
 - `Connected` carries the bridge's HELLO (OS, CPU, user, host name, versions).
 - `Reconnecting` carries the attempt number, when the next one is, and why the link was lost or the last attempt
   failed (`why`), a `LinkLoss`: which side to look at, typed, so that an app tells the network, the bridge and its
@@ -971,6 +983,8 @@ stateDiagram-v2
   - `RemoteSideClosed`: after the HELLO, the bridge exited 0: the endpoint closed its side (§6.4); the app's server
     stopped or restarted.
   - `EndpointUnavailable(words)`: the bridge's `endpoint_unavailable` (§5).
+  - `NoAnswer(words)`: the bridge's `no_answer`: the endpoint took the connection and sent no HELLO in 15 s; the
+    words say what came of it, if anything.
 
   Backoff is 1 s, doubling to 60 s, with jitter:
   each wait is a random point in the upper half of its step. The count starts over once a connection gets as far as
@@ -1042,8 +1056,9 @@ and the `release` environment can hold it for the maintainer's approval.
   at all. A failed command's error from its last stderr line, typed or `command_failed`. A library's path as the
   HELLO carries it, and one outside the pattern refused.
 - **The bridge's relay**, in memory with fake endpoints: a pipelined start, a bytes stream of several windows, an
-  endpoint that refuses, closes before its HELLO, speaks garbage or is of another version, and every bad client
-  HELLO; and as a process, its exit codes, and a TCP endpoint reached on the loopback address (`TCP_NODELAY` set) or
+  endpoint that refuses, closes before its HELLO, speaks garbage or is of another version, one that takes the
+  connection and sends nothing, or part of a frame, for 15 s on a paused clock (`no_answer`, saying what came), and
+  every bad client HELLO; and as a process, its exit codes, and a TCP endpoint reached on the loopback address (`TCP_NODELAY` set) or
   failing with both loopback addresses named.
 - **Versions** (§3.1): the rule for every order of the four numbers, as a table and as a property (both sides decide
   the same, and a mismatch names exactly one side); a `COMPATIBLE` above `VERSION` refused; a HELLO without

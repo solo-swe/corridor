@@ -738,9 +738,14 @@ async fn a_missing_bridge_fails_as_not_installed() {
     ));
 }
 
-/// Whether the client still tries its first connection, `Connecting` with no outcome yet.
+/// Whether the client still tries its first connection, with no outcome yet.
 fn still_connecting(client: &Client<Notes>) -> bool {
-    matches!(*client.state().borrow(), State::Connecting)
+    trying(&client.state().borrow())
+}
+
+/// Whether `state` is an attempt with no outcome yet.
+fn trying(state: &State) -> bool {
+    matches!(state, State::Connecting | State::WaitingForRemoteSide)
 }
 
 #[tokio::test(start_paused = true)]
@@ -791,7 +796,7 @@ async fn a_missing_bridge_whose_output_broke_first_fails_as_not_installed() {
     drop(errors);
     let _ = exit.send(Some(65));
     assert!(matches!(
-        state(&client, |s| !matches!(s, State::Connecting)).await,
+        state(&client, |s| !trying(s)).await,
         State::Failed(Error::InstallFailed { .. })
     ));
 }
@@ -1310,6 +1315,62 @@ async fn an_endpoint_the_bridge_cant_reach_fails_calls_as_retryable_and_is_tried
     remote.hello().await;
     remote.greet().await;
     state(&client, |s| matches!(s, State::Connected(_))).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_that_didnt_answer_fails_calls_as_retryable_and_says_what_the_bridge_saw() {
+    let (client, mut opened) = client();
+    let call = spawn_call(&client, Call::Echo("hi".into()));
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    let said = "the loopback TCP port 8080 took the connection and sent nothing in 15 s";
+    remote
+        .greet_with(&refusal(
+            &json!({"code": "no_answer", "message": said, "retryable": true}),
+        ))
+        .await;
+    assert_eq!(
+        call.await.unwrap(),
+        Err(Error::EndpointUnavailable {
+            reason: said.into()
+        })
+    );
+    let loss = reconnecting_loss(&client).await;
+    assert_eq!(
+        loss,
+        LinkLoss::NoAnswer(format!("the app's remote side didn't answer: {said}"))
+    );
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    remote.greet().await;
+    state(&client, |s| matches!(s, State::Connected(_))).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_bridge_running_shows_as_waiting_for_the_remote_side_until_its_hello() {
+    let (client, mut opened) = client();
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    assert_eq!(*client.state().borrow(), State::Connecting);
+    remote.output.write_all(PREAMBLE).await.unwrap();
+    state(&client, |s| *s == State::WaitingForRemoteSide).await;
+    remote.queue(Kind::Hello, 0, serde_json::to_vec(&host_hello()).unwrap());
+    remote.flush().await;
+    state(&client, |s| matches!(s, State::Connected(_))).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn going_offline_stops_the_wait_for_the_remote_side() {
+    let (client, mut opened) = client();
+    let call = spawn_call(&client, Call::Echo("hi".into()));
+    let mut remote = opened.recv().await.unwrap();
+    remote.hello().await;
+    remote.output.write_all(PREAMBLE).await.unwrap();
+    state(&client, |s| *s == State::WaitingForRemoteSide).await;
+    client.go_offline();
+    state(&client, |s| *s == State::Offline).await;
+    assert_eq!(call.await.unwrap(), Err(Error::LinkLost));
+    assert!(opened.try_recv().is_err(), "no new attempt by itself");
 }
 
 /// The bridge's HELLO refusing the endpoint with `error`.

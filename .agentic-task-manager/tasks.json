@@ -5049,7 +5049,7 @@
         "docs/design.md"
       ],
       "created_at": "2026-12-15T08:29:49Z",
-      "updated_at": "2026-12-15T18:42:36Z",
+      "updated_at": "2026-12-15T18:50:06Z",
       "created_by": "claude:5832c322",
       "updated_by": "claude:5832c322",
       "sprint_history": [
@@ -5068,7 +5068,8 @@
       "started_by_person": {
         "name": "Hakan Serce",
         "email": "hakanserce@gmail.com"
-      }
+      },
+      "commit": "2854b0c88a8e686e61c80d17a94d0b339e409bee"
     },
     {
       "id": "01a278d2-7a3b-764b-ab14-7ed34865bbfa",
@@ -5077,14 +5078,14 @@
       "description": "Found by the acceptance run's 8.4 (COR-64): a TCP endpoint that reads and never answers (`python3 -m http.server`, which waits for an HTTP request's line end) leaves the bridge waiting for the endpoint's HELLO forever. The client says `-- not connected (the bridge stopped answering); reconnecting` after its keep-alive deadline (60 s) and keeps reconnecting, where 8.4 expects `-- failed: the loopback TCP port … doesn't speak corridor`, final until the user acts.\n\nThe suite's `wrong_endpoint::a_tcp_server_that_waits_for_the_client` passes only because its fake server answers after reading a few bytes (`HTTP/1.1 400`).\n\nTo decide with the maintainer: a deadline on the endpoint's HELLO in the bridge (how long, and whether a silent endpoint is `not_corridor` or `endpoint_unavailable`).\n\n- The bridge gives up on a silent endpoint after the deadline, with a test (on a paused clock).\n- A scenario whose server never answers, beside the waiting one.\n- `docs/design.md` (the endpoint's errors table, §5) says what happens.\n- 8.4 passes in `cargo make acceptance`.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [],
       "files": [
         "docs/design.md",
         "tests/scenarios/wrong_endpoint.rs"
       ],
       "created_at": "2026-12-15T08:29:49Z",
-      "updated_at": "2026-12-15T08:29:49Z",
+      "updated_at": "2026-12-15T18:50:36Z",
       "created_by": "claude:5832c322",
       "updated_by": "claude:5832c322",
       "sprint_history": [
@@ -5097,7 +5098,13 @@
       "related": [
         "01a27865-4c9a-77f4-8173-00415dcecc6d"
       ],
-      "number": 68
+      "number": 68,
+      "started_at": "2026-12-15T18:50:36Z",
+      "started_by": "claude:5832c322",
+      "started_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
+      }
     }
   ]
 }
