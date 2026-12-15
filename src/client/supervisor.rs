@@ -12,7 +12,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use super::install::{self, Builds, InstallResult};
-use super::{Error, State, backoff};
+use super::{Error, LinkLoss, State, backoff};
 use crate::Endpoint;
 use crate::names::Version;
 use crate::transport::{Transport, no_key_waiting};
@@ -101,10 +101,9 @@ impl PendingStream {
 /// How a connection ended.
 #[derive(Debug)]
 enum Outcome {
-    /// The link was lost, or never came up, for the reason given: tried again after a backoff.
-    Lost(String),
-    /// The bridge said nothing answers at the endpoint, for the reason given: tried again after a backoff.
-    Unavailable(String),
+    /// The link was lost, or never came up, or the bridge said nothing answers at the endpoint, for the reason given:
+    /// tried again after a backoff.
+    Lost(LinkLoss),
     /// The start command said the bridge isn't there.
     Missing,
     Offline,
@@ -129,7 +128,7 @@ pub(crate) struct StartConfig {
 enum InstallOutcome {
     Done,
     /// The connection broke during the install, for the reason given.
-    Lost(String),
+    Lost(LinkLoss),
     Failed(Error),
     Stopped(NextStep),
 }
@@ -185,7 +184,7 @@ impl<T: Transport> Supervisor<T> {
                 installed = false;
             }
             let mut next = match outcome {
-                Outcome::Lost(why) | Outcome::Unavailable(why) => {
+                Outcome::Lost(why) => {
                     attempt = attempt.saturating_add(1);
                     self.backoff(attempt, why).await
                 }
@@ -249,7 +248,7 @@ impl<T: Transport> Supervisor<T> {
                         *installed = true;
                         InstallOutcome::Done
                     }
-                    InstallResult::Lost(why) => InstallOutcome::Lost(why),
+                    InstallResult::Lost(why) => InstallOutcome::Lost(LinkLoss::Network(why)),
                     InstallResult::Failed(error) => InstallOutcome::Failed(error),
                 },
                 command = self.commands.recv() => match command {
@@ -271,7 +270,7 @@ impl<T: Transport> Supervisor<T> {
 
     /// Waits before attempt `attempt`, as [`State::Reconnecting`]. Streams the app opens meanwhile wait for the
     /// connection.
-    async fn backoff(&mut self, attempt: u32, why: String) -> NextStep {
+    async fn backoff(&mut self, attempt: u32, why: LinkLoss) -> NextStep {
         let delay = backoff::delay(
             attempt,
             self.timing.first_backoff,
@@ -279,7 +278,7 @@ impl<T: Transport> Supervisor<T> {
             backoff::random(),
         );
         let at = Instant::now() + delay;
-        tracing::debug!(attempt, ?delay, why, "reconnecting");
+        tracing::debug!(attempt, ?delay, %why, "reconnecting");
         self.state
             .send_replace(State::Reconnecting { attempt, at, why });
         loop {

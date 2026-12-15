@@ -810,8 +810,11 @@ async fn a_link_broken_before_its_hello_by_a_bridge_that_exited_otherwise_is_los
     drop(output);
     let _ = exit.send(Some(1));
     assert_eq!(
-        reconnecting_why(&client).await,
-        "the stream ended inside a frame (exit status 1)"
+        reconnecting_loss(&client).await,
+        LinkLoss::BridgeEnded {
+            code: Some(1),
+            why: "the stream ended inside a frame (exit status 1)".into()
+        }
     );
 }
 
@@ -883,10 +886,7 @@ async fn a_link_silent_before_its_hello_with_no_approval_is_still_given_up() {
     remote.errors.write_all(b"a motd line\n").await.unwrap();
     remote.hello().await;
     assert_eq!(remote.expect().await, open(1, "ping", &Value::Null));
-    assert_eq!(
-        reconnecting_why(&client).await,
-        "the bridge stopped answering"
-    );
+    assert_eq!(reconnecting_loss(&client).await, LinkLoss::BridgeSilent);
 }
 
 #[tokio::test(start_paused = true)]
@@ -948,7 +948,7 @@ async fn a_bridge_that_ends_before_its_hello_is_tried_again() {
 }
 
 /// The reason a [`State::Reconnecting`] gives.
-async fn reconnecting_why(client: &Client<Notes>) -> String {
+async fn reconnecting_loss(client: &Client<Notes>) -> LinkLoss {
     let State::Reconnecting { why, .. } =
         state(client, |s| matches!(s, State::Reconnecting { .. })).await
     else {
@@ -957,14 +957,63 @@ async fn reconnecting_why(client: &Client<Notes>) -> String {
     why
 }
 
+/// The words a [`State::Reconnecting`] shows.
+async fn reconnecting_why(client: &Client<Notes>) -> String {
+    reconnecting_loss(client).await.to_string()
+}
+
 #[tokio::test(start_paused = true)]
 async fn reconnecting_says_a_bridge_that_ended_ended_and_how() {
     let (client, remote, _opened) = connected().await;
     remote.exit(Some(3));
     assert_eq!(
-        reconnecting_why(&client).await,
-        "the bridge ended (exit status 3)"
+        reconnecting_loss(&client).await,
+        LinkLoss::BridgeEnded {
+            code: Some(3),
+            why: "the bridge ended (exit status 3)".into()
+        }
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bridge_that_exits_0_after_its_hello_was_ended_by_the_apps_remote_side() {
+    let (client, remote, _opened) = connected().await;
+    remote.exit(Some(0));
+    let loss = reconnecting_loss(&client).await;
+    assert_eq!(loss, LinkLoss::RemoteSideClosed);
+    assert_eq!(
+        loss.to_string(),
+        "the app's remote side closed the connection"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_remote_printed_on_stderr_doesnt_hide_that_its_side_closed() {
+    let (client, mut remote, _opened) = connected().await;
+    remote.errors.write_all(b"welcome to S\n").await.unwrap();
+    remote.exit(Some(0));
+    assert_eq!(reconnecting_loss(&client).await, LinkLoss::RemoteSideClosed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bridge_that_exits_0_before_its_hello_only_ended() {
+    let (client, mut opened) = client();
+    opened.recv().await.unwrap().exit(Some(0));
+    assert!(matches!(
+        reconnecting_loss(&client).await,
+        LinkLoss::BridgeEnded { code: Some(0), .. }
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn output_that_isnt_frames_after_the_hello_is_the_bridge_misbehaving() {
+    let (client, mut remote, _opened) = connected().await;
+    // A frame's length over the 4 MiB limit.
+    remote.output.write_all(&[0xff; 16]).await.unwrap();
+    assert!(matches!(
+        reconnecting_loss(&client).await,
+        LinkLoss::BridgeMisbehaved(_)
+    ));
 }
 
 #[tokio::test(start_paused = true)]
@@ -979,6 +1028,7 @@ async fn reconnecting_gives_the_last_line_the_start_command_wrote_to_stderr() {
         .await
         .unwrap();
     remote.exit(Some(255));
+    // The fake transport isn't ssh, so it doesn't claim the 255: the words are what matters here.
     assert_eq!(
         reconnecting_why(&client).await,
         "ssh: connect to host studio port 22: Connection refused"

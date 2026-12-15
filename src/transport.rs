@@ -44,6 +44,13 @@ pub(crate) trait Transport: Send + Sync {
         std::future::ready(None)
     }
 
+    /// Whether a command that exited with `code`, `stderr` its last bytes, was ended by the transport itself, not by
+    /// the bridge: `ssh`'s own failure, which says what happened to the connection.
+    fn failed_itself(&self, code: Option<i32>, stderr: &[u8]) -> bool {
+        let _ = (code, stderr);
+        false
+    }
+
     /// Trusts the host key that [`Error::HostKeyUnknown`] gave with `fingerprint`, once the user confirmed it.
     fn trust(&self, fingerprint: &str) -> impl Future<Output = io::Result<()>> + Send {
         let _ = fingerprint;

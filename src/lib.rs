@@ -24,7 +24,7 @@ mod wire;
 #[cfg(feature = "direct-ssh")]
 pub use client::DirectTarget;
 pub use client::{
-    BuildSource, ByteStream, Client, Error, HostInfo, State, Subscription, Target, Update,
+    BuildSource, ByteStream, Client, Error, HostInfo, LinkLoss, State, Subscription, Target, Update,
 };
 pub use endpoint::Endpoint;
 pub use protocol::{Fix, Protocol, Versions};

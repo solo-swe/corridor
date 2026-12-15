@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use corridor::{Error, State};
+use corridor::{Error, LinkLoss, State};
 use tokio::time::Instant;
 
 use crate::fixture::{Fixture, Remote, Transport, wait_for};
@@ -28,13 +28,37 @@ pub async fn a_lost_link_reconnects_after_the_first_backoff(transport: Transport
         unreachable!()
     };
     assert_eq!(attempt, 1);
-    assert!(!why.is_empty(), "a reason to show");
+    assert!(
+        matches!(why, LinkLoss::BridgeEnded { .. }),
+        "a killed bridge ended: {why:?}"
+    );
+    assert!(!why.to_string().is_empty(), "a reason to show");
     let wait = at.duration_since(lost);
     assert!(
         wait >= Duration::from_millis(400) && wait <= Duration::from_millis(1100),
         "the first wait was {wait:?}"
     );
     wait_for(&client, |s| matches!(s, State::Connected(_))).await;
+}
+
+pub async fn the_remote_side_stopping_is_told_apart_from_the_bridge(transport: Transport) {
+    let fixture = Fixture::new(transport, Remote::Installed);
+    let client = fixture.client::<Notes>();
+    client.call(Call::Echo("hi".into())).await.unwrap();
+    fixture.stop_endpoints();
+    let State::Reconnecting { why, .. } =
+        wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(why, LinkLoss::RemoteSideClosed);
+    fixture.serve();
+    client.retry();
+    assert_eq!(
+        client.call(Call::Echo("back".into())).await,
+        Ok("back".into()),
+        "connected again once the remote side is back"
+    );
 }
 
 pub async fn offline_and_back(transport: Transport) {

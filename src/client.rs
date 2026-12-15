@@ -24,7 +24,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 pub(crate) use backoff::random;
 pub use error::Error;
-pub use state::{BuildSource, HostInfo, State};
+pub use state::{BuildSource, HostInfo, LinkLoss, State};
 #[cfg(feature = "direct-ssh")]
 pub use target::DirectTarget;
 pub use target::Target;

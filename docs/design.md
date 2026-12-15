@@ -925,7 +925,9 @@ sum check, not the transport, is what makes the file the release's.
 ### 6.4 Started, and stopped
 
 The bridge lives exactly as long as its channel: when the client's input or the endpoint's side ends, it exits. It
-opens no port, starts nothing that stays, and never asks for root. Exit codes: 0 when either side ends, 64 for bad
+opens no port, starts nothing that stays, and never asks for root. Exit codes: 0 when either side ends (after its
+HELLO it ends only when the endpoint has closed its side, or once the client's input has ended and the endpoint
+followed, so a 0 the client didn't ask for is the app's remote side closing: `LinkLoss::RemoteSideClosed`), 64 for bad
 usage, 65 when missing (the start command's own), 69 when the endpoint couldn't be used (after saying why in its
 HELLO), 70 for a protocol failure before any HELLO (the reason on stderr, which the client reports).
 
@@ -957,10 +959,20 @@ stateDiagram-v2
   long it holds the login, and the link's silence deadline doesn't run while it waits (§4.4).
 - `Connected` carries the bridge's HELLO (OS, CPU, user, host name, versions).
 - `Reconnecting` carries the attempt number, when the next one is, and why the link was lost or the last attempt
-  failed, in words to show (`why`): the transport's error ("the server didn't answer in time"), else the last line
-  the start command wrote to stderr (`ssh`'s reason), else what corridor found ("the bridge stopped answering", the
-  endpoint unavailable, how the bridge exited). Words, not an `Error`: these are network conditions the app shows
-  and corridor retries, not something it acts on. Backoff is 1 s, doubling to 60 s, with jitter:
+  failed (`why`), a `LinkLoss`: which side to look at, typed, so that an app tells the network, the bridge and its
+  own remote side apart without reading words; its `Display` is the words to show. It is not an `Error`: nothing is
+  for the user to fix, and corridor retries. Its kinds (`#[non_exhaustive]`):
+  - `Network(words)`: the transport's error ("the server didn't answer in time"), or `ssh`'s own failure (exit 255
+    with a line on stderr, its reason).
+  - `BridgeSilent`: nothing, not even an answer to a ping, within the keep-alive deadline (§7.2).
+  - `BridgeEnded { code, why }`: the bridge exited otherwise: killed (over `ssh`, a signal is 255 with nothing on
+    stderr), crashed, or ended before its HELLO; `why` is its last line on stderr, or how it exited.
+  - `BridgeMisbehaved(words)`: after its HELLO, a second HELLO, an OPEN, or output that isn't frames.
+  - `RemoteSideClosed`: after the HELLO, the bridge exited 0: the endpoint closed its side (§6.4); the app's server
+    stopped or restarted.
+  - `EndpointUnavailable(words)`: the bridge's `endpoint_unavailable` (§5).
+
+  Backoff is 1 s, doubling to 60 s, with jitter:
   each wait is a random point in the upper half of its step. The count starts over once a connection gets as far as
   the bridge's HELLO. A network change the OS reports retries at once, as the app's `retry()` does.
 - A bridge that ends before its HELLO is a network error, and is retried, unless its exit says otherwise (65,
@@ -1061,7 +1073,9 @@ and the `release` environment can hold it for the maintainer's approval.
 - **The remote side's listener:** a TCP listener on a loopback address served; one on any other address (`0.0.0.0`,
   `::`, a LAN address, a link-local one, an IPv4-mapped one) refused.
 - **Client, bridge and endpoint together** over the `Local` transport (no SSH), with a test protocol: calls,
-  subscriptions, bytes, a handler error, a bridge killed mid-stream (`LinkLost`, then `Resubscribed`), a version
+  subscriptions, bytes, a handler error, a bridge killed mid-stream (`LinkLost`, then `Resubscribed`; `Reconnecting`
+  with `LinkLoss::BridgeEnded`), the endpoint stopped on a live connection (`LinkLoss::RemoteSideClosed`, then
+  connected once it is back), a version
   mismatch, an endpoint not listening yet (`EndpointUnavailable`, then connected once it listens), and the same over a
   loopback TCP endpoint (a call, a subscription, a bytes stream, a port nobody listens on yet) and a command endpoint,
   a shell script (each stream kind, a bytes stream of several windows held back by flow control, a failing command,
@@ -1098,9 +1112,9 @@ and the `release` environment can hold it for the maintainer's approval.
   given and a key the server doesn't know (`AuthFailed`, naming the methods); a method the server doesn't offer never
   tried; an approval URL in the auth banner and one on stderr before the HELLO (`AwaitingApproval`, then connected
   once the stand-in lets the login go on), and one with another scheme, refused; the install's
-  commands on the same session; a server that stops answering (the keep-alives ending it, `Reconnecting` saying the
-  connection was lost, then a reconnect), and a bridge that dies on a live session (`Reconnecting` saying the bridge
-  ended); no pty,
+  commands on the same session; a server that stops answering (the keep-alives ending it, `Reconnecting` with
+  `LinkLoss::Network`, the connection lost, then a reconnect), and a bridge that dies on a live session
+  (`LinkLoss::BridgeEnded`); no pty,
   forwarding or agent asked for; a name's addresses raced (one that never answers costing 250 ms, a refusal moving on
   at once, the first to connect winning, the last failure given when none does). `SshKey`: a generated key read back, its `authorized_keys` line and command, ECDSA keys
   read, an encrypted key read with its passphrase and refused with a wrong one or none, an RSA or malformed key

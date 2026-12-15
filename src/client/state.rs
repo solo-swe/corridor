@@ -38,9 +38,9 @@ pub enum State {
         attempt: u32,
         /// When it starts.
         at: Instant,
-        /// Why the link was lost or the last attempt failed, in words to show: what the transport said ("the server
-        /// didn't answer in time", `ssh`'s last line), or what corridor found ("the bridge stopped answering").
-        why: String,
+        /// Why the link was lost or the last attempt failed: the network, the bridge or the app's remote side. Its
+        /// `Display` is the words to show.
+        why: LinkLoss,
     },
     /// Not connected, because the app said so; [`retry`](super::Client::retry) connects again.
     Offline,
@@ -52,6 +52,49 @@ pub enum State {
 impl State {
     /// How many times a download of the bridge is tried before its source gives way to the next.
     pub const INSTALL_ATTEMPTS: u32 = 3;
+}
+
+/// Why the link was lost, or an attempt failed, before corridor tries again (the design's §7.1): what an app tells
+/// apart to say which side to look at. `Display` gives the words to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LinkLoss {
+    /// The connection to the machine couldn't be made, or was lost: the transport's words ("the server didn't answer
+    /// in time"), or `ssh`'s last line.
+    Network(String),
+    /// The bridge sent nothing, not even an answer to a ping, within the keep-alive deadline: the network may be
+    /// gone without the transport noticing, or the bridge stuck.
+    BridgeSilent,
+    /// The bridge ended other than by its endpoint closing: crashed, killed, or exited before its HELLO. `code` is
+    /// its exit code (`None`: killed by a signal, or not known); `why` the words to show, its last line on standard
+    /// error when it wrote one.
+    BridgeEnded {
+        /// The bridge's exit code, when known and it wasn't killed by a signal.
+        code: Option<i32>,
+        /// What it or its start command said, or how it exited.
+        why: String,
+    },
+    /// The bridge broke the wire's rules after its HELLO: what it did.
+    BridgeMisbehaved(String),
+    /// The app's remote side closed the connection after the HELLO: its server stopped or restarted, and the bridge
+    /// ended with it.
+    RemoteSideClosed,
+    /// The bridge couldn't reach the app's remote side (`Error::EndpointUnavailable`): nothing answers at the
+    /// endpoint, or it closed before its HELLO. The words name the endpoint.
+    EndpointUnavailable(String),
+}
+
+impl std::fmt::Display for LinkLoss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Network(why)
+            | Self::BridgeEnded { why, .. }
+            | Self::BridgeMisbehaved(why)
+            | Self::EndpointUnavailable(why) => f.write_str(why),
+            Self::BridgeSilent => f.write_str("the bridge stopped answering"),
+            Self::RemoteSideClosed => f.write_str("the app's remote side closed the connection"),
+        }
+    }
 }
 
 /// Where the bridge being installed comes from (the design's §6.1), tried in this order.

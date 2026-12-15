@@ -108,6 +108,15 @@ impl<R: Route> Transport for SystemSsh<R> {
             .await
     }
 
+    /// `ssh` exits 255 for its own failures, saying why on stderr, and also, saying nothing, when the remote command
+    /// was killed by a signal: only the first is the connection's.
+    fn failed_itself(&self, code: Option<i32>, stderr: &[u8]) -> bool {
+        code == Some(SSH_FAILED)
+            && String::from_utf8_lossy(stderr)
+                .lines()
+                .any(|line| !line.trim().is_empty())
+    }
+
     fn trust(&self, fingerprint: &str) -> impl Future<Output = io::Result<()>> + Send {
         self.route.trust(fingerprint)
     }

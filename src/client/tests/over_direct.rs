@@ -464,7 +464,10 @@ async fn a_server_that_stops_answering_is_ended_by_the_keep_alives_and_reconnect
     else {
         unreachable!()
     };
-    assert_eq!(why, "the connection to 127.0.0.1 was lost");
+    assert_eq!(
+        why,
+        LinkLoss::Network("the connection to 127.0.0.1 was lost".into())
+    );
     connected(&client).await;
     assert_eq!(
         client.call(Call::Echo("back".into())).await,
@@ -485,7 +488,10 @@ async fn a_bridge_that_dies_on_a_live_session_ended_and_wasnt_lost() {
     else {
         unreachable!()
     };
-    assert!(why.starts_with("the bridge ended"), "{why}");
+    assert!(
+        matches!(&why, LinkLoss::BridgeEnded { why, .. } if why.starts_with("the bridge ended")),
+        "{why:?}"
+    );
     connected(&client).await;
     client.close().await;
 }
@@ -521,7 +527,10 @@ async fn a_host_that_isnt_there_is_retried() {
     else {
         unreachable!()
     };
-    assert!(why.to_lowercase().contains("refused"), "{why}");
+    assert!(
+        matches!(&why, LinkLoss::Network(why) if why.to_lowercase().contains("refused")),
+        "{why:?}"
+    );
 }
 
 #[tokio::test]

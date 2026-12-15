@@ -11,12 +11,12 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 
 use super::{Command, Error, Outcome, State, StreamEvent, Supervisor, Ticket};
-use crate::client::HostInfo;
+use crate::client::{HostInfo, LinkLoss};
 use crate::protocol::{Range, agree};
 use crate::transport::{Channel, Transport};
 use crate::wire::flow::RecvWindow;
 use crate::wire::frame::{Frame, Kind};
-use crate::wire::io::{FrameReader, FrameWriter, PreambleError};
+use crate::wire::io::{FrameReader, FrameWriter, PreambleError, ReadError};
 use crate::wire::messages::{
     ENDPOINT_UNAVAILABLE, End, EndError, Hello, NOT_CORRIDOR, OTHER_CORRIDOR, Open, StreamKind,
     WIRE_VERSION, from_payload, to_payload,
@@ -41,7 +41,10 @@ const LINE_MAX: usize = 4096;
 enum ReaderMessage {
     Frame(Frame),
     NoPreamble(PreambleError),
+    /// Reading failed, or the stream ended inside a frame.
     Broken(String),
+    /// What came isn't frames.
+    Garbled(String),
     Ended,
 }
 
@@ -53,10 +56,12 @@ enum StopReason {
     Failed(Error),
     /// The bridge couldn't reach the endpoint: its calls fail with this error, and the client tries again.
     Unavailable(Error),
-    Lost(String),
+    Lost(LinkLoss),
     /// Reading from or writing to the bridge failed. Before its HELLO, how the start command exited says why: a
     /// missing bridge's exit can come after the client's first write already failed.
     Broken(String),
+    /// The bridge's output isn't frames. Before its HELLO, as `Broken`.
+    Garbled(String),
     NoPreamble(PreambleError),
     Ended,
 }
@@ -153,7 +158,7 @@ impl Link {
 
     fn on_deadline(&mut self) -> Option<StopReason> {
         if self.ping.is_some() {
-            return Some(StopReason::Lost("the bridge stopped answering".into()));
+            return Some(StopReason::Lost(LinkLoss::BridgeSilent));
         }
         let payload = to_payload(&Open {
             kind: StreamKind::Ping,
@@ -177,7 +182,7 @@ impl<T: Transport> Supervisor<T> {
             Ok(channel) => channel,
             Err(error) => {
                 tracing::warn!(%error, "starting the bridge failed");
-                return (Outcome::Lost(error.to_string()), false);
+                return (Outcome::Lost(LinkLoss::Network(error.to_string())), false);
             }
         };
         let Channel {
@@ -222,6 +227,7 @@ impl<T: Transport> Supervisor<T> {
                     Some(ReaderMessage::Frame(frame)) => self.on_frame(&mut link, frame),
                     Some(ReaderMessage::NoPreamble(error)) => Some(StopReason::NoPreamble(error)),
                     Some(ReaderMessage::Broken(why)) => Some(StopReason::Broken(why)),
+                    Some(ReaderMessage::Garbled(why)) => Some(StopReason::Garbled(why)),
                     Some(ReaderMessage::Ended) | None => Some(StopReason::Ended),
                 },
                 () = tokio::time::sleep_until(deadline), if !link.held => link.on_deadline(),
@@ -271,22 +277,31 @@ impl<T: Transport> Supervisor<T> {
             StopReason::Unavailable(error) => {
                 tracing::warn!(%error, "the endpoint is unavailable");
                 self.lose(&mut link, &error);
-                return Outcome::Unavailable(error.to_string());
+                return Outcome::Lost(LinkLoss::EndpointUnavailable(error.to_string()));
             }
             StopReason::Lost(why) => {
-                tracing::warn!(why, "the link was lost");
+                tracing::warn!(%why, "the link was lost");
                 Outcome::Lost(why)
             }
             StopReason::Broken(why) if link.hello => {
                 tracing::warn!(why, "the link was lost");
-                Outcome::Lost(why)
+                Outcome::Lost(LinkLoss::Network(why))
+            }
+            StopReason::Garbled(why) if link.hello => {
+                tracing::warn!(why, "the link was lost");
+                Outcome::Lost(LinkLoss::BridgeMisbehaved(format!(
+                    "the bridge's output isn't corridor's wire: {why}"
+                )))
             }
             StopReason::NoPreamble(PreambleError::TooMuchNoise { .. }) => Outcome::Failed(
                 Error::violation("no preamble in the first 64 KiB of the remote's output"),
             ),
-            stop @ (StopReason::Broken(_) | StopReason::NoPreamble(_) | StopReason::Ended) => {
+            stop @ (StopReason::Broken(_)
+            | StopReason::Garbled(_)
+            | StopReason::NoPreamble(_)
+            | StopReason::Ended) => {
                 let ended = match stop {
-                    StopReason::Broken(why) => why,
+                    StopReason::Broken(why) | StopReason::Garbled(why) => why,
                     _ if link.hello => "the bridge ended".to_owned(),
                     _ => "the connection ended before the bridge answered".to_owned(),
                 };
@@ -306,7 +321,7 @@ impl<T: Transport> Supervisor<T> {
                     .unwrap_or_default();
                 tracing::debug!(?code, stderr = %tail.escape_ascii(), "the bridge ended");
                 if link.hello {
-                    Outcome::Lost(ended_why(exited.as_ref(), &tail, &ended))
+                    Outcome::Lost(self.ended(true, exited.as_ref(), &tail, &ended))
                 } else if code == Some(crate::client::start::MISSING) {
                     Outcome::Missing
                 } else if code == Some(PROTOCOL_EXIT) {
@@ -319,7 +334,7 @@ impl<T: Transport> Supervisor<T> {
                 } else if let Some(error) = self.transport.explain(code, &tail).await {
                     Outcome::Failed(error)
                 } else {
-                    Outcome::Lost(ended_why(exited.as_ref(), &tail, &ended))
+                    Outcome::Lost(self.ended(false, exited.as_ref(), &tail, &ended))
                 }
             }
         };
@@ -331,6 +346,31 @@ impl<T: Transport> Supervisor<T> {
         };
         self.lose(&mut link, &error);
         outcome
+    }
+
+    /// Which side ended a connection whose start command has exited (or not, in time), past its HELLO or not:
+    /// `ended` says what the client saw. The bridge exits 0 only once its endpoint has closed its side: past the HELLO,
+    /// the app's remote side closed the connection.
+    fn ended(
+        &self,
+        hello: bool,
+        exited: Option<&io::Result<Option<i32>>>,
+        stderr: &[u8],
+        ended: &str,
+    ) -> LinkLoss {
+        let why = ended_why(exited, stderr, ended);
+        let code = match exited {
+            Some(Err(_)) => return LinkLoss::Network(why),
+            Some(Ok(code)) => *code,
+            None => None,
+        };
+        if hello && code == Some(0) {
+            LinkLoss::RemoteSideClosed
+        } else if self.transport.failed_itself(code, stderr) {
+            LinkLoss::Network(why)
+        } else {
+            LinkLoss::BridgeEnded { code, why }
+        }
     }
 
     /// Opens the streams the app wants that aren't open yet, while slots are free.
@@ -427,8 +467,16 @@ impl<T: Transport> Supervisor<T> {
         }
         let id = frame.stream();
         match frame.kind() {
-            Kind::Hello => return Some(StopReason::Lost("the bridge sent a second HELLO".into())),
-            Kind::Open => return Some(StopReason::Lost("the bridge opened a stream".into())),
+            Kind::Hello => {
+                return Some(StopReason::Lost(LinkLoss::BridgeMisbehaved(
+                    "the bridge sent a second HELLO".into(),
+                )));
+            }
+            Kind::Open => {
+                return Some(StopReason::Lost(LinkLoss::BridgeMisbehaved(
+                    "the bridge opened a stream".into(),
+                )));
+            }
             Kind::Credit => {}
             Kind::Msg => self.on_msg(link, id, frame.into_payload()),
             Kind::Data => self.on_data(link, id, frame.into_payload()),
@@ -670,6 +718,7 @@ async fn read(output: Box<dyn AsyncRead + Send + Unpin>, inbound: mpsc::Sender<R
         let (next, last) = match reader.read().await {
             Ok(Some(frame)) => (ReaderMessage::Frame(frame), false),
             Ok(None) => (ReaderMessage::Ended, true),
+            Err(error @ ReadError::Frame(_)) => (ReaderMessage::Garbled(error.to_string()), true),
             Err(error) => (ReaderMessage::Broken(error.to_string()), true),
         };
         if inbound.send(next).await.is_err() || last {

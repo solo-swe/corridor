@@ -75,3 +75,14 @@ async fn only_ssh_failing_itself_is_explained_by_the_route() {
     );
     assert_eq!(ssh.route.0.into_inner(), 1);
 }
+
+#[test]
+fn ssh_failed_itself_only_when_it_exits_255_saying_why() {
+    let ssh = SystemSsh::new(ExplainOnlyRoute(0.into()));
+    assert!(ssh.failed_itself(Some(255), b"Connection to studio closed by remote host.\n"));
+    // A remote command killed by a signal: ssh exits 255 and says nothing.
+    assert!(!ssh.failed_itself(Some(255), b""));
+    assert!(!ssh.failed_itself(Some(255), b"\n  \n"));
+    assert!(!ssh.failed_itself(Some(1), b"corridor: something\n"));
+    assert!(!ssh.failed_itself(None, b"x\n"));
+}

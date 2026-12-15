@@ -124,6 +124,7 @@ fn scenarios() -> Vec<runner::Scenario> {
         limits::a_call_answered_while_a_download_runs,
         states::connecting_then_connected,
         states::a_lost_link_reconnects_after_the_first_backoff,
+        states::the_remote_side_stopping_is_told_apart_from_the_bridge,
         states::offline_and_back,
         states::failed_then_retried_once_the_user_acted,
         states::closed_is_offline_for_good,

@@ -713,6 +713,19 @@ impl Fixture {
             .collect()
     }
 
+    /// Stops the endpoints this fixture started, as the app's remote side stopping would, and removes the socket.
+    #[allow(
+        dead_code,
+        reason = "used by the scenarios, not the benchmarks, which share this fixture"
+    )]
+    pub fn stop_endpoints(&self) {
+        for mut child in self.endpoints.lock().unwrap().drain(..) {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = fs::remove_file(self.home.path().join("notes.sock"));
+    }
+
     /// The process ID of the bridge started last.
     pub fn bridge_pid(&self) -> String {
         fs::read_to_string(self.home.path().join("bridge.pid"))

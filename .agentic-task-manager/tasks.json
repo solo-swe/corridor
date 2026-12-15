@@ -4966,7 +4966,7 @@
       "description": "Found by the acceptance run's 2.7 (COR-64): with `echo \"welcome to S\"` at the top of the remote's `~/.bashrc`, the first install fails with `-- failed: no bridge for welcome to`.\n\nThe install reads the remote's platform from the first two words of everything `uname -sm` printed (`src/client/install.rs`, `try_install`), and a shell's rc file prints before the command does.\n\n- Read the platform from the last non-empty line `uname -sm` prints, so that rc-file output ahead of it is skipped.\n- A unit test with a fake transport whose `uname -sm` output has a greeting line before `Linux x86_64`.\n- `docs/design.md` (§6, where it finds the build for `uname -sm`) says so.\n- 2.7 passes in `cargo make acceptance`, for both noisy bash and fish.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/client/install.rs",
@@ -4974,7 +4974,7 @@
         "docs/design.md"
       ],
       "created_at": "2026-12-15T08:29:49Z",
-      "updated_at": "2026-12-15T16:28:57Z",
+      "updated_at": "2026-12-15T16:54:32Z",
       "created_by": "claude:5832c322",
       "updated_by": "claude:5832c322",
       "sprint_history": [
@@ -4993,6 +4993,47 @@
       "started_by_person": {
         "name": "Hakan Serce",
         "email": "hakanserce@gmail.com"
+      },
+      "commit": "df6ed19b8053706573fecf3724560d5fd23ceb60",
+      "code_reviews": [
+        {
+          "id": "01a27a9c-ae8f-73b7-9624-5201f25e1eb3",
+          "ref": "CR-21"
+        }
+      ],
+      "review_requested_at": "2026-12-15T16:50:18Z",
+      "notes": [
+        {
+          "at": "2026-12-15T16:50:18Z",
+          "kind": "review",
+          "text": "CR-21: The install reads the platform past a shell's rc-file output",
+          "by": "claude:5832c322"
+        },
+        {
+          "at": "2026-12-15T16:54:23Z",
+          "kind": "note",
+          "text": "Approved: in CR-21 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-15T16:54:32Z",
+          "kind": "outcome",
+          "text": "The install reads the platform from the last non-empty line of uname -sm. Acceptance 2.7 passes for noisy bash and fish",
+          "by": "claude:5832c322"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-15T16:50:18Z",
+          "to": "2026-12-15T16:54:23Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-15T16:54:32Z",
+      "completed_by": "claude:5832c322",
+      "completed_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
       }
     },
     {
@@ -5002,13 +5043,13 @@
       "description": "Found by the acceptance run's 6.2 (COR-64): when the app's remote side stops after the link is up (Ctrl-C on `chat serve`), the client shows `-- not connected (the bridge ended (exit status 0)); reconnecting`, the words a bridge that ended would give. 6.2's pass rule is that the reason tells the network, the bridge and the app's remote side apart.\n\nThe design (§7.1) names no reason for an endpoint that closes after the HELLO.\n\nTo decide with the maintainer: how the bridge tells the client (an exit code of its own, as 69 is before the HELLO, or a frame), and the words the client shows (for example \"the app's remote side closed\").\n\n- The bridge and the client tell it apart, with tests on both sides.\n- `docs/design.md` §5 and §7.1 say what happens.\n- 6.2 passes in `cargo make acceptance`.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [],
       "files": [
         "docs/design.md"
       ],
       "created_at": "2026-12-15T08:29:49Z",
-      "updated_at": "2026-12-15T08:29:49Z",
+      "updated_at": "2026-12-15T18:42:36Z",
       "created_by": "claude:5832c322",
       "updated_by": "claude:5832c322",
       "sprint_history": [
@@ -5021,7 +5062,13 @@
       "related": [
         "01a27865-4c9a-77f4-8173-00415dcecc6d"
       ],
-      "number": 67
+      "number": 67,
+      "started_at": "2026-12-15T18:42:36Z",
+      "started_by": "claude:5832c322",
+      "started_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
+      }
     },
     {
       "id": "01a278d2-7a3b-764b-ab14-7ed34865bbfa",

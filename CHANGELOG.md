@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **`State::Reconnecting`'s `why` is a `LinkLoss`** (breaking), no longer a `String`: which side to look at, typed.
+  `Network(words)`, `BridgeSilent`, `BridgeEnded { code, why }`, `BridgeMisbehaved(words)`, `RemoteSideClosed` and
+  `EndpointUnavailable(words)`; `#[non_exhaustive]`. Its `Display` gives the words as before, so `format!("{why}")`
+  keeps working.
+- **The app's remote side stopping is told apart:** a bridge that exits 0 after its HELLO (its endpoint closed its
+  side) is `LinkLoss::RemoteSideClosed`, "the app's remote side closed the connection", where it read "the bridge ended
+  (exit status 0)".
+- **Fixed:** a missing bridge whose start command closed its input before its exit came is still installed, no longer
+  retried as a lost link. A login shell whose rc files print no longer fails the first install with "no bridge for …":
+  the platform is the last line `uname -sm` prints.
+
 ## 0.4.0
 
 Versions as a range, and errors that say what is wrong with an endpoint and what to do about it. An app's client and
