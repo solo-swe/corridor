@@ -8,6 +8,10 @@ endpoint patterns, the install's failure cases and the library ABI's cases stay 
 **Status:** approved (COR-59). The test is COR-64, and each fix a run turns up becomes a task of its own.
 [§10](#10-what-the-examples-cant-show-yet) lists what the examples can't show yet.
 
+**In containers:** `cargo make acceptance` ([tests/compose](../tests/compose/README.md)) runs 2.1, 2.7, 2.8, 3.1,
+3.2, 6.1, 6.2, 7.1 to 7.3, 8.3, 8.4, 9.1, 9.3 and 9.4 against a Linux server in Docker, with its report in
+`target/acceptance/`. The rest need real devices and networks, and are run by hand.
+
 ## 1. How to read a scenario
 
 Each scenario gives its **devices**, its **setup**, numbered **steps** (what to do, then what to see after `→`), what
@@ -80,7 +84,7 @@ to S but **not started**.
    `-- not connected (the app's remote side isn't available: …); reconnecting (attempt 1)`, the attempts going on.
 2. Type `hello` → `✗ the app's remote side isn't available: …`.
 3. On S, in a terminal of its own: `chat serve` → within the next attempt (a minute at most; `/retry` on L makes it
-   at once), L shows `-- connected to you@<S's host name> (Linux x86_64, bridge <version>)`.
+   at once), L shows `-- connected to you@<S's host name> (linux x86_64, bridge <version>)`.
 4. Type `hello` on L → `✓ (… ms)` on L, the message in `chat serve`'s terminal.
 5. Type `hi back` in `chat serve` → `them: hi back` on L.
 6. On S: `ls -la ~/.local/share/corridor` → the folder is mode 0700 and holds one file, `bridge-<version>`, mode
@@ -100,7 +104,7 @@ Mac fetches its own from corridor's release.
 **Setup:** M is fresh, with Remote Login on and in L's `known_hosts`; `chat serve` runs on M (built there).
 
 1. On L: `cargo run --example chat -- you@M` → `-- connecting`,
-   `-- the remote is downloading the bridge (attempt 1 of 3)`, then `-- connected to you@… (Darwin arm64, bridge
+   `-- the remote is downloading the bridge (attempt 1 of 3)`, then `-- connected to you@… (macos aarch64, bridge
    <version>)`.
 2. Chat both ways, as 2.1's steps 4 and 5.
 3. On M: `ls -la ~/.local/share/corridor` → `bridge-<version>`, mode 0700; `codesign -dv` on it → signed.
@@ -133,7 +137,7 @@ fails (`-- failed: …`, naming the platform or the install), which is right.
 key in its agent (the Keychain's, if that is how M is set up).
 
 1. On M: `cargo run --example chat -- you@S` → `-- the remote is downloading the bridge (attempt 1 of 3)`, then
-   `-- connected to you@… (Linux x86_64, bridge <version>)`.
+   `-- connected to you@… (linux x86_64, bridge <version>)`.
 2. Chat both ways.
 
 **Pass:** as 2.1, from macOS's `ssh`, with no password or passphrase asked in the terminal.
@@ -146,9 +150,9 @@ What a user of corridor gets: the crate from crates.io, with the release's Linux
 **Setup:** outside this repository, a new Cargo project that depends on `corridor = "<version>"` from crates.io and
 whose `src/` is a copy of `examples/chat/`'s files (with `clap`, `tokio` and `serde` as its `Cargo.toml` needs).
 
-1. `cargo run -- you@S` → `-- installing the bridge: 0%` to `100%`, then `-- connected … (Linux x86_64, bridge
+1. `cargo run -- you@S` → `-- installing the bridge: 0%` to `100%`, then `-- connected … (linux x86_64, bridge
    <version>)`, with no download line: the build was inside the client.
-2. `cargo run -- you@A` → the same, with `(Linux aarch64, …)`.
+2. `cargo run -- you@A` → the same, with `(linux aarch64, …)`.
 3. Chat both ways on each.
 
 **Pass:** both installs come from the embedded builds, and both bridges run (a static build on whatever libc the
@@ -189,8 +193,9 @@ its `config.fish`.
    retry by itself. On S, `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` → the same fingerprint. `ls
    ~/.local/share/corridor` on a fresh S → nothing: nothing ran there.
 2. **Known again.** `ssh you@S true`, accepting the key, then `/retry` in the client → `-- connected …`.
-3. **A changed key.** On S, as root: `rm /etc/ssh/ssh_host_*`, `ssh-keygen -A`, restart `sshd`. `/retry` →
-   `-- failed: the remote's host key changed; /retry once it is fixed`; `/retry` again → the same. `~/.ssh/known_hosts`
+3. **A changed key.** On S, as root: `rm /etc/ssh/ssh_host_*`, `ssh-keygen -A`, restart `sshd`; then
+   `pkill -f 'corridor/bridge-'`, since a restarted `sshd` keeps the sessions it has → the client connects again, and
+   `-- failed: the remote's host key changed; /retry once it is fixed`; `/retry` → the same. `~/.ssh/known_hosts`
    on L is unchanged.
 4. **A password-only account.** An account on S with a password and no authorized key:
    `cargo run --example chat -- other@S` → `-- failed: the login was refused: …`, with no password prompt.

@@ -1,0 +1,14 @@
+# cargo-make tasks (`cargo make <task>`). The checks themselves are plain cargo commands (AGENTS.md); these are the
+# runs that need more around them.
+
+[config]
+skip_core_tasks = true
+default_to_workspace = false
+
+# The acceptance run (tests/compose/README.md): corridor's real-SSH tests and the acceptance scenarios that run in
+# containers, in Docker Compose, with a Markdown report in target/acceptance/. CORRIDOR_ACCEPTANCE_ROUNDS,
+# CORRIDOR_ACCEPTANCE_STRESS and CORRIDOR_ACCEPTANCE_PARTS change what it runs.
+[tasks.acceptance]
+description = "Runs the real-SSH tests and the acceptance scenarios in Docker Compose, and writes a report"
+command = "sh"
+args = ["tests/compose/run.sh"]

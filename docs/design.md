@@ -1120,6 +1120,12 @@ and the `release` environment can hold it for the maintainer's approval.
   `CORRIDOR_TEST_SSH` names that folder. The same over `DirectSsh`, against OpenSSH's `sshd` (the cases in
   `tests/ssh.rs`, and the scenarios as a transport of their own), so the two SSH implementations are checked against
   each other. macOS and Windows CI run everything but this, with and without `direct-ssh`.
+- **The acceptance run:** `cargo make acceptance` runs, in Docker Compose (`tests/compose/`), the real-SSH suites
+  above, each test on its own over several rounds, and the acceptance scenarios that run in containers
+  (`tests/acceptance.rs`, [acceptance.md](acceptance.md)). The scenarios drive the example apps against a Linux server
+  on a network of its own, whose link is cut with `iptables` and slowed with `tc`. It writes a Markdown report. It
+  runs by hand, after large changes and before a release, and nothing in it is tied to one machine, so CI could run
+  it later. There, the test sshd stops when a file appears (`CORRIDOR_TEST_SSHD_STOP`) rather than through `docker`.
 - **A held login:** over a test transport and over `DirectSsh`'s test server, a login held for approval longer than
   the silence deadline (the test's short timing) stays `AwaitingApproval` and connects once let go, rather than being
   given up; and a link silent before its HELLO without an approval is still given up.

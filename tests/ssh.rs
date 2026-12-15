@@ -113,13 +113,36 @@ async fn wait_for<P: Protocol>(client: &Client<P>, wanted: impl Fn(&State) -> bo
         })
 }
 
-/// Runs `docker <args>`, which must succeed.
-fn docker(args: &[&str]) {
-    let status = std::process::Command::new("docker")
-        .args(args)
-        .status()
-        .unwrap();
-    assert!(status.success(), "docker {args:?}: {status}");
+/// Stops the test sshd, ending its sessions, or starts it again. CI's job does it with `docker`. Where
+/// `CORRIDOR_TEST_SSHD_STOP` names a file, the test makes that file to stop the sshd, and removes it to start the
+/// sshd again: the sshd's container watches the file (`tests/compose/`, whose client has no `docker`).
+async fn sshd_running(running: bool) {
+    let Some(flag) = std::env::var_os("CORRIDOR_TEST_SSHD_STOP") else {
+        let args: &[&str] = if running {
+            &["start", "corridor-sshd"]
+        } else {
+            &["stop", "--time", "1", "corridor-sshd"]
+        };
+        let status = std::process::Command::new("docker")
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "docker {args:?}: {status}");
+        return;
+    };
+    if running {
+        std::fs::remove_file(&flag).unwrap();
+    } else {
+        std::fs::write(&flag, b"").unwrap();
+    }
+    let answers = || std::net::TcpStream::connect(("127.0.0.1", 2222)).is_ok();
+    let changed = tokio::time::timeout(LIMIT, async {
+        while answers() != running {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    assert!(changed.is_ok(), "the sshd never became running: {running}");
 }
 
 #[tokio::test]
@@ -210,9 +233,9 @@ async fn a_stopped_server_reconnects_once_it_is_back() {
 
     let client = Client::<Stopped>::connect(Target::ssh("corridor-test")).unwrap();
     assert_eq!(client.call("hi".into()).await, Ok("hi".into()));
-    docker(&["stop", "--time", "1", "corridor-sshd"]);
+    sshd_running(false).await;
     wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await;
-    docker(&["start", "corridor-sshd"]);
+    sshd_running(true).await;
     wait_for(&client, |s| matches!(s, State::Connected(_))).await;
     assert_eq!(client.call("back".into()).await, Ok("back".into()));
 }
@@ -248,7 +271,7 @@ mod direct {
     use corridor::{Client, DirectTarget, Endpoint, Error, Protocol, SshKey, State, Target};
 
     use super::{
-        APPROVAL_URL, SSHD, docker, fingerprint, fresh_home, host_fingerprint, sshd, wait_for,
+        APPROVAL_URL, SSHD, fingerprint, fresh_home, host_fingerprint, sshd, sshd_running, wait_for,
     };
 
     /// The test sshd as `user`, with the app `app`'s folder emptied.
@@ -383,9 +406,9 @@ mod direct {
             .host_key(host_fingerprint(&folder));
         let client = Client::<Stopped>::connect(target).unwrap();
         assert_eq!(client.call("hi".into()).await, Ok("hi".into()));
-        docker(&["stop", "--time", "1", "corridor-sshd"]);
+        sshd_running(false).await;
         wait_for(&client, |s| matches!(s, State::Reconnecting { .. })).await;
-        docker(&["start", "corridor-sshd"]);
+        sshd_running(true).await;
         wait_for(&client, |s| matches!(s, State::Connected(_))).await;
         assert_eq!(client.call("back".into()).await, Ok("back".into()));
     }

@@ -31,6 +31,9 @@ From the repository root:
 - `cargo fmt --all` (and `--check` in CI)
 - `cargo deny check`
 - `cargo doc --no-deps` (the public API's docs; warnings are errors, from `.cargo/config.toml`, as in CI)
+- `cargo make acceptance`: the real-SSH tests and the acceptance scenarios that run in containers, in Docker Compose,
+  with a Markdown report in `target/acceptance/` ([tests/compose](tests/compose/README.md)); after large changes and
+  before a release, not in CI
 
 ## Rules
 

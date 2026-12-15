@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 66,
+    "next_number": 69,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -4630,13 +4630,13 @@
       "description": "Write the acceptance test scenarios: what we try by hand on real computers and phones, beyond what `cargo test` and CI's container cover. Reviewed with Hakan; the tests themselves, and any fixes they turn up, become tasks of their own once the scenarios are approved.\n\n## For each scenario\n- the devices and networks (a laptop, a phone on cellular and Wi-Fi, a Linux server, a Mac; a tailnet or plain SSH);\n- the steps, with which example app (`examples/`), and what the user should see at each step;\n- what counts as passing, and what to note when it doesn't (logs, states, timings).\n\n## Candidates to consider\n- First connection: the bridge installed on a fresh remote, its host key confirmed.\n- Tailscale SSH with an approval in the browser, and without.\n- A phone that sleeps, changes networks or loses signal mid-stream: reconnecting, resubscribing.\n- Each endpoint kind (Unix socket, TCP, command, library) on a real remote.\n- The wrong-endpoint cases on a real setup: an old remote side, another app, not corridor.\n- A large download and many calls at once on a slow link.\n\n## Output\n`docs/acceptance.md` (or a section of the design, if that fits better), listing the scenarios in a form someone can follow at the devices.",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [],
       "files": [],
       "created_at": "2026-12-06T23:10:56Z",
-      "updated_at": "2026-12-15T06:25:28Z",
+      "updated_at": "2026-12-15T06:40:46Z",
       "created_by": "claude:3d78b292",
-      "updated_by": "Hakan Serce",
+      "updated_by": "claude:5832c322",
       "sprint_history": [
         {
           "sprint": "Acceptance Testing",
@@ -4648,7 +4648,7 @@
       "number": 59,
       "started_at": "2026-12-09T21:36:47Z",
       "started_by": "claude:80c36918",
-      "commit": "787b792994a33cb7e250753ba608ab90f453ec8c",
+      "commit": "4db0a8113346bb9708e7aadc3892c4121c8f2049",
       "code_reviews": [
         {
           "id": "01a25cc1-1ac9-759b-b3d1-e06078f6373b",
@@ -4656,7 +4656,6 @@
         }
       ],
       "review_requested_at": "2026-12-09T21:41:28Z",
-      "review_state": "approved",
       "notes": [
         {
           "at": "2026-12-09T21:41:28Z",
@@ -4669,9 +4668,27 @@
           "kind": "note",
           "text": "Approved: in CR-17 (round 1)",
           "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-15T06:40:46Z",
+          "kind": "outcome",
+          "text": "Approved in CR-17. The status line now says approved, and the test is COR-64.",
+          "by": "claude:5832c322"
         }
       ],
-      "reviewed_at": "2026-12-15T06:25:28Z"
+      "reviews": [
+        {
+          "from": "2026-12-09T21:41:28Z",
+          "to": "2026-12-15T06:25:28Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-15T06:40:46Z",
+      "completed_by": "claude:5832c322",
+      "completed_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
+      }
     },
     {
       "id": "01a25177-2e46-73e2-929f-b151413c9eed",
@@ -4900,6 +4917,93 @@
         "name": "Hakan Serce",
         "email": "hakanserce@gmail.com"
       }
+    },
+    {
+      "id": "01a278d2-79ac-7482-ae44-ab228abae546",
+      "name": "The install reads the platform past a shell's rc-file output",
+      "type": "bugfix",
+      "description": "Found by the acceptance run's 2.7 (COR-64): with `echo \"welcome to S\"` at the top of the remote's `~/.bashrc`, the first install fails with `-- failed: no bridge for welcome to`.\n\nThe install reads the remote's platform from the first two words of everything `uname -sm` printed (`src/client/install.rs`, `try_install`), and a shell's rc file prints before the command does.\n\n- Read the platform from the last non-empty line `uname -sm` prints, so that rc-file output ahead of it is skipped.\n- A unit test with a fake transport whose `uname -sm` output has a greeting line before `Linux x86_64`.\n- `docs/design.md` (§6, where it finds the build for `uname -sm`) says so.\n- 2.7 passes in `cargo make acceptance`, for both noisy bash and fish.\n",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "src/client/install.rs",
+        "src/client/install/tests.rs",
+        "docs/design.md"
+      ],
+      "created_at": "2026-12-15T08:29:49Z",
+      "updated_at": "2026-12-15T08:29:49Z",
+      "created_by": "claude:5832c322",
+      "updated_by": "claude:5832c322",
+      "sprint_history": [
+        {
+          "sprint": "Acceptance Testing",
+          "from": "2026-12-15T08:29:49Z"
+        }
+      ],
+      "sprint": "Acceptance Testing",
+      "related": [
+        "01a27865-4c9a-77f4-8173-00415dcecc6d"
+      ],
+      "number": 66
+    },
+    {
+      "id": "01a278d2-79f8-725b-8439-1e278edc6397",
+      "name": "An endpoint that closes after the HELLO is named as the remote side, not the bridge",
+      "type": "bugfix",
+      "description": "Found by the acceptance run's 6.2 (COR-64): when the app's remote side stops after the link is up (Ctrl-C on `chat serve`), the client shows `-- not connected (the bridge ended (exit status 0)); reconnecting`, the words a bridge that ended would give. 6.2's pass rule is that the reason tells the network, the bridge and the app's remote side apart.\n\nThe design (§7.1) names no reason for an endpoint that closes after the HELLO.\n\nTo decide with the maintainer: how the bridge tells the client (an exit code of its own, as 69 is before the HELLO, or a frame), and the words the client shows (for example \"the app's remote side closed\").\n\n- The bridge and the client tell it apart, with tests on both sides.\n- `docs/design.md` §5 and §7.1 say what happens.\n- 6.2 passes in `cargo make acceptance`.\n",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "docs/design.md"
+      ],
+      "created_at": "2026-12-15T08:29:49Z",
+      "updated_at": "2026-12-15T08:29:49Z",
+      "created_by": "claude:5832c322",
+      "updated_by": "claude:5832c322",
+      "sprint_history": [
+        {
+          "sprint": "Acceptance Testing",
+          "from": "2026-12-15T08:29:49Z"
+        }
+      ],
+      "sprint": "Acceptance Testing",
+      "related": [
+        "01a27865-4c9a-77f4-8173-00415dcecc6d"
+      ],
+      "number": 67
+    },
+    {
+      "id": "01a278d2-7a3b-764b-ab14-7ed34865bbfa",
+      "name": "The bridge gives up on an endpoint that never sends its HELLO",
+      "type": "bugfix",
+      "description": "Found by the acceptance run's 8.4 (COR-64): a TCP endpoint that reads and never answers (`python3 -m http.server`, which waits for an HTTP request's line end) leaves the bridge waiting for the endpoint's HELLO forever. The client says `-- not connected (the bridge stopped answering); reconnecting` after its keep-alive deadline (60 s) and keeps reconnecting, where 8.4 expects `-- failed: the loopback TCP port … doesn't speak corridor`, final until the user acts.\n\nThe suite's `wrong_endpoint::a_tcp_server_that_waits_for_the_client` passes only because its fake server answers after reading a few bytes (`HTTP/1.1 400`).\n\nTo decide with the maintainer: a deadline on the endpoint's HELLO in the bridge (how long, and whether a silent endpoint is `not_corridor` or `endpoint_unavailable`).\n\n- The bridge gives up on a silent endpoint after the deadline, with a test (on a paused clock).\n- A scenario whose server never answers, beside the waiting one.\n- `docs/design.md` (the endpoint's errors table, §5) says what happens.\n- 8.4 passes in `cargo make acceptance`.\n",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "docs/design.md",
+        "tests/scenarios/wrong_endpoint.rs"
+      ],
+      "created_at": "2026-12-15T08:29:49Z",
+      "updated_at": "2026-12-15T08:29:49Z",
+      "created_by": "claude:5832c322",
+      "updated_by": "claude:5832c322",
+      "sprint_history": [
+        {
+          "sprint": "Acceptance Testing",
+          "from": "2026-12-15T08:29:49Z"
+        }
+      ],
+      "sprint": "Acceptance Testing",
+      "related": [
+        "01a27865-4c9a-77f4-8173-00415dcecc6d"
+      ],
+      "number": 68
     }
   ]
 }

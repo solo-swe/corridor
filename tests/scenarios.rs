@@ -192,6 +192,7 @@ mod runner {
             for &transport in &transports {
                 let label = format!("{} [{}]", scenario.name, transport.name());
                 let run = scenario.run;
+                let began = Instant::now();
                 let outcome = std::thread::spawn(move || {
                     tokio::runtime::Builder::new_current_thread()
                         .enable_all()
@@ -200,14 +201,15 @@ mod runner {
                         .block_on(async { tokio::time::timeout(LIMIT, run(transport)).await })
                 })
                 .join();
+                let took = began.elapsed().as_secs_f64();
                 match outcome {
-                    Ok(Ok(())) => println!("scenario {label} ... ok"),
+                    Ok(Ok(())) => println!("scenario {label} ... ok ({took:.2}s)"),
                     Ok(Err(_)) => {
-                        println!("scenario {label} ... FAILED (over {LIMIT:?})");
+                        println!("scenario {label} ... FAILED over {LIMIT:?} ({took:.2}s)");
                         failed.push(label);
                     }
                     Err(_) => {
-                        println!("scenario {label} ... FAILED");
+                        println!("scenario {label} ... FAILED ({took:.2}s)");
                         failed.push(label);
                     }
                 }

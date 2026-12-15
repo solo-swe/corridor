@@ -1,0 +1,95 @@
+# The acceptance run (README.md here): corridor's tests against real SSH servers, in containers only, so the
+# machine's own ~/.ssh is never read or written. run.sh brings it up, runs inside.sh in `client`, and takes it down.
+name: corridor-acceptance
+
+services:
+  # Makes the shared folder afresh (keys.sh), then exits; the servers wait for it.
+  keys:
+    image: corridor-acceptance-client
+    build:
+      context: .
+      dockerfile: client.Dockerfile
+      args:
+        USER_ID: ${CORRIDOR_USER_ID:?run through run.sh}
+        RUST_TOOLCHAIN: ${CORRIDOR_RUST_TOOLCHAIN:?run through run.sh}
+    user: root
+    command: ["sh", "/compose/keys.sh"]
+    volumes:
+      - shared:/corridor-sshd
+      - .:/compose:ro
+
+  # Builds corridor and runs every test; cuts its own link to `remote` with iptables.
+  client:
+    image: corridor-acceptance-client
+    depends_on:
+      keys:
+        condition: service_completed_successfully
+    command: ["sleep", "infinity"]
+    cap_add: [NET_ADMIN]
+    environment:
+      CARGO_TARGET_DIR: /corridor-target
+      CARGO_TERM_COLOR: never
+      CORRIDOR_TEST_SSH: /corridor-sshd
+      CORRIDOR_TEST_SSHD_STOP: /corridor-sshd/sshd.stop
+      # Which `docker compose exec` doesn't set, and the tests read.
+      USER: tester
+      LOGNAME: tester
+    volumes:
+      - shared:/corridor-sshd
+      - target:/corridor-target
+      - registry:/home/tester/.cargo/registry
+      - ${CORRIDOR_REPOSITORY:?run through run.sh}:/work:ro
+      - ${CORRIDOR_REPORT:?run through run.sh}:/report
+      - .:/compose:ro
+    networks: [acceptance]
+
+  # The test sshd of tests/ssh.rs and the scenarios (tests/sshd), as CI runs it: on the client's 127.0.0.1:2222,
+  # sharing its process IDs, its user's home in the shared folder.
+  sshd:
+    build:
+      context: ../sshd
+      args:
+        USER_NAME: tester
+        USER_ID: ${CORRIDOR_USER_ID}
+        FOLDER: /corridor-sshd
+    depends_on:
+      keys:
+        condition: service_completed_successfully
+      client:
+        condition: service_started
+    network_mode: service:client
+    pid: service:client
+    command: ["sh", "/compose/sshd.sh"]
+    environment:
+      FOLDER: /corridor-sshd
+    volumes:
+      - shared:/corridor-sshd
+      - target:/corridor-target:ro
+      - .:/compose:ro
+
+  # The acceptance scenarios' Linux server, a machine of its own on the network.
+  remote:
+    build:
+      context: .
+      dockerfile: remote.Dockerfile
+      args:
+        USER_ID: ${CORRIDOR_USER_ID}
+    depends_on:
+      keys:
+        condition: service_completed_successfully
+    hostname: remote
+    cap_add: [NET_ADMIN]
+    volumes:
+      - shared:/corridor-sshd:ro
+      - target:/corridor-target:ro
+    networks: [acceptance]
+
+volumes:
+  # Made afresh on each run by `keys`.
+  shared:
+  # Kept between runs, so a run builds only what changed.
+  target:
+  registry:
+
+networks:
+  acceptance:
