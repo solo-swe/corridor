@@ -5,9 +5,8 @@ tailnet, with the example apps in [`examples/`](../examples/). It adds to what `
 `sshd` already check (the design's [§10](design.md#10-tests)), and repeats none of it: the wire, the limits, the
 endpoint patterns, the install's failure cases and the library ABI's cases stay there.
 
-**Status:** a draft for review (COR-59). Each scenario that is approved becomes a task of its own, and so does each
-fix a run turns up. [§10](#10-what-the-examples-cant-show-yet) lists what the examples can't show yet, to decide in
-the same review.
+**Status:** approved (COR-59). The test is COR-64, and each fix a run turns up becomes a task of its own.
+[§10](#10-what-the-examples-cant-show-yet) lists what the examples can't show yet.
 
 ## 1. How to read a scenario
 

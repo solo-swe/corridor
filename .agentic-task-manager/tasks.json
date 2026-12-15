@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 64,
+    "next_number": 66,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -194,6 +194,14 @@
         "id": "0.4.0",
         "state": "released",
         "released_at": "2026-12-07T00:00:00Z"
+      }
+    ],
+    "deleted": [
+      {
+        "id": "01a2786e-22e7-772b-9a92-b466c321bbb2",
+        "key": "COR-65",
+        "at": "2026-12-15T06:40:39Z",
+        "by": "claude:5832c322"
       }
     ]
   },
@@ -4626,9 +4634,9 @@
       "dependencies": [],
       "files": [],
       "created_at": "2026-12-06T23:10:56Z",
-      "updated_at": "2026-12-09T21:41:28Z",
+      "updated_at": "2026-12-15T06:25:28Z",
       "created_by": "claude:3d78b292",
-      "updated_by": "claude:80c36918",
+      "updated_by": "Hakan Serce",
       "sprint_history": [
         {
           "sprint": "Acceptance Testing",
@@ -4648,15 +4656,22 @@
         }
       ],
       "review_requested_at": "2026-12-09T21:41:28Z",
-      "review_state": "waiting",
+      "review_state": "approved",
       "notes": [
         {
           "at": "2026-12-09T21:41:28Z",
           "kind": "review",
           "text": "CR-17: Acceptance test scenarios: the draft of docs/acceptance.md",
           "by": "claude:80c36918"
+        },
+        {
+          "at": "2026-12-15T06:25:28Z",
+          "kind": "note",
+          "text": "Approved: in CR-17 (round 1)",
+          "by": "Hakan Serce"
         }
-      ]
+      ],
+      "reviewed_at": "2026-12-15T06:25:28Z"
     },
     {
       "id": "01a25177-2e46-73e2-929f-b151413c9eed",
@@ -4708,7 +4723,7 @@
       "description": "Target::ssh has no port parameter, by design: the destination goes to the system's ssh as a user would type it, so a port is given as an ssh:// URI (ssh://me@build-box:2222, OpenSSH 7.7+) or a Port in an ~/.ssh/config alias. Neither was written down or tested.\n\n- Target::ssh's doc comment: name the ssh://user@host:port form.\n- open_ssh tests: ssh://me@build-box:2222 and ssh://[::1]:2222 are accepted destinations.\n- docs/design.md §4: say how the system ssh route takes a port, and why it has no port parameter (-p would override the user's config).\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_review",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/client/target.rs",
@@ -4716,9 +4731,9 @@
         "docs/design.md"
       ],
       "created_at": "2026-12-14T09:22:47Z",
-      "updated_at": "2026-12-14T09:23:55Z",
+      "updated_at": "2026-12-15T06:38:58Z",
       "created_by": "claude:ef69beb6",
-      "updated_by": "claude:ef69beb6",
+      "updated_by": "claude:5832c322",
       "sprint_history": [
         {
           "sprint": "Acceptance Testing",
@@ -4741,15 +4756,39 @@
         }
       ],
       "review_requested_at": "2026-12-14T09:23:55Z",
-      "review_state": "waiting",
       "notes": [
         {
           "at": "2026-12-14T09:23:55Z",
           "kind": "review",
           "text": "CR-18: A port on the system ssh route: the ssh:// destination, documented and tested",
           "by": "claude:ef69beb6"
+        },
+        {
+          "at": "2026-12-15T06:24:54Z",
+          "kind": "note",
+          "text": "Approved: in CR-18 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-15T06:38:58Z",
+          "kind": "outcome",
+          "text": "Approved in CR-18. Nothing left: the doc comment, the tests and the design are in 858f220.",
+          "by": "claude:5832c322"
         }
-      ]
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-14T09:23:55Z",
+          "to": "2026-12-15T06:24:54Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-15T06:38:58Z",
+      "completed_by": "claude:5832c322",
+      "completed_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
+      }
     },
     {
       "id": "01a27857-f210-72e9-b584-f70974f4ca1f",
@@ -4758,14 +4797,14 @@
       "description": "An app using corridor reported a flaky failure: with no bridge installed, the start command exits 65 (`MISSING`), but the connection sometimes failed as lost instead of as not installed.\n\n**Cause.** When the client writes its preamble/HELLO to the start command after the command has already exited, the write fails (broken pipe). The link becomes `StopReason::Lost`, and `wrap_up` returns `Outcome::Lost` without asking the bridge's exit code. Only the output-closed path (`Ended`, `NoPreamble`) waits for the exit code and turns 65 into `Outcome::Missing`. Which of the two paths runs depends on timing.\n\n**Fix.** Any loss before the bridge's HELLO, whether a write failure or a read error, waits for the exit code just as the output-closed path does. So 65 still means missing, the protocol exit is still a refusal, the transport's explanation still applies, and otherwise the connection is lost.\n\n**Tests.** A test that forces this order: the write fails before the output closes, the exit code is 65, and the outcome is not installed. Another forces a read error before the HELLO. Then stress the missing-bridge tests a reasonable number of times, locally and in CI. Neither the tests nor the call get a retry.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "src/client/supervisor/link.rs",
         "src/client/tests.rs"
       ],
       "created_at": "2026-12-15T06:15:59Z",
-      "updated_at": "2026-12-15T06:16:03Z",
+      "updated_at": "2026-12-15T06:26:03Z",
       "created_by": "claude:5832c322",
       "updated_by": "claude:5832c322",
       "sprint_history": [
@@ -4777,6 +4816,85 @@
       "sprint": "Acceptance Testing",
       "number": 63,
       "started_at": "2026-12-15T06:16:03Z",
+      "started_by": "claude:5832c322",
+      "started_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
+      },
+      "commit": "5b79480b1f329c4fd02c98cea4d950b0487419df",
+      "code_reviews": [
+        {
+          "id": "01a2785e-0710-70ab-b931-cc19c938c2a4",
+          "ref": "CR-19"
+        }
+      ],
+      "review_requested_at": "2026-12-15T06:22:37Z",
+      "notes": [
+        {
+          "at": "2026-12-15T06:22:37Z",
+          "kind": "review",
+          "text": "CR-19: A missing bridge is still missing when a write or read fails before the HELLO",
+          "by": "claude:5832c322"
+        },
+        {
+          "at": "2026-12-15T06:24:44Z",
+          "kind": "note",
+          "text": "Approved: in CR-19 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-15T06:26:03Z",
+          "kind": "outcome",
+          "text": "Approved in CR-19. The tests were stressed locally (200 runs). No CI stress run, as decided with the user.",
+          "by": "claude:5832c322"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-15T06:22:37Z",
+          "to": "2026-12-15T06:24:44Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-15T06:26:03Z",
+      "completed_by": "claude:5832c322",
+      "completed_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
+      }
+    },
+    {
+      "id": "01a27865-4c9a-77f4-8173-00415dcecc6d",
+      "name": "Real-SSH tests in Docker Compose with a Markdown report (cargo make)",
+      "type": "test",
+      "description": "A test that runs corridor against real SSH in Docker Compose and writes a Markdown report. It is run by hand after major changes (`cargo make acceptance`), and may later run in CI.\n\n**Compose (`tests/compose/`)**\n- `client`: Ubuntu 24.04 by digest, the repository's toolchain, `ssh` and `iptables` (`NET_ADMIN`, to cut its own link). Everything runs inside, so the host's `~/.ssh` is never touched.\n- `sshd`: the `tests/sshd` image, sharing the client's network and process IDs, as `tests/ssh.rs` and the scenarios expect.\n- `remote`: a second `sshd` on a compose network of its own, running the example apps' remote sides. Its test user has `sudo` there, to regenerate host keys and restart `sshd`.\n\n**Part 1: the real-SSH suites.** `tests/ssh.rs` and the scenarios over `SystemSsh` and `DirectSsh`, each test run alone (its own time), 3 rounds. The missing-bridge tests get 20 rounds.\n\n**Part 2: the acceptance scenarios (`tests/acceptance.rs`).** It runs only when the runner sets it up, and drives the example binaries through stdin and stdout as `tests/examples.rs` does. Covered: 2.1, 2.7, 2.8, 3.1, 3.2, 6.1, 6.2, 7.1 to 7.3, 8.3, 8.4, 9.1 (64 MiB), 9.3 and 9.4. Phones, Macs, Tailscale, the published crate and old release tags stay manual.\n\n**The report.** Markdown under `target/acceptance/`, one per run, not committed: the commit, the versions, the date, a summary table, then each test or scenario with its result, run count and time. A failure includes its output. Text blocks, not screenshots: everything is terminal output.\n\n**Decided with the user:** real SSH, no Tailscale; the report under `target/` (one is committed when a release is checked); the plan above is approved.\n",
+      "requirements": [],
+      "use_cases": [],
+      "status": "in_progress",
+      "dependencies": [],
+      "files": [
+        "tests/compose/compose.yaml",
+        "tests/compose/run.sh",
+        "tests/acceptance.rs",
+        "Makefile.toml"
+      ],
+      "created_at": "2026-12-15T06:30:34Z",
+      "updated_at": "2026-12-15T06:38:22Z",
+      "created_by": "claude:5832c322",
+      "updated_by": "claude:5832c322",
+      "sprint_history": [
+        {
+          "sprint": "Acceptance Testing",
+          "from": "2026-12-15T06:30:34Z"
+        }
+      ],
+      "sprint": "Acceptance Testing",
+      "related": [
+        "01a24d9f-ec65-71ac-af10-15bf7599a5d1",
+        "01a27857-f210-72e9-b584-f70974f4ca1f"
+      ],
+      "number": 64,
+      "started_at": "2026-12-15T06:30:39Z",
       "started_by": "claude:5832c322",
       "started_by_person": {
         "name": "Hakan Serce",
