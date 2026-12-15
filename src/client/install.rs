@@ -285,8 +285,13 @@ async fn try_install<T: Transport>(
     if uname.code != Some(0) {
         return Err(failed(format!("uname -sm failed: {}", uname.errors_text())));
     }
+    // A login shell's rc files may print before the command does: its own output is the last line.
     let uname = String::from_utf8_lossy(&uname.output);
-    let mut words = uname.split_whitespace();
+    let last = uname
+        .lines()
+        .rfind(|line| !line.trim().is_empty())
+        .unwrap_or("");
+    let mut words = last.split_whitespace();
     let (os, arch) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
     let targets = targets(os, arch);
     let mut reasons = Vec::new();

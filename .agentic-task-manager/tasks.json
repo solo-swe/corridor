@@ -4887,7 +4887,7 @@
       "description": "A test that runs corridor against real SSH in Docker Compose and writes a Markdown report. It is run by hand after major changes (`cargo make acceptance`), and may later run in CI.\n\n**Compose (`tests/compose/`)**\n- `client`: Ubuntu 24.04 by digest, the repository's toolchain, `ssh` and `iptables` (`NET_ADMIN`, to cut its own link). Everything runs inside, so the host's `~/.ssh` is never touched.\n- `sshd`: the `tests/sshd` image, sharing the client's network and process IDs, as `tests/ssh.rs` and the scenarios expect.\n- `remote`: a second `sshd` on a compose network of its own, running the example apps' remote sides. Its test user has `sudo` there, to regenerate host keys and restart `sshd`.\n\n**Part 1: the real-SSH suites.** `tests/ssh.rs` and the scenarios over `SystemSsh` and `DirectSsh`, each test run alone (its own time), 3 rounds. The missing-bridge tests get 20 rounds.\n\n**Part 2: the acceptance scenarios (`tests/acceptance.rs`).** It runs only when the runner sets it up, and drives the example binaries through stdin and stdout as `tests/examples.rs` does. Covered: 2.1, 2.7, 2.8, 3.1, 3.2, 6.1, 6.2, 7.1 to 7.3, 8.3, 8.4, 9.1 (64 MiB), 9.3 and 9.4. Phones, Macs, Tailscale, the published crate and old release tags stay manual.\n\n**The report.** Markdown under `target/acceptance/`, one per run, not committed: the commit, the versions, the date, a summary table, then each test or scenario with its result, run count and time. A failure includes its output. Text blocks, not screenshots: everything is terminal output.\n\n**Decided with the user:** real SSH, no Tailscale; the report under `target/` (one is committed when a release is checked); the plan above is approved.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "tests/compose/compose.yaml",
@@ -4896,7 +4896,7 @@
         "Makefile.toml"
       ],
       "created_at": "2026-12-15T06:30:34Z",
-      "updated_at": "2026-12-15T06:38:22Z",
+      "updated_at": "2026-12-15T16:25:08Z",
       "created_by": "claude:5832c322",
       "updated_by": "claude:5832c322",
       "sprint_history": [
@@ -4916,6 +4916,47 @@
       "started_by_person": {
         "name": "Hakan Serce",
         "email": "hakanserce@gmail.com"
+      },
+      "commit": "0b8fd37d476143d2f1eb302bc58f52b92a571830",
+      "code_reviews": [
+        {
+          "id": "01a278e4-ce34-76fe-bd48-ed4ab47128e3",
+          "ref": "CR-20"
+        }
+      ],
+      "review_requested_at": "2026-12-15T08:49:50Z",
+      "notes": [
+        {
+          "at": "2026-12-15T08:49:50Z",
+          "kind": "review",
+          "text": "CR-20: Real-SSH and acceptance tests in Docker Compose (cargo make acceptance)",
+          "by": "claude:5832c322"
+        },
+        {
+          "at": "2026-12-15T16:24:54Z",
+          "kind": "note",
+          "text": "Approved: in CR-20 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-15T16:25:08Z",
+          "kind": "outcome",
+          "text": "cargo make acceptance: real-SSH suites and 15 container scenarios with a Markdown report. Last run 738 of 738 and 12 of 15, the 3 failures are COR-66, COR-67 and COR-68",
+          "by": "claude:5832c322"
+        }
+      ],
+      "reviews": [
+        {
+          "from": "2026-12-15T08:49:50Z",
+          "to": "2026-12-15T16:24:54Z",
+          "outcome": "approved"
+        }
+      ],
+      "completed_at": "2026-12-15T16:25:08Z",
+      "completed_by": "claude:5832c322",
+      "completed_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
       }
     },
     {
@@ -4925,7 +4966,7 @@
       "description": "Found by the acceptance run's 2.7 (COR-64): with `echo \"welcome to S\"` at the top of the remote's `~/.bashrc`, the first install fails with `-- failed: no bridge for welcome to`.\n\nThe install reads the remote's platform from the first two words of everything `uname -sm` printed (`src/client/install.rs`, `try_install`), and a shell's rc file prints before the command does.\n\n- Read the platform from the last non-empty line `uname -sm` prints, so that rc-file output ahead of it is skipped.\n- A unit test with a fake transport whose `uname -sm` output has a greeting line before `Linux x86_64`.\n- `docs/design.md` (§6, where it finds the build for `uname -sm`) says so.\n- 2.7 passes in `cargo make acceptance`, for both noisy bash and fish.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "todo",
+      "status": "in_progress",
       "dependencies": [],
       "files": [
         "src/client/install.rs",
@@ -4933,7 +4974,7 @@
         "docs/design.md"
       ],
       "created_at": "2026-12-15T08:29:49Z",
-      "updated_at": "2026-12-15T08:29:49Z",
+      "updated_at": "2026-12-15T16:28:57Z",
       "created_by": "claude:5832c322",
       "updated_by": "claude:5832c322",
       "sprint_history": [
@@ -4946,7 +4987,13 @@
       "related": [
         "01a27865-4c9a-77f4-8173-00415dcecc6d"
       ],
-      "number": 66
+      "number": 66,
+      "started_at": "2026-12-15T16:28:57Z",
+      "started_by": "claude:5832c322",
+      "started_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
+      }
     },
     {
       "id": "01a278d2-79f8-725b-8439-1e278edc6397",

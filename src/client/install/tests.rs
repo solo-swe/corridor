@@ -316,6 +316,31 @@ mod over_local {
     }
 
     #[tokio::test]
+    async fn what_a_login_shell_prints_before_uname_is_skipped() {
+        let home = TempDir::new("install");
+        let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join("uname"))
+            .find(|path| path.is_file())
+            .unwrap();
+        // In place before `remote_path` links the system's tools, so that it keeps this one.
+        let bin = home.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(
+            bin.join("uname"),
+            format!(
+                "#!/bin/sh\necho 'welcome to S'\necho\nexec '{}' \"$@\"\n",
+                real.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(bin.join("uname"), fs::Permissions::from_mode(0o700)).unwrap();
+        let local = Local::new(home.path()).with_path(remote_path(&home, &[]));
+        let (installed, _) = installing_over(&local, &builds(&build("0.4.0"))).await;
+        assert_eq!(installed, InstallResult::Done);
+        assert_eq!(fs::read_to_string(program(&home)).unwrap(), build("0.4.0"));
+    }
+
+    #[tokio::test]
     async fn a_client_with_no_builds_at_all_fails_before_asking_the_remote() {
         let home = TempDir::new("install");
         for none in [

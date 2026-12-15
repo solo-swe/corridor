@@ -799,7 +799,8 @@ HELLOs; every other byte passes through it unchanged (§3.4).
 ### 6.1 Built
 
 The bridge is the workspace's `corridor-bridge` program, built for each remote platform corridor supports, and
-corridor finds the build for the remote's `uname -sm`:
+corridor finds the build for the remote's `uname -sm` (its last line that isn't empty, as a login shell's rc files may
+print first):
 
 | Remote | Target | Notes |
 |---|---|---|
