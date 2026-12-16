@@ -5198,7 +5198,7 @@
       "description": "Release `corridor` and `corridor-bridges` 1.0.0: from 1.0, the public API, the wire and the install change only with a major version.\n\n`State` and `Error` stay exhaustive, by the maintainer's decision: a new variant comes with a new major version, so an app's `match` always covers every case. The backlog (COR-15, 16, 17, 60, 61) stays out of 1.0.\n\n## Change\n- **Review the public API** (the `cargo doc` output of `corridor`, with and without `direct-ssh`, and `corridor-bridges`): names, what is public that shouldn't be, `#[non_exhaustive]` where a struct or enum is data that may grow (and not on `State` and `Error`), constructors and builders, the derives (`Debug`, `Clone`, `PartialEq`, `Send`/`Sync`), the docs of every item. A note on what was found; fixes land here, or with the user first if one changes behavior.\n- **The design and the docs agree with the code** (`docs/design.md`, the README, the examples): every public item the design names exists, and the other way round; the README's version lines and security section.\n- **The wire and the C ABI:** the preamble's version, the golden vectors and `abi::VERSION` stay as they are unless the review changes one; the versions rule (§3.1) as it reads for 1.0.\n- **Version 1.0.0** in `Cargo.toml`, `bridges/Cargo.toml` and the bridge's crate, and the lock file; `CHANGELOG.md`'s \"Unreleased\" becomes \"1.0.0\" with the date, and says what 1.0 promises.\n- **Checks:** build, `cargo test` (with `direct-ssh` too), clippy, fmt, doc, `cargo deny check`, `cargo package --list` for both crates (what they would ship, and that `corridor-bridges` is complete), `cargo publish --dry-run` where it works before the bridges are published, and `cargo make acceptance`.\n- **The release** (AGENTS.md's steps), with the user: push; start the `Release` workflow; commit its `SHA256SUMS`; tag `v1.0.0` and push the tag; the `Publish` workflow. Each step outside this machine waits for the user's go-ahead. No `cargo publish` by an agent.\n\n## Review\nA code review of the change before the release steps.\n",
       "requirements": [],
       "use_cases": [],
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "files": [
         "Cargo.toml",
@@ -5208,7 +5208,7 @@
         "README.md"
       ],
       "created_at": "2026-12-15T19:44:03Z",
-      "updated_at": "2026-12-15T23:29:29Z",
+      "updated_at": "2026-12-16T00:56:59Z",
       "created_by": "claude:5832c322",
       "updated_by": "claude:5832c322",
       "number": 69,
@@ -5225,11 +5225,15 @@
         }
       ],
       "sprint": "Acceptance Testing",
-      "commit": "f9bb51fed3391c555ccaafdf769e1dec9bba9947",
+      "commit": "db5b5cfb734517ac8bb20e8bf05f6fa1728365a3",
       "code_reviews": [
         {
           "id": "01a27b53-f9ea-7778-91ca-9a1e2f809e6a",
           "ref": "CR-24"
+        },
+        {
+          "id": "01a27c57-e788-735e-a4e2-e7aa2c5c53b6",
+          "ref": "CR-25"
         }
       ],
       "notes": [
@@ -5244,6 +5248,24 @@
           "kind": "note",
           "text": "Approved: in CR-24 (round 1)",
           "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-16T00:54:25Z",
+          "kind": "review",
+          "text": "CR-25: Release 1.0.0, after CR-24: the KPI gate and the release sums",
+          "by": "claude:5832c322"
+        },
+        {
+          "at": "2026-12-16T00:56:50Z",
+          "kind": "note",
+          "text": "Approved: in CR-25 (round 1)",
+          "by": "Hakan Serce"
+        },
+        {
+          "at": "2026-12-16T00:56:59Z",
+          "kind": "outcome",
+          "text": "Released 1.0.0: corridor and corridor-bridges on crates.io, GitHub release v1.0.0 (tag on 680f027). Approved in CR-24 and CR-25",
+          "by": "claude:5832c322"
         }
       ],
       "reviews": [
@@ -5251,8 +5273,20 @@
           "from": "2026-12-15T20:10:30Z",
           "to": "2026-12-15T23:29:16Z",
           "outcome": "approved"
+        },
+        {
+          "from": "2026-12-16T00:54:25Z",
+          "to": "2026-12-16T00:56:50Z",
+          "outcome": "approved"
         }
-      ]
+      ],
+      "review_requested_at": "2026-12-16T00:54:25Z",
+      "completed_at": "2026-12-16T00:56:59Z",
+      "completed_by": "claude:5832c322",
+      "completed_by_person": {
+        "name": "Hakan Serce",
+        "email": "hakanserce@gmail.com"
+      }
     },
     {
       "id": "01a27c2b-d6ab-77d6-8c51-840b840a0626",
