@@ -169,9 +169,32 @@
       },
       {
         "id": "Acceptance Testing",
-        "state": "active",
+        "state": "closed",
         "goal": "Try corridor on real computers and phones: real networks, real SSH servers, a real tailnet, the example apps.",
-        "start": "2026-12-09T21:22:40Z"
+        "start": "2026-12-09T21:22:40Z",
+        "end": "2026-12-16T00:57:31Z",
+        "report": {
+          "done": [
+            "01a24d9f-ec65-71ac-af10-15bf7599a5d1",
+            "01a273dc-9d8c-7018-9b35-cacadbdc9dcc",
+            "01a27857-f210-72e9-b584-f70974f4ca1f",
+            "01a27865-4c9a-77f4-8173-00415dcecc6d",
+            "01a278d2-79ac-7482-ae44-ab228abae546",
+            "01a278d2-79f8-725b-8439-1e278edc6397",
+            "01a278d2-7a3b-764b-ab14-7ed34865bbfa",
+            "01a27b3b-c031-72ad-901d-ebd2f1b59844"
+          ],
+          "carried": [],
+          "added": [
+            "01a273dc-9d8c-7018-9b35-cacadbdc9dcc",
+            "01a27857-f210-72e9-b584-f70974f4ca1f",
+            "01a27865-4c9a-77f4-8173-00415dcecc6d",
+            "01a278d2-79ac-7482-ae44-ab228abae546",
+            "01a278d2-79f8-725b-8439-1e278edc6397",
+            "01a278d2-7a3b-764b-ab14-7ed34865bbfa",
+            "01a27b3b-c031-72ad-901d-ebd2f1b59844"
+          ]
+        }
       }
     ],
     "releases": [
