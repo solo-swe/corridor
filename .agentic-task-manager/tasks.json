@@ -6,7 +6,7 @@
     "key": "COR",
     "review": "async",
     "format": 2,
-    "next_number": 70,
+    "next_number": 71,
     "id": "f74be132",
     "repository": "https://github.com/solo-swe/corridor",
     "workflow": {
@@ -5253,6 +5253,31 @@
           "outcome": "approved"
         }
       ]
+    },
+    {
+      "id": "01a27c2b-d6ab-77d6-8c51-840b840a0626",
+      "name": "Investigate splice(2) in the bridge's relay on Linux",
+      "type": "docs",
+      "priority": "P2",
+      "labels": [
+        "performance",
+        "investigation"
+      ],
+      "description": "Investigate whether the bridge can move a bytes stream with `splice(2)` on Linux, as uutils' `cat` does, so the hop (the endpoint's socket to the transport's pipe) costs no copy through the bridge.\n\n## Why\nThe 1.0.0 release found that KPI 4's share of `cat` depends on the runner (ADR 0001, \"Linux CI runners\"): on AWS's `ubuntu-24.04` machines the raw route reaches 29% of `cat`, and corridor runs faster than the raw relay, so the relay isn't the ceiling ADR 0001 means it to be. uutils' `cat` splices between pipes and reached 10.9 GB/s on a developer's Linux machine. ADR 0001 already lists `splice(2)` in the bridge as the known way to make the hop cheaper.\n\n## Questions to answer\n- **Where it fits:** the bridge relays a socket endpoint by splicing frames through after the HELLOs (`src/bridge/relay.rs`, `splice`). Can that copy become `splice(2)` from the socket to stdout (a pipe under `sshd`, `Local` and the direct transport's channel), and stdin to the socket? `splice` needs a pipe on one side: socket to pipe works; what about stdout that isn't a pipe?\n- **The frames:** the bridge passes frames through without decoding them after the HELLOs. Does anything in that path look at the bytes (the keep-alive, flow control, a stray-print guard), which `splice` would skip?\n- **Async:** splicing with tokio (readiness on both fds, `SPLICE_F_NONBLOCK`, `SPLICE_F_MOVE`), or a blocking thread; the effect on the client's keep-alive and on going offline.\n- **Portability:** Linux only; macOS remotes keep the copy. A fallback when `splice` returns `EINVAL` (a stdout that isn't a pipe, say).\n- **The raw relay** (`tests/scenarios/fixture.rs`, `raw_relay_main`) splices the same way, so the raw route stays a fair ceiling, and the protocol's gate means something on every runner.\n- **What it is worth:** measure with `cargo bench --bench kpis` and `--bench bulk_profile` (CPU per process) on Linux, against the numbers in ADR 0001; also why the raw relay is slower than the bridge on AWS's runners today.\n- **Security (§8):** nothing changes in what the bridge reaches; say so.\n\n## Output\nA short note (in ADR 0001, or a new ADR if it decides something) with the measurements and a recommendation, and the implementation task(s) if it is worth doing. No dependency without proposing it first (`rustix` already has `splice`).\n",
+      "requirements": [],
+      "use_cases": [],
+      "status": "todo",
+      "dependencies": [],
+      "files": [
+        "src/bridge/relay.rs",
+        "tests/scenarios/fixture.rs",
+        "docs/adr/0001-kpis.md"
+      ],
+      "created_at": "2026-12-16T00:06:17Z",
+      "updated_at": "2026-12-16T00:06:17Z",
+      "created_by": "claude:5832c322",
+      "updated_by": "claude:5832c322",
+      "number": 70
     }
   ]
 }

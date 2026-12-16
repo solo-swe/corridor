@@ -286,17 +286,16 @@ async fn bulk(transport: Transport, report: &mut Report) {
         "%",
         Target::None,
     ));
-    report.add(
-        Row::new(
-            name,
-            "4 bulk",
-            "all of it: corridor, % of cat",
-            100.0 * cat.as_secs_f64() / corridor.as_secs_f64(),
-            "%",
-            Target::AtLeast(70.0),
-        )
-        .gated(),
-    );
+    // Recorded, not gated (ADR 0001): `cat`'s speed and the hop's cost depend on the machine and on which `cat` it
+    // has, so this share moves from runner to runner with corridor unchanged. The protocol's share below is gated.
+    report.add(Row::new(
+        name,
+        "4 bulk",
+        "all of it: corridor, % of cat",
+        100.0 * cat.as_secs_f64() / corridor.as_secs_f64(),
+        "%",
+        Target::AtLeast(70.0),
+    ));
     report.add(
         Row::new(
             name,
